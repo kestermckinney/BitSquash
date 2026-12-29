@@ -2,6 +2,7 @@
 #include "core/ArchiveAccess.h"
 #include "core/ArchiveNames.h"
 #include "core/PresetRules.h"
+#include "engine/ExtractionWriter.h"
 #include "ui/ExtractDialog.h"
 #include "ui/SaveDialog.h"
 #ifdef Q_OS_MACOS
@@ -35,6 +36,8 @@
 #include <QStandardPaths>
 #include <QTabBar>
 #include <QTableWidget>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -88,6 +91,9 @@ private slots:
     void queueRunsFollowUpAfterSuccess();
     void viewChoicesAreRemembered();
     void extensionsReadAppSettings();
+    void extractedFilesInheritQuarantine_data();
+    void extractedFilesInheritQuarantine();
+    void savedArchiveKeepsQuarantine();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -841,6 +847,108 @@ void UiTests::extensionsReadAppSettings() {
     QFile::remove(file);
     QCOMPARE(number, 42);
 #endif
+}
+
+void UiTests::extractedFilesInheritQuarantine_data() {
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("name");
+    QTest::newRow("zip") << int(bs::ArchiveFormat::Zip) << "a.zip";
+    QTest::newRow("split zip") << int(bs::ArchiveFormat::Zip) << "s.zip";
+    QTest::newRow("tar") << int(bs::ArchiveFormat::Tar) << "a.tar";
+    QTest::newRow("7z") << int(bs::ArchiveFormat::SevenZip) << "a.7z";
+}
+
+void UiTests::extractedFilesInheritQuarantine() {
+#ifndef Q_OS_MACOS
+    QSKIP("Quarantine is a macOS feature");
+#endif
+    QFETCH(int, format);
+    QFETCH(QString, name);
+    namespace fs = std::filesystem;
+    QTemporaryDir temp;
+    const fs::path root = temp.path().toStdString();
+    QVERIFY(writeText(temp.filePath("input/Tool.app/Contents/MacOS/tool"), "#!/bin/sh\n"));
+    QVERIFY(writeText(temp.filePath("input/read me.txt"), "text"));
+    fs::create_symlink("read me.txt", root / "input/link");
+    bs::AddOptions create;
+    if (name.startsWith('s')) create.splitBytes = 300;
+    auto path = root / name.toStdString();
+    const auto created = bs::createArchive(path, {root / "input"}, bs::ArchiveFormat(format), create);
+    QVERIFY2(created, created.error.message.c_str());
+    if (create.splitBytes) path += ".001";
+    const auto extract = [&](const char* output) {
+        auto archive = bs::ArchiveAccess::open(path.string());
+        const auto result = archive.value().extract((root / output).string(), {});
+        return result ? std::string() : "failed: " + result.error.message;
+    };
+    const std::vector<fs::path> items{"input", "input/read me.txt", "input/Tool.app", "input/Tool.app/Contents",
+                                      "input/Tool.app/Contents/MacOS/tool"};
+    QCOMPARE(extract("plain"), std::string());
+    for (const auto& item : items) QCOMPARE(bs::readQuarantine(root / "plain" / item), std::string());
+
+    // 0x40 records that the user approved this archive. That must not approve the app inside.
+    QVERIFY(bs::writeQuarantine(path, "00c3;65920000;Browser;ABC-123"));
+    fs::create_directories(root / "marked" / "input");
+    QCOMPARE(extract("marked"), std::string());
+    QCOMPARE(bs::readQuarantine(root / "marked" / "input"), std::string()); // Existed before
+    for (std::size_t index = 1; index < items.size(); ++index) {
+        QCOMPARE(bs::readQuarantine(root / "marked" / items[index]), std::string("0083;65920000;Browser;ABC-123"));
+    }
+
+    const QString key = "preferences/prefs-advanced/do-not-quarantine-extracted-apps";
+    QSettings().setValue(key, true);
+    const auto outcome = extract("apps");
+    QSettings().remove(key);
+    QCOMPARE(outcome, std::string());
+    QCOMPARE(bs::readQuarantine(root / "apps/input/Tool.app/Contents/MacOS/tool"), std::string());
+    QVERIFY(!bs::readQuarantine(root / "apps/input/read me.txt").empty());
+}
+
+void UiTests::savedArchiveKeepsQuarantine() {
+#ifndef Q_OS_MACOS
+    QSKIP("Quarantine is a macOS feature");
+#endif
+    namespace fs = std::filesystem;
+    QTemporaryDir temp;
+    const fs::path root = temp.path().toStdString();
+    QVERIFY(writeText(temp.filePath("input/file.txt"), "text"));
+    QVERIFY(QDir(temp.path()).mkpath("input/empty"));
+    const std::string mark = "0083;65920000;Browser;ABC-123";
+    for (const auto format : {bs::ArchiveFormat::Zip, bs::ArchiveFormat::SevenZip}) {
+        const bool sevenZip = format == bs::ArchiveFormat::SevenZip;
+        const auto path = root / (sevenZip ? "direct.7z" : "direct.zip");
+        QVERIFY(bs::createArchive(path, {root / "input"}, format));
+        QVERIFY(bs::writeQuarantine(path, mark));
+        auto editable = bs::EditableArchive::open(QString::fromStdString(path.string()), sevenZip);
+        QVERIFY(editable);
+        QVERIFY(editable.value().removeEntry("input/empty"));
+        QVERIFY(editable.value().save());
+        QCOMPARE(bs::readQuarantine(path), mark);
+    }
+
+    // The window edits a working copy and writes it back on Save.
+    const auto path = temp.filePath("window.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {root / "input"}, bs::ArchiveFormat::Zip));
+    QVERIFY(bs::writeQuarantine(path.toStdString(), mark));
+    bs::MainWindow window;
+    window.openArchive(path);
+    QTRY_VERIFY(window.windowTitle().startsWith("window.zip"));
+    const auto trigger = [&window](const QString& title) {
+        for (auto* action : window.findChildren<QAction*>()) if (action->text() == title) { action->trigger(); return true; }
+        return false;
+    };
+    QTimer::singleShot(0, qApp, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click();
+    });
+    QVERIFY(trigger("Delete Empty Folders…"));
+    const auto* tabs = window.findChild<QTabBar*>();
+    QTRY_VERIFY(tabs->tabText(0).endsWith(QStringLiteral("•")));
+    QVERIFY(trigger("Save"));
+    QVERIFY(!tabs->tabText(0).endsWith(QStringLiteral("•")));
+    auto saved = bs::ArchiveAccess::open(path.toStdString());
+    QVERIFY(saved);
+    QCOMPARE(saved.value().stats().value().folderCount, std::uint64_t(1));
+    QCOMPARE(bs::readQuarantine(path.toStdString()), mark);
 }
 
 void UiTests::scrollsAndSearchesLargeListings() {

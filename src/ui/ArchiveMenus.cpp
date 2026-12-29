@@ -72,7 +72,9 @@ Status copyDocument(const QString& source, const QString& destination) {
         if (output.write(buffer.constData(), count) != count)
             return Status::failure(1, output.errorString().toStdString());
     }
-    return output.commit() ? Status::ok() : Status::failure(1, output.errorString().toStdString());
+    if (!output.commit()) return Status::failure(1, output.errorString().toStdString());
+    // Working copies and saved archives keep the mark of the archive they came from.
+    return writeQuarantine(destination.toStdString(), readQuarantine(source.toStdString()));
 }
 
 bool validName(const QString& name) {

@@ -13,7 +13,8 @@ namespace bs {
 class StagedFile {
 public:
     // mode holds Unix permission bits. The process umask still applies.
-    static Result<StagedFile> create(const std::filesystem::path& target, unsigned mode = 0);
+    static Result<StagedFile> create(const std::filesystem::path& target, unsigned mode = 0,
+                                     const std::string& quarantine = {});
     StagedFile(StagedFile&& other) noexcept;
     StagedFile& operator=(StagedFile&&) = delete;
     ~StagedFile();
@@ -28,6 +29,18 @@ private:
     std::filesystem::path temporary_;
     int descriptor_ = -1;
 };
+
+// macOS marks downloads with a quarantine attribute so that apps are checked on first launch.
+// Reading returns an empty string when there is none.
+std::string readQuarantine(const std::filesystem::path& file);
+Status writeQuarantine(const std::filesystem::path& file, const std::string& value);
+// The value for files extracted from a quarantined archive. Approval of the archive does not carry over.
+std::string inheritedQuarantine(const std::string& archiveValue);
+std::string quarantineFor(const ExtractOptions& options, const std::filesystem::path& root,
+                          const std::filesystem::path& output);
+// Creates missing folders below root and marks each new one.
+Status createFolders(const std::filesystem::path& root, const std::filesystem::path& folder,
+                     const ExtractOptions& options);
 
 // True when a symbolic link at `link` (relative to a root folder) cannot lead outside that root.
 bool isContainedLink(const std::filesystem::path& link, const std::string& target);

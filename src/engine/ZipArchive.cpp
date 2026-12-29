@@ -116,7 +116,7 @@ bool matchesOnly(const std::vector<std::string>& only, const std::string& entryP
 
 // Decompresses one entry into a staged file. The CRC is checked before the destination changes.
 Status writeZipEntry(zip_t* zip, zip_uint64_t index, const ArchiveEntry& entry, const fs::path& target,
-                     const std::string& password, const std::function<bool()>& shouldCancel = {},
+                     const std::string& quarantine, const std::string& password, const std::function<bool()>& shouldCancel = {},
                      const std::function<void(std::uint64_t)>& received = {}) {
     std::unique_ptr<zip_file_t, decltype(&zip_fclose)> file(
         zip_fopen_index_encrypted(zip, index, 0, password.empty() ? nullptr : password.c_str()), zip_fclose);
@@ -126,7 +126,7 @@ Status writeZipEntry(zip_t* zip, zip_uint64_t index, const ArchiveEntry& entry, 
         }
         return Status::failure(ZIP_ER_READ, lastNameError(zip, entry.path));
     }
-    auto output = StagedFile::create(target, entry.mode);
+    auto output = StagedFile::create(target, entry.mode, quarantine);
     if (!output) return Status::failure(ZIP_ER_OPEN, output.error().message);
     std::uint8_t chunk[65536];
     while (true) {
@@ -389,7 +389,7 @@ Status ZipArchive::extractEntryTo(const std::string& entryPath, const std::strin
     entry.path = wanted;
     entry.isEncrypted = st.encryption_method != ZIP_EM_NONE;
     entry.modified = (st.valid & ZIP_STAT_MTIME) ? static_cast<std::int64_t>(st.mtime) : 0;
-    return writeZipEntry(impl_->zip, static_cast<zip_uint64_t>(idx), entry, dest, password);
+    return writeZipEntry(impl_->zip, static_cast<zip_uint64_t>(idx), entry, dest, {}, password);
 }
 
 Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& options) const {
@@ -449,15 +449,15 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
         ec.clear();
 
         if (e.isDirectory) {
-            fs::create_directories(target, ec);
-            if (ec) return Status::failure(ZIP_ER_OPEN, "Cannot create folder: " + target.string());
+            const auto folder = createFolders(root, target, options);
+            if (!folder) return folder;
             continue;
         }
 
-        fs::create_directories(target.parent_path(), ec);
-        if (ec) return Status::failure(ZIP_ER_OPEN, "Cannot create folder: " + target.string());
+        const auto folder = createFolders(root, target.parent_path(), options);
+        if (!folder) return folder;
 
-        const auto written = writeZipEntry(impl_->zip, e.index, e, target,
+        const auto written = writeZipEntry(impl_->zip, e.index, e, target, quarantineFor(options, root, target),
             options.password, options.shouldCancel, [&](std::uint64_t count) {
                 done += count;
                 if (options.progress) options.progress(done, total);

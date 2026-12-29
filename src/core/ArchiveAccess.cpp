@@ -1,5 +1,6 @@
 #include "ArchiveAccess.h"
 
+#include "Presets.h"
 #include "engine/ExtractionPath.h"
 #include "engine/ExtractionWriter.h"
 #include "engine/SourceFilter.h"
@@ -341,6 +342,16 @@ Status ArchiveAccess::test(const std::string& password, ProgressCallback progres
 }
 
 Status ArchiveAccess::extract(const std::string& destination, const ExtractOptions& options) const try {
+    if (options.quarantine.empty()) {
+        // Read the archive itself. Split volumes are joined into an unmarked temporary file.
+        const auto value = readQuarantine(original_.toStdString());
+        if (!value.empty()) {
+            auto marked = options;
+            marked.quarantine = inheritedQuarantine(value);
+            marked.quarantineApps = !preference("prefs-advanced", "do-not-quarantine-extracted-apps", false).toBool();
+            return extract(destination, marked);
+        }
+    }
     if (!options.replaceFolders.empty()) {
         const auto root = fs::canonical(destination);
         QTemporaryDir stage(display(root / ".bitsquash-extract-XXXXXX"));
@@ -461,11 +472,13 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
         std::error_code error;
         if (output == original || fs::equivalent(output, original, error)) return fail("Cannot overwrite the open archive.");
         if (item.isDirectory) {
-            fs::create_directories(output);
+            const auto folder = createFolders(root, output, options);
+            if (!folder) return folder;
             continue;
         }
-        fs::create_directories(output.parent_path());
-        auto file = StagedFile::create(output, item.mode);
+        const auto folder = createFolders(root, output.parent_path(), options);
+        if (!folder) return folder;
+        auto file = StagedFile::create(output, item.mode, quarantineFor(options, root, output));
         if (!file) return Status::failure(file.error().code, file.error().message);
         Status written;
         const auto status = streamEntry(sevenZipTool_, path_, QString::fromStdString(item.path),

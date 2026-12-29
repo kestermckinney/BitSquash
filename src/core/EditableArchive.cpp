@@ -59,6 +59,7 @@ Status unsupported() {
 Result<EditableArchive> EditableArchive::open(const QString& path, bool sevenZip) {
     EditableArchive archive;
     archive.path_ = path;
+    archive.quarantine_ = readQuarantine(path.toStdString());
     if (sevenZip) {
         auto probe = ArchiveAccess::open(path.toStdString());
         if (!probe) return probe.error();
@@ -137,6 +138,12 @@ Result<bool> EditableArchive::testEntry(const std::string& path, const std::stri
 }
 
 Status EditableArchive::save() {
+    const auto saved = commit();
+    // Both libraries replace the file, which drops its download mark.
+    return saved ? writeQuarantine(path_.toStdString(), quarantine_) : saved;
+}
+
+Status EditableArchive::commit() {
     if (zip_) return zip_->save();
     auto status = flushRemovals();
     if (!status || renames_.isEmpty()) return status;

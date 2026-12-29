@@ -1,12 +1,17 @@
 #include "ExtractionWriter.h"
 #include "ExtractionPath.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 #include <utility>
+#ifdef __APPLE__
+#include <sys/xattr.h>
+#endif
 
 namespace bs {
 namespace {
@@ -23,6 +28,16 @@ Status systemFailure(const std::string& context) {
     return Status::failure(1, context + ": " + std::strerror(errno));
 }
 
+#ifdef __APPLE__
+constexpr const char* quarantineAttribute = "com.apple.quarantine";
+
+Status quarantineResult(int result, const fs::path& file) {
+    // Some volumes store no attributes. Inside a sandbox, macOS adds its own mark and rejects ours.
+    if (result == 0 || errno == ENOTSUP || errno == EPERM) return Status::ok();
+    return systemFailure("Cannot mark as downloaded: " + file.string());
+}
+#endif
+
 } // namespace
 
 StagedFile::StagedFile(fs::path target, fs::path temporary, int descriptor)
@@ -38,12 +53,85 @@ StagedFile::~StagedFile() {
     if (!temporary_.empty()) fs::remove(temporary_, ignored);
 }
 
-Result<StagedFile> StagedFile::create(const fs::path& target, unsigned mode) {
+std::string readQuarantine(const fs::path& file) {
+#ifdef __APPLE__
+    char value[1024];
+    const auto size = getxattr(file.c_str(), quarantineAttribute, value, sizeof(value), 0, 0);
+    if (size > 0) return std::string(value, static_cast<std::size_t>(size));
+#else
+    (void)file;
+#endif
+    return {};
+}
+
+Status writeQuarantine(const fs::path& file, const std::string& value) {
+#ifdef __APPLE__
+    if (!value.empty()) {
+        return quarantineResult(setxattr(file.c_str(), quarantineAttribute, value.data(), value.size(), 0, XATTR_NOFOLLOW), file);
+    }
+#else
+    (void)file;
+    (void)value;
+#endif
+    return Status::ok();
+}
+
+std::string inheritedQuarantine(const std::string& archiveValue) {
+    const auto end = archiveValue.find(';');
+    if (end == std::string::npos || end == 0 || end > 4 ||
+        !std::all_of(archiveValue.begin(), archiveValue.begin() + end, [](unsigned char c) { return std::isxdigit(c); })) {
+        return archiveValue;
+    }
+    constexpr unsigned long userApproved = 0x0040;
+    char flags[8];
+    std::snprintf(flags, sizeof(flags), "%04lx", std::stoul(archiveValue.substr(0, end), nullptr, 16) & ~userApproved);
+    return flags + archiveValue.substr(end);
+}
+
+std::string quarantineFor(const ExtractOptions& options, const fs::path& root, const fs::path& output) {
+    if (options.quarantineApps) return options.quarantine;
+    for (const auto& part : output.lexically_relative(root)) {
+        auto extension = part.extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (extension == ".app") return {};
+    }
+    return options.quarantine;
+}
+
+Status createFolders(const fs::path& root, const fs::path& folder, const ExtractOptions& options) {
+    std::vector<fs::path> missing;
+    std::error_code error;
+    for (auto path = folder; path != root && path.has_relative_path() && !fs::exists(path, error); path = path.parent_path()) {
+        missing.push_back(path);
+    }
+    fs::create_directories(folder, error);
+    if (error) return Status::failure(1, "Cannot create folder: " + folder.string());
+    for (const auto& path : missing) {
+        const auto marked = writeQuarantine(path, quarantineFor(options, root, path));
+        if (!marked) return marked;
+    }
+    return Status::ok();
+}
+
+Result<StagedFile> StagedFile::create(const fs::path& target, unsigned mode, const std::string& quarantine) {
     mode &= 0777;
     for (int attempt = 0; attempt < 100; ++attempt) {
         auto temporary = temporaryName(target);
         const int descriptor = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode ? mode : 0666);
-        if (descriptor >= 0) return StagedFile(target, std::move(temporary), descriptor);
+        if (descriptor >= 0) {
+            StagedFile file(target, std::move(temporary), descriptor);
+#ifdef __APPLE__
+            // Mark the file before it gets its final name, so it is never visible unmarked.
+            if (!quarantine.empty()) {
+                const auto marked = quarantineResult(
+                    fsetxattr(descriptor, quarantineAttribute, quarantine.data(), quarantine.size(), 0, 0), target);
+                if (!marked) return marked.error;
+            }
+#else
+            (void)quarantine;
+#endif
+            return file;
+        }
         if (errno != EEXIST) break;
     }
     return systemFailure("Cannot write file: " + target.string()).error;
@@ -131,8 +219,10 @@ Status LinkWriter::finish(const fs::path& root, const fs::path& archive, const E
         if (path == archive || (!fs::is_symlink(path, error) && fs::equivalent(path, archive, error))) {
             return Status::failure(1, "Cannot replace the open archive");
         }
-        fs::create_directories(path.parent_path(), error);
+        const auto folder = createFolders(root, path.parent_path(), options);
+        if (!folder) return folder;
         const auto temporary = temporaryName(path);
+        error.clear();
         if (!error) fs::create_symlink(target, temporary, error);
         if (!error) {
             fs::rename(temporary, path, error);

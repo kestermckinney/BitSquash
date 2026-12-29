@@ -146,11 +146,9 @@ Status transferEntry(archive* source, StagedFile* destination = nullptr,
 }
 
 Status writeEntryFile(archive* source, archive_entry* header, const fs::path& target, const ArchiveEntry& entry,
-                      const std::function<bool()>& shouldCancel, const ByteCount& received = {}) {
-    std::error_code error;
-    fs::create_directories(target.parent_path(), error);
-    if (error) return Status::failure(1, "Cannot create folder: " + target.parent_path().string());
-    auto file = StagedFile::create(target, entry.mode);
+                      const std::function<bool()>& shouldCancel, const ByteCount& received = {},
+                      const std::string& quarantine = {}) {
+    auto file = StagedFile::create(target, entry.mode, quarantine);
     if (!file) return Status::failure(file.error().code, file.error().message);
     auto status = transferEntry(source, &file.value(), shouldCancel, received);
     if (status && archive_entry_sparse_count(header) > 0) {
@@ -160,13 +158,11 @@ Status writeEntryFile(archive* source, archive_entry* header, const fs::path& ta
 }
 
 Status copyStaged(const fs::path& source, const fs::path& target, const ArchiveEntry& entry,
-                  const std::function<bool()>& shouldCancel, const ByteCount& received = {}) {
+                  const std::function<bool()>& shouldCancel, const ByteCount& received = {},
+                      const std::string& quarantine = {}) {
     std::ifstream input(source, std::ios::binary);
     if (!input) return Status::failure(1, "Cannot read " + source.string());
-    std::error_code error;
-    fs::create_directories(target.parent_path(), error);
-    if (error) return Status::failure(1, "Cannot create folder: " + target.parent_path().string());
-    auto file = StagedFile::create(target, entry.mode);
+    auto file = StagedFile::create(target, entry.mode, quarantine);
     if (!file) return Status::failure(file.error().code, file.error().message);
     std::array<char, 65536> buffer;
     while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
@@ -196,7 +192,7 @@ ByteCount streamProgress(archive* stream, const std::string& path, const Progres
 using LinkedFiles = std::map<std::string, std::vector<std::pair<ArchiveEntry, fs::path>>>;
 
 // Hard links whose original was not extracted, for example because only the link was selected.
-Status extractLinkedFiles(const std::string& path, const ExtractOptions& options, LinkedFiles missing) {
+Status extractLinkedFiles(const std::string& path, const fs::path& root, const ExtractOptions& options, LinkedFiles missing) {
     if (missing.empty()) return Status::ok();
     auto reader = openStream(path, options.password);
     if (!reader) return Status::failure(reader.error().code, reader.error().message);
@@ -207,10 +203,12 @@ Status extractLinkedFiles(const std::string& path, const ExtractOptions& options
         const auto found = missing.find(entryName(source, header, path));
         if (found == missing.end() || archive_entry_hardlink(header) || archive_entry_filetype(header) != AE_IFREG) continue;
         const auto& [first, target] = found->second.front();
-        auto status = writeEntryFile(source, header, target, first, options.shouldCancel);
+        auto status = createFolders(root, target.parent_path(), options);
+        if (status) status = writeEntryFile(source, header, target, first, options.shouldCancel, {}, quarantineFor(options, root, target));
         for (std::size_t index = 1; status && index < found->second.size(); ++index) {
             const auto& [entry, output] = found->second[index];
-            status = copyStaged(target, output, entry, options.shouldCancel);
+            status = createFolders(root, output.parent_path(), options);
+            if (status) status = copyStaged(target, output, entry, options.shouldCancel, {}, quarantineFor(options, root, output));
         }
         if (!status) return status;
         missing.erase(found);
@@ -475,8 +473,13 @@ Status extractDiskImage(const std::string& source, const std::string& destinatio
         if (*output.value() == image || fs::equivalent(*output.value(), image, equivalentError)) {
             return Status::failure(1, "Cannot replace the open archive");
         }
-        auto written = entry.isDirectory ? writeEntry(disk.get(), item.path(), *output.value(), SourceLink::None)
-            : copyStaged(item.path(), *output.value(), entry, options.shouldCancel, received);
+        const auto quarantine = quarantineFor(options, root, *output.value());
+        auto written = createFolders(root, output.value()->parent_path(), options);
+        if (!written) return written;
+        const bool newFolder = entry.isDirectory && !fs::exists(*output.value());
+        written = entry.isDirectory ? writeEntry(disk.get(), item.path(), *output.value(), SourceLink::None)
+            : copyStaged(item.path(), *output.value(), entry, options.shouldCancel, received, quarantine);
+        if (written && newFolder) written = writeQuarantine(*output.value(), quarantine);
         if (!written) return written;
     }
     auto linked = links.finish(root, image, options);
@@ -807,10 +810,13 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         if (output == fs::weakly_canonical(path_) || fs::equivalent(output, path_, equivalentError)) {
             return Status::failure(1, "Cannot replace the open archive");
         }
+        const auto quarantine = quarantineFor(options, root, output);
+        const auto folder = createFolders(root, output.parent_path(), options);
+        if (!folder) return folder;
         if (sharesData) {
             const auto original = entryPath(hardlink);
             if (const auto found = extracted.find(original); found != extracted.end()) {
-                const auto copied = copyStaged(found->second, output, entry, options.shouldCancel);
+                const auto copied = copyStaged(found->second, output, entry, options.shouldCancel, {}, quarantine);
                 if (!copied) return copied;
                 extracted[name] = output;
             } else {
@@ -819,11 +825,12 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
             continue;
         }
         if (!entry.isDirectory) {
-            const auto status = writeEntryFile(source, header, output, entry, options.shouldCancel, received);
+            const auto status = writeEntryFile(source, header, output, entry, options.shouldCancel, received, quarantine);
             if (!status) return Status::failure(status.error.code, name + ": " + status.error.message);
             extracted[name] = output;
             continue;
         }
+        const bool newFolder = !fs::exists(output);
         archive_entry_set_pathname(header, output.c_str());
         // ISO images mark every folder read-only, which would block later changes to the extracted copy.
         const bool iso = (archive_format(source) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ISO9660;
@@ -834,9 +841,13 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         if (archive_write_finish_entry(disk.get()) != ARCHIVE_OK) {
             return failed(disk.get(), "Cannot finish " + name);
         }
+        if (newFolder) {
+            const auto marked = writeQuarantine(output, quarantine);
+            if (!marked) return marked;
+        }
     }
     if (result != ARCHIVE_EOF) return failed(source, "Cannot extract archive");
-    const auto recovered = extractLinkedFiles(path_, options, std::move(missing));
+    const auto recovered = extractLinkedFiles(path_, root, options, std::move(missing));
     if (!recovered) return recovered;
     auto linked = links.finish(root, fs::weakly_canonical(path_, directoryError), options);
     if (!linked) return linked;

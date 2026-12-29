@@ -31,6 +31,8 @@ struct ExtractOptions {
     FileConflictRule fileConflict = FileConflictRule::Default;
     std::map<std::string, FileConflictRule> fileConflictOverrides;
     std::vector<std::string> replaceFolders;
+    std::string quarantine;     // macOS quarantine value for everything that is extracted
+    bool quarantineApps = true; // False leaves .app bundles unmarked
     // Final entry names when renameEntry points into a staging folder.
     std::function<std::string(const std::string&)> publishedName;
 };
