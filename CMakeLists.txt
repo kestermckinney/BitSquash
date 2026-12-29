@@ -1,0 +1,213 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(BitSquash VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+if(NOT APPLE)
+    message(WARNING "BitSquash is currently developed for macOS first; other platforms are untested.")
+endif()
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Test WebEngineWidgets WebChannel Pdf Network)
+block(SCOPE_FOR VARIABLES)
+    include(cmake/ArchiveDependencies.cmake)
+endblock()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# ---------------------------------------------------------------------------
+# Engine: pure C++20 + libzip, no Qt types.
+# ---------------------------------------------------------------------------
+add_library(bitsquash-engine STATIC
+    src/engine/ArchiveReader.cpp
+    src/engine/ArchiveVolumes.cpp
+    src/engine/BrotliStream.cpp
+    src/engine/ArchiveEntry.cpp
+    src/engine/ZipArchive.cpp
+)
+target_include_directories(bitsquash-engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(bitsquash-engine PUBLIC libzip::zip PRIVATE archive_static brotlidec brotlienc)
+
+# ---------------------------------------------------------------------------
+# Core services (Qt Core only): settings, background jobs.
+# ---------------------------------------------------------------------------
+include(cmake/SevenZip.cmake)
+add_library(bitsquash-core STATIC
+    src/core/ArchiveAccess.cpp
+    src/core/ArchiveLayout.cpp
+    src/core/ArchiveNames.cpp
+    src/core/EditableArchive.cpp
+    src/core/ArchiveJob.cpp
+)
+target_include_directories(bitsquash-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(bitsquash-core PUBLIC bitsquash-engine Qt6::Core Qt6::Concurrent)
+
+# ---------------------------------------------------------------------------
+# UI library (Qt Widgets).
+# ---------------------------------------------------------------------------
+add_library(bitsquash-ui STATIC
+    src/ui/MainWindow.cpp
+    src/ui/ArchiveMenus.cpp
+    src/ui/ArchiveDraft.cpp
+    src/ui/ArchiveFilters.cpp
+    src/ui/ArchiveHelpers.cpp
+    src/ui/AppSetup.cpp
+    src/ui/ChecksumsDialog.cpp
+    src/ui/CompletionAction.cpp
+    src/ui/DropBar.cpp
+    src/ui/ExtractDialog.cpp
+    src/ui/Favorites.cpp
+    src/ui/FileRules.cpp
+    src/ui/OperationsQueue.cpp
+    src/ui/SaveDialog.cpp
+    src/ui/Slideshow.cpp
+    src/ui/Transcript.cpp
+    src/ui/Updates.cpp
+    src/ui/Passwords.cpp
+    src/ui/ArchiveScreen.cpp
+    src/ui/LivePreview.cpp
+    src/ui/ArchiveScreen.h
+    src/ui/PreferencesDialog.cpp
+    src/ui/PreferencesDialog.h
+)
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServicesMac.mm src/platform/PasswordVaultMac.mm src/platform/AppleScriptMac.mm)
+    target_compile_options(bitsquash-ui PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    target_link_libraries(bitsquash-ui PRIVATE "-framework AppKit" "-framework Security" "-framework UniformTypeIdentifiers" "-framework CoreSpotlight")
+    set_source_files_properties(src/platform/PasswordVaultMac.mm PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
+else()
+    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServices.cpp src/platform/PasswordVault.cpp)
+endif()
+set(BITSQUASH_RELEASE_FEED "" CACHE STRING "HTTPS release feed for update notices")
+if(BITSQUASH_RELEASE_FEED)
+    if(NOT BITSQUASH_RELEASE_FEED MATCHES "^https://")
+        message(FATAL_ERROR "BITSQUASH_RELEASE_FEED must be an HTTPS URL")
+    endif()
+    target_compile_definitions(bitsquash-ui PRIVATE BITSQUASH_RELEASE_FEED="${BITSQUASH_RELEASE_FEED}")
+endif()
+target_include_directories(bitsquash-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(bitsquash-ui PUBLIC bitsquash-core Qt6::Widgets Qt6::WebEngineWidgets Qt6::WebChannel Qt6::Pdf Qt6::Network)
+
+# ---------------------------------------------------------------------------
+# GUI application (BitSquash.app on macOS).
+# ---------------------------------------------------------------------------
+add_executable(BitSquash MACOSX_BUNDLE
+    src/app/main.cpp
+)
+target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-engine Qt6::Widgets)
+qt_add_resources(BitSquash bitsquash_assets
+    PREFIX "/bitsquash"
+    FILES bitsquash-mockup.html assets/BitSquash.svg
+)
+if(APPLE)
+    target_sources(BitSquash PRIVATE assets/BitSquash.icns src/app/BitSquash.sdef)
+    set_source_files_properties(assets/BitSquash.icns src/app/BitSquash.sdef PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+set_target_properties(BitSquash PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/src/app/Info.plist.in"
+    MACOSX_BUNDLE_ICON_FILE "BitSquash.icns"
+    MACOSX_BUNDLE_BUNDLE_NAME "BitSquash"
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.bitsquash.BitSquash"
+    MACOSX_BUNDLE_COPYRIGHT "GPL-3.0-or-later"
+)
+
+# ---------------------------------------------------------------------------
+# CLI and shared preset settings.
+# ---------------------------------------------------------------------------
+add_executable(bitsquash-cli src/cli/main.cpp)
+set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash")
+target_link_libraries(bitsquash-cli PRIVATE bitsquash-core Qt6::Core)
+if(APPLE)
+    add_dependencies(BitSquash bitsquash-cli)
+    add_custom_command(TARGET BitSquash POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-cli>
+            $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash
+    )
+endif()
+
+if(APPLE)
+    add_executable(bitsquash-preview src/preview/main.cpp)
+    target_link_libraries(bitsquash-preview PRIVATE bitsquash-engine)
+    add_dependencies(BitSquash bitsquash-preview)
+    set(BITSQUASH_CODESIGN_IDENTITY "-" CACHE STRING "macOS code signing identity for BitSquash and its extensions")
+    add_subdirectory(extensions/macos)
+    get_property(shortcuts_bundle GLOBAL PROPERTY BITSQUASH_SHORTCUTS_BUNDLE)
+    get_property(bitsquash_extensions GLOBAL PROPERTY BITSQUASH_EXTENSIONS)
+    add_custom_target(bitsquash-app-extensions ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/PlugIns
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-cli>
+            $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-preview>
+            $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash-preview
+        COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
+            $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash-preview
+        DEPENDS BitSquash bitsquash-preview ${bitsquash_extensions}
+    )
+    foreach(extension IN LISTS bitsquash_extensions)
+        add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:${extension}>
+                $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/PlugIns/$<TARGET_BUNDLE_DIR_NAME:${extension}>
+            COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
+                --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/extensions/macos/Sandbox.entitlements"
+                $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/PlugIns/$<TARGET_BUNDLE_DIR_NAME:${extension}>
+        )
+    endforeach()
+    if(TARGET bitsquash-shortcuts)
+        add_dependencies(bitsquash-app-extensions bitsquash-shortcuts)
+        add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${shortcuts_bundle}"
+                $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/PlugIns/BitSquashShortcuts.appex
+        )
+    endif()
+    if(BITSQUASH_7ZZ_EXECUTABLE)
+        add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BITSQUASH_7ZZ_EXECUTABLE}"
+                $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/7zz
+            COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
+                $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/7zz
+        )
+        get_filename_component(sevenzip_location "${BITSQUASH_7ZZ_EXECUTABLE}" DIRECTORY)
+        if(EXISTS "${sevenzip_location}/License.txt")
+            add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sevenzip_location}/License.txt"
+                    $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Resources/7-Zip-License.txt
+            )
+        endif()
+        add_custom_command(TARGET bitsquash-cli POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BITSQUASH_7ZZ_EXECUTABLE}" $<TARGET_FILE_DIR:bitsquash-cli>/7zz
+        )
+    endif()
+    add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+        COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}" $<TARGET_BUNDLE_DIR:BitSquash>
+    )
+endif()
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+enable_testing()
+add_executable(bitsquash-engine-tests tests/engine_tests.cpp)
+target_link_libraries(bitsquash-engine-tests PRIVATE bitsquash-engine Qt6::Test)
+add_test(NAME engine-tests COMMAND bitsquash-engine-tests)
+
+add_executable(bitsquash-ui-tests tests/ui_tests.cpp)
+target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui Qt6::Test)
+qt_add_resources(bitsquash-ui-tests bitsquash_test_assets
+    PREFIX "/bitsquash"
+    FILES bitsquash-mockup.html
+)
+add_test(NAME ui-tests COMMAND bitsquash-ui-tests)
+set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")

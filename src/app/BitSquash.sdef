@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="BitSquash">
+    <suite name="BitSquash Suite" code="BSQS" description="Create and inspect archives.">
+        <command name="compress files" code="BSQScmpr" description="Compress local files.">
+            <cocoa class="BSArchiveCommand"/>
+            <direct-parameter type="text" description="An absolute POSIX file or folder path."/>
+            <parameter name="to" code="dest" type="text" description="The output archive path."><cocoa key="destination"/></parameter>
+            <parameter name="using preset" code="prst" optional="yes" type="text"><cocoa key="preset"/></parameter>
+            <result type="text"/>
+        </command>
+        <command name="extract archive" code="BSQSextr" description="Extract an archive to a folder.">
+            <cocoa class="BSArchiveCommand"/>
+            <direct-parameter type="text" description="The absolute archive path."/>
+            <parameter name="to" code="dest" type="text"><cocoa key="destination"/></parameter>
+            <parameter name="using preset" code="prst" optional="yes" type="text"><cocoa key="preset"/></parameter>
+            <result type="text"/>
+        </command>
+        <command name="test archive" code="BSQStest" description="Check the archive integrity.">
+            <cocoa class="BSArchiveCommand"/>
+            <direct-parameter type="text"/>
+            <result type="text"/>
+        </command>
+        <command name="list archive" code="BSQSlstf" description="List archive entries as JSON.">
+            <cocoa class="BSArchiveCommand"/>
+            <direct-parameter type="text"/>
+            <result type="text"/>
+        </command>
+        <command name="archive information" code="BSQSinfo" description="Return archive information as JSON.">
+            <cocoa class="BSArchiveCommand"/>
+            <direct-parameter type="text"/>
+            <result type="text"/>
+        </command>
+        <command name="open archive" code="BSQSopen" description="Open an archive in the app.">
+            <cocoa class="BSArchiveCommand"/>
+            <direct-parameter type="text"/>
+            <result type="text"/>
+        </command>
+    </suite>
+</dictionary>

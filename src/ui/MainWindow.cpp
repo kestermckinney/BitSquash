@@ -1,0 +1,714 @@
+#include "ArchiveScreen.h"
+#include "Preferences.h"
+#include "MainWindow.h"
+#include "OperationsQueue.h"
+#include "ExtractDialog.h"
+#include "SaveDialog.h"
+#include "ArchiveDraft.h"
+#include "platform/DesktopServices.h"
+
+#include "core/ArchiveAccess.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QJsonArray>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QFileDialog>
+#include <QFile>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QFutureWatcher>
+#include <QHash>
+#include <QInputDialog>
+#include <QLocale>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSettings>
+#include <QSet>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTimer>
+#include <QTabBar>
+#include <QVBoxLayout>
+#include <QStandardPaths>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QUrl>
+
+#include <algorithm>
+#include <utility>
+
+namespace bs {
+namespace {
+
+constexpr int pathRole = Qt::UserRole;
+constexpr int encryptedRole = Qt::UserRole + 2;
+
+QString sizeText(std::uint64_t size) {
+    return QLocale().formattedDataSize(static_cast<qint64>(size));
+}
+
+Status fromError(const Error& error) {
+    return Status::failure(error.code, error.message);
+}
+
+void moveSavedInputs(QWidget* parent, const QStringList& inputs, const QString& output, const QString& destination) {
+    if (destination.isEmpty()) return;
+    const auto resolvedOutput = QFileInfo(output).canonicalFilePath();
+    if (resolvedOutput.isEmpty()) return;
+    QStringList failed;
+    for (const auto& input : inputs) {
+        const QFileInfo source(input);
+        const auto canonical = source.canonicalFilePath();
+        const auto target = QDir(destination).filePath(source.fileName());
+        if (canonical == resolvedOutput || (source.isDir() && resolvedOutput.startsWith(canonical + '/')) ||
+            (QFileInfo::exists(target) || QFileInfo(target).isSymLink()) || !QDir().rename(input, target)) {
+            failed << source.fileName();
+        }
+    }
+    if (!failed.isEmpty()) {
+        QMessageBox::warning(parent, QObject::tr("Move Originals"),
+                             QObject::tr("Could not move %1.").arg(failed.join(", ")));
+    }
+}
+
+QString temporaryTemplate(const QString& name) {
+    const auto folder = preference("prefs-advanced", "temporary-folder").toString();
+    return QDir(QFileInfo(folder).isDir() ? folder : QDir::tempPath()).filePath(name + "-XXXXXX");
+}
+
+} // namespace
+
+MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
+                           previews_(temporaryTemplate("BitSquash-preview")) {
+    setWindowTitle(tr("BitSquash"));
+    resize(1000, 620);
+    setAcceptDrops(true);
+
+    auto* file = menuBar()->addMenu(tr("&File"));
+    create_ = file->addAction(tr("&New Archive…"), QKeySequence::New, this,
+                              [this] { createArchive(); });
+    open_ = file->addAction(tr("&Open Archive…"), QKeySequence::Open, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Open Archive"), {}, tr("All files (*)"));
+        if (!path.isEmpty()) openArchive(path);
+    });
+    recent_ = file->addMenu(tr("Open Recent"));
+    recentPaths_ = QSettings().value("recentArchives").toStringList();
+    addRecent({});
+    file->addSeparator();
+    extract_ = file->addAction(tr("&Extract…"), this, [this] { extractArchive(); });
+    test_ = file->addAction(tr("&Test Archive…"), this, &MainWindow::testArchive);
+
+    auto* viewMenu = menuBar()->addMenu(tr("&View"));
+    int viewShortcut = 1;
+    for (const auto& item : {std::pair{"flat-list", QT_TR_NOOP("Flat List")},
+                             {"main-window", QT_TR_NOOP("Outline")},
+                             {"column-view", QT_TR_NOOP("Columns")},
+                             {"icon-view", QT_TR_NOOP("Icons")}}) {
+        auto* action = viewMenu->addAction(tr(item.second), this, [this, id = QString::fromLatin1(item.first)] {
+            auto url = screen_->url();
+            url.setFragment(id);
+            screen_->setUrl(url);
+        });
+        action->setShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(viewShortcut++)));
+    }
+    buildMenus(file, viewMenu);
+
+    auto* workspace = new QWidget(this);
+    auto* workspaceLayout = new QVBoxLayout(workspace);
+    workspaceLayout->setContentsMargins(0, 0, 0, 0);
+    workspaceLayout->setSpacing(0);
+    tabBar_ = new QTabBar(workspace);
+    tabBar_->setDocumentMode(true);
+    tabBar_->setTabsClosable(true);
+    tabBar_->setExpanding(false);
+    tabBar_->hide();
+    workspaceLayout->addWidget(tabBar_);
+    connect(tabBar_, &QTabBar::currentChanged, this, &MainWindow::activateTab);
+    connect(tabBar_, &QTabBar::tabCloseRequested, this, &MainWindow::closeTab);
+    auto* pages = new QStackedWidget(workspace);
+    workspaceLayout->addWidget(pages, 1);
+    setCentralWidget(workspace);
+    screen_ = new ArchiveScreen(pages);
+    pages->addWidget(screen_);
+    QJsonArray initialRecents;
+    for (const auto& path : recentPaths_) initialRecents.append(path);
+    screen_->setArchive({{"recent", initialRecents}});
+    updateFavorites();
+    connect(screen_, &ArchiveScreen::previewRequested, this, [this](const QString& id) {
+        showScreenGallery(this, id);
+    });
+    connect(screen_, &ArchiveScreen::archiveAction, this,
+            [this](const QString& action, const QString& path) {
+        if (busy_) return;
+        if (action == "recent" && recentPaths_.contains(path)) openArchive(path);
+        else if (action == "favorite" && favoriteFolders().contains(QFileInfo(path).absolutePath())) openArchive(path);
+        else if (action == "select") {
+            selectPath(path);
+            requestLivePreview(path);
+        } else if (action == "search-query") {
+            filterEntries(path);
+        } else if (action == "thumbnails") {
+            requestThumbnails(path);
+        } else if (action == "drag-entry") {
+            dragEntry(path);
+        } else if (action == "activate-entry") {
+            activateEntry(path);
+        } else {
+            if (!path.isEmpty()) selectPath(path);
+            runMenuCommand(action);
+        }
+    });
+
+    // Keep the native selection model for archive operations. WebEngine owns the visible view.
+    tree_ = new QTreeWidget(workspace);
+    tree_->setColumnCount(5);
+    tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    tree_->setUniformRowHeights(true);
+    tree_->hide();
+
+    progress_ = new QProgressBar(this);
+    progress_->setTextVisible(false);
+    progress_->hide();
+    statusBar()->addPermanentWidget(progress_);
+    updateActions();
+    connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive && preference("prefs-passwords", "when-another-app-is-in-front", false).toBool()) {
+            vault_.lock();
+        }
+    });
+    updateMenuBarIcon();
+    const auto lastCheck = QSettings().value("updates/lastCheck").toDateTime();
+    if (preference("prefs-general", "check-automatically", true).toBool() &&
+        (!lastCheck.isValid() || lastCheck.secsTo(QDateTime::currentDateTimeUtc()) > 86400)) {
+        QTimer::singleShot(1000, this, [this] { checkForUpdates(false); });
+    }
+    if (!QSettings().value("welcomeShown", false).toBool()) {
+        QTimer::singleShot(0, this, &MainWindow::showWelcome);
+    }
+    if (preference("prefs-general", "open-the-drop-bar", false).toBool()) {
+        QTimer::singleShot(0, this, &MainWindow::showDropBar);
+    }
+}
+
+void MainWindow::addRecent(const QString& path) {
+    if (!path.isEmpty()) {
+        recentPaths_.removeAll(path);
+        recentPaths_.prepend(path);
+        while (recentPaths_.size() > 10) recentPaths_.removeLast();
+        QSettings().setValue("recentArchives", recentPaths_);
+    }
+    recent_->clear();
+    for (const auto& recentPath : std::as_const(recentPaths_)) {
+        auto* item = recent_->addAction(QFileInfo(recentPath).fileName());
+        item->setToolTip(recentPath);
+        connect(item, &QAction::triggered, this, [this, recentPath] {
+            openArchive(recentPath);
+        });
+    }
+    recent_->setEnabled(!busy_ && !recentPaths_.isEmpty());
+}
+
+void MainWindow::openArchive(const QString& path, const std::string& password) {
+    if (busy_) return;
+    const auto absolute = QFileInfo(path).absoluteFilePath();
+    for (int index = 0; index < tabs_.size(); ++index) {
+        const auto& existing = index == activeTab_ ? archivePath_ : tabs_[index].path;
+        if (existing == absolute) {
+            activateTab(index);
+            return;
+        }
+    }
+    loadArchive(absolute, absolute, true, TabChange::Append, -1, password);
+}
+
+void MainWindow::stashCurrentTab() {
+    if (activeTab_ < 0) return;
+    auto& tab = tabs_[activeTab_];
+    tab.path = archivePath_;
+    tab.versions = std::move(versions_);
+    tab.cutPaths = std::move(cutPaths_);
+    tab.cutArchive = std::move(cutArchive_);
+    tab.version = version_;
+    tab.savedVersion = savedVersion_;
+    tab.direct = direct_;
+    tab.password = archivePassword_;
+}
+
+void MainWindow::setActiveTab(int index) {
+    const QSignalBlocker blocker(tabBar_);
+    activeTab_ = index;
+    tabBar_->setCurrentIndex(index);
+    tabBar_->setVisible(tabBar_->count() > 0);
+}
+
+void MainWindow::activateTab(int index) {
+    if (index < 0 || index == activeTab_) return;
+    setActiveTab(activeTab_);
+    if (busy_ || index >= tabs_.size()) return;
+    const auto& target = tabs_[index];
+    loadArchive(target.path, target.dataPath(), true, TabChange::Activate, index, target.password);
+}
+
+void MainWindow::updateTabLabel() {
+    if (activeTab_ < 0) return;
+    tabs_[activeTab_].path = archivePath_;
+    const auto title = QFileInfo(archivePath_).fileName();
+    tabBar_->setTabText(activeTab_, version_ == savedVersion_ ? title : title + QStringLiteral(" •"));
+    tabBar_->setTabToolTip(activeTab_, archivePath_);
+}
+
+void MainWindow::loadArchive(const QString& absolute, const QString& source, bool newDocument,
+                             TabChange change, int tab, const std::string& secret, bool remember) {
+    const auto password = !newDocument && secret.empty() ? archivePassword_ : secret;
+    auto entries = std::make_shared<std::vector<ArchiveEntry>>();
+    auto zip = std::make_shared<bool>();
+    auto editable = std::make_shared<bool>();
+    auto comment = std::make_shared<QString>();
+    auto format = std::make_shared<QString>();
+    auto editable7z = std::make_shared<bool>();
+    startJob(tr("Opening archive"), [source, entries, zip, editable, comment, format, editable7z, password](ProgressCallback) {
+        auto archive = ArchiveAccess::open(source.toStdString(), password);
+        if (!archive) return fromError(archive.error());
+        auto listing = archive.value().entries();
+        if (!listing) return fromError(listing.error());
+        *entries = std::move(listing.value());
+        *zip = archive.value().hasPackedSizes();
+        *editable = archive.value().isEditableZip();
+        *editable7z = archive.value().isEditableSevenZip();
+        *format = archive.value().formatName();
+        const auto current = archive.value().comment();
+        if (current) *comment = QString::fromStdString(current.value());
+        return Status::ok();
+    }, [this, absolute, entries, zip, editable, comment, format, editable7z, newDocument, change, tab, password, remember] {
+        if (newDocument) {
+            ++documentGeneration_;
+            attemptSavedPassword_ = true;
+            if (change != TabChange::Keep) stashCurrentTab();
+            if (change == TabChange::Activate) {
+                auto& prior = tabs_[tab];
+                versions_ = std::move(prior.versions);
+                cutPaths_ = std::move(prior.cutPaths);
+                cutArchive_ = std::move(prior.cutArchive);
+                version_ = prior.version;
+                savedVersion_ = prior.savedVersion;
+                direct_ = prior.direct && (*editable || *editable7z);
+                setActiveTab(tab);
+            } else {
+                for (const auto& path : versions_) QFile::remove(path);
+                versions_.clear();
+                cutPaths_.clear();
+                cutArchive_.clear();
+                version_ = savedVersion_ = -1;
+                direct_ = (*editable || *editable7z) && preference("prefs-general", "always-use-direct-mode", false).toBool();
+                if (change == TabChange::Append || activeTab_ < 0) {
+                    const QSignalBlocker blocker(tabBar_);
+                    tabs_.append(ArchiveTab{});
+                    const auto index = tabBar_->addTab(QFileInfo(absolute).fileName());
+                    setActiveTab(index);
+                }
+            }
+        }
+        zip_ = *editable;
+        editableSevenZip_ = *editable7z;
+        archivePassword_ = password;
+        if (remember && !password.empty()) QTimer::singleShot(0, this, [this, absolute, password] { rememberPassword(absolute, password); });
+        const QSignalBlocker blocker(tree_);
+        entryItems_.clear();
+        entryItems_.reserve(static_cast<qsizetype>(entries->size()));
+        tree_->clear();
+        QHash<QString, QTreeWidgetItem*> folders;
+        std::uint64_t size = 0;
+        std::uint64_t packed = 0;
+        qsizetype files = 0;
+        encrypted_ = false;
+        for (const auto& entry : *entries) {
+            const QString fullPath = QString::fromStdString(entry.path);
+            const auto parts = fullPath.split('/', Qt::SkipEmptyParts);
+            if (parts.isEmpty()) continue;
+            QTreeWidgetItem* parent = tree_->invisibleRootItem();
+            QString prefix;
+            for (qsizetype i = 0; i < parts.size(); ++i) {
+                if (!prefix.isEmpty()) prefix += '/';
+                prefix += parts.at(i);
+                const bool folder = i + 1 < parts.size() || entry.isDirectory;
+                if (folder && folders.contains(prefix)) {
+                    parent = folders.value(prefix);
+                    continue;
+                }
+
+                auto* item = new QTreeWidgetItem;
+                parent->addChild(item);
+                item->setText(0, parts.at(i));
+                item->setData(0, pathRole, prefix);
+                if (!entryItems_.contains(prefix)) entryItems_.insert(prefix, item);
+                item->setText(4, folder ? tr("Folder") : entry.isEncrypted ? tr("Encrypted file") : tr("File"));
+                if (folder) {
+                    folders.insert(prefix, item);
+                    parent = item;
+                    continue;
+                }
+
+                item->setData(0, encryptedRole, entry.isEncrypted);
+                if (entry.isEncrypted) {
+                    for (auto* ancestor = item->parent(); ancestor; ancestor = ancestor->parent()) {
+                        ancestor->setData(0, encryptedRole, true);
+                    }
+                }
+                size += entry.size;
+                packed += entry.compressedSize;
+                ++files;
+                encrypted_ |= entry.isEncrypted;
+            }
+        }
+        archivePath_ = absolute;
+        if (collectTimer_ && collectTimer_->isActive() && collectArchive_ != absolute) toggleCollectMode();
+        requestLivePreview({});
+        updateTabLabel();
+        archiveSearch_.clear();
+        setWindowTitle(tr("%1 — BitSquash").arg(QFileInfo(absolute).fileName()));
+        addRecent(absolute);
+        QJsonArray rows;
+        QHash<std::int64_t, QString> dates;
+        const QLocale locale;
+        for (const auto& entry : *entries) {
+            QString time;
+            if (entry.modified > 0) {
+                const auto cached = dates.constFind(entry.modified);
+                if (cached != dates.cend()) time = cached.value();
+                else {
+                    time = locale.toString(QDateTime::fromSecsSinceEpoch(entry.modified), QLocale::ShortFormat);
+                    if (dates.size() < 4096) dates.insert(entry.modified, time);
+                }
+            }
+            const double ratio = entry.size ? 100.0 * entry.compressedSize / entry.size : 0;
+            rows.append(QJsonObject{{"p", QString::fromStdString(entry.path)}, {"m", time},
+                {"mEpoch", static_cast<double>(entry.modified)}, {"comment", QString::fromStdString(entry.comment)},
+                {"s", static_cast<double>(entry.size)},
+                {"c", *zip ? QJsonValue(static_cast<double>(entry.compressedSize)) : QJsonValue()},
+                {"r", *zip ? QJsonValue(qRound(ratio)) : QJsonValue()},
+                {"k", entry.isDirectory ? QStringLiteral("Folder") :
+                    entry.isEncrypted ? tr("Encrypted file") : tr("File")}});
+        }
+        QJsonArray recents;
+        for (const auto& path : recentPaths_) recents.append(path);
+        QJsonObject details{
+            {"Where", QFileInfo(absolute).absolutePath()},
+            {"Format", *format},
+            {"Items", tr("%1 files, %2 folders").arg(files).arg(folders.size())},
+            {"Size", sizeText(size)}, {"Packed", *zip ? sizeText(packed) : QStringLiteral("—")},
+            {"Ratio", *zip && size ? QString::number(qRound(100.0 * packed / size)) + '%' : QStringLiteral("—")},
+            {"Encrypted", encrypted_ ? tr("Yes") : tr("No")}, {"Created", QStringLiteral("—")},
+            {"Comment", *comment}
+        };
+        if (newDocument && change != TabChange::Activate && password.empty() &&
+            preference("prefs-advanced", "index-archives-in-spotlight", true).toBool()) {
+            QStringList keywords;
+            for (const auto& entry : *entries) {
+                if (entry.isEncrypted) continue;
+                keywords << QString::fromStdString(entry.path).left(400);
+                if (keywords.size() >= 500) break;
+            }
+            indexArchiveForSearch(absolute, keywords, *comment);
+        }
+        archiveEntries_ = std::move(*entries);
+        screen_->setArchive({{"title", QFileInfo(absolute).fileName()}, {"entries", rows},
+                             {"details", details}, {"recent", recents}, {"editable", zip_ || editableSevenZip_}, {"direct", direct_}, {"modified", version_ != savedVersion_}});
+        updateActions();
+    }, {}, [this, absolute, source, newDocument, change, tab, password](const Error& error) {
+        if (error.code != archivePasswordRequired) return false;
+        if (!password.empty()) QMessageBox::warning(this, tr("Open Archive"), QString::fromStdString(error.message));
+        if (password.empty() && vault_.unlocked()) {
+            const auto saved = vault_.password(absolute);
+            if (!saved.isEmpty()) {
+                loadArchive(absolute, source, newDocument, change, tab, saved.toStdString());
+                return true;
+            }
+        }
+        std::string entered;
+        bool keep = false;
+        if (askPassword(entered, &keep, false)) loadArchive(absolute, source, newDocument, change, tab, entered, keep);
+        return true;
+    });
+}
+
+void MainWindow::filterEntries(const QString& query) {
+    archiveSearch_ = query;
+    if (query.isEmpty()) return;
+    const auto selected = tree_->selectedItems();
+    if (selected.isEmpty()) return;
+    const auto matches = [&](const QString& path) {
+        return !query.contains('/') && path.contains(query, Qt::CaseInsensitive);
+    };
+    QSet<QString> matchingFolders;
+    if (std::ranges::any_of(selected, [&](const auto* item) {
+        return item->text(4) == tr("Folder") && !matches(item->data(0, pathRole).toString());
+    })) {
+        for (const auto& entry : archiveEntries_) {
+            const auto path = QString::fromStdString(entry.path);
+            if (!matches(path)) continue;
+            auto slash = path.lastIndexOf('/');
+            while (slash > 0) {
+                const auto parent = path.left(slash);
+                if (matchingFolders.contains(parent)) break;
+                matchingFolders.insert(parent);
+                slash = path.lastIndexOf('/', slash - 1);
+            }
+        }
+    }
+    for (auto* item : selected) {
+        const auto path = item->data(0, pathRole).toString();
+        if (!matches(path) && !matchingFolders.contains(path)) item->setSelected(false);
+    }
+}
+
+void MainWindow::updateActions() {
+    const bool ready = !busy_ && !archivePath_.isEmpty();
+    open_->setEnabled(!busy_);
+    create_->setEnabled(!busy_);
+    recent_->setEnabled(!busy_ && !recentPaths_.isEmpty());
+    tree_->setEnabled(!busy_);
+    extract_->setEnabled(ready);
+    test_->setEnabled(ready);
+    tabBar_->setEnabled(!busy_);
+}
+
+void MainWindow::startJob(const QString& label, ArchiveOperation operation,
+                          std::function<void()> onSuccess, const QString& extractionDestination,
+                          std::function<bool(const Error&)> onFailure) {
+    busy_ = true;
+    updateActions();
+    const auto logDetail = preference("prefs-advanced", "log-detail", 0).toInt();
+    if (logDetail == 0 || logDetail == 4) appendTranscript(label);
+    statusBar()->showMessage(label);
+    progress_->setRange(0, 0);
+    progress_->show();
+
+    auto* watcher = new QFutureWatcher<Status>(this);
+    connect(watcher, &QFutureWatcher<Status>::progressValueChanged, this, [this, watcher](int value) {
+        if (value <= 0) return;
+        progress_->setRange(0, watcher->progressMaximum());
+        progress_->setValue(value);
+    });
+    connect(watcher, &QFutureWatcher<Status>::finished, this,
+            [this, watcher, label, logDetail, onSuccess = std::move(onSuccess), onFailure = std::move(onFailure)] {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        busy_ = false;
+        progress_->hide();
+        statusBar()->clearMessage();
+        updateActions();
+        if (logDetail != 1 && (!result || logDetail == 0 || logDetail == 4)) {
+            appendTranscript(result ? tr("%1 — Completed").arg(label) :
+                                      tr("%1 — %2").arg(label, QString::fromStdString(result.error.message)));
+        }
+        if (result) onSuccess();
+        else if (!onFailure || !onFailure(result.error)) {
+            attemptSavedPassword_ = false;
+            QMessageBox::warning(this, label, QString::fromStdString(result.error.message));
+        }
+    });
+    const auto future = runArchiveJob(std::move(operation));
+    watcher->setFuture(future);
+    if (!extractionDestination.isEmpty()) {
+        operationsQueue()->observeExtraction(archivePath_, extractionDestination, future);
+        if (preference("prefs-advanced", "open-the-queue-when-a-job-starts", false).toBool()) showQueue();
+    }
+}
+
+void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypted, const QString& presetId) {
+    QString archiveName;
+    if (inputs.isEmpty()) {
+        const auto draft = prepareArchive(this, collectedPaths_);
+        if (!draft) return;
+        inputs = draft->inputs;
+        archiveName = draft->name;
+    }
+    const auto request = chooseSave(this, inputs, zipPreset, encrypted, presetId, archiveName);
+    if (!request) return;
+    const auto destination = request->path;
+    std::vector<std::filesystem::path> sources;
+    for (const auto& input : std::as_const(inputs)) sources.emplace_back(QDir::cleanPath(input).toStdString());
+    if (request->onePerItem) {
+        QStringList targets;
+        QSet<QString> seen;
+        for (const auto& source : sources) {
+            const auto name = QString::fromStdString(source.filename().string()) + '.' + request->suffix;
+            const auto target = QDir(destination).filePath(name);
+            if (seen.contains(target) || QFileInfo::exists(target) || QFileInfo::exists(target + ".001")) {
+                QMessageBox::warning(this, tr("Create Archives"), tr("An output already exists at %1.").arg(target));
+                return;
+            }
+            seen.insert(target);
+            targets << target;
+        }
+        startJob(tr("Creating archives"), [sources, targets, request = *request](ProgressCallback progress) {
+            auto settings = request.options;
+            settings.requireNew = true;
+            for (qsizetype index = 0; index < targets.size(); ++index) {
+                const auto result = bs::createArchive(targets[index].toStdString(), {sources[index]}, request.format,
+                                                      settings, {}, request.layout);
+                if (!result) return result;
+                progress(index + 1, targets.size());
+            }
+            return Status::ok();
+        }, [this, targets, inputs, request = *request] {
+            for (const auto& input : inputs) collectedPaths_.removeAll(input);
+            for (auto target : targets) {
+                if (request.options.splitBytes) target += ".001";
+                if (request.rememberPassword) rememberPassword(target, request.options.password);
+            }
+            const auto output = QFileInfo(targets.constFirst()).absolutePath();
+            request.completion.run(this, output);
+            moveSavedInputs(this, inputs, output, request.moveOriginalsTo);
+            revealInFileManager(request.options.splitBytes ? targets.constFirst() + ".001" : targets.constFirst());
+            if (request.closeWhenDone) close();
+        });
+        return;
+    }
+    startJob(tr("Creating archive"), [sources, request = *request](ProgressCallback progress) {
+        return bs::createArchive(request.path.toStdString(), sources, request.format,
+                                 request.options, std::move(progress), request.layout);
+    }, [this, destination, saved = inputs, format = request->format, split = request->options.splitBytes > 0,
+        completion = request->completion, moveTo = request->moveOriginalsTo, closeWhenDone = request->closeWhenDone,
+        createdPassword = request->options.password, secret = request->rememberPassword ? request->options.password : std::string{}] {
+        for (const auto& file : saved) collectedPaths_.removeAll(file);
+        rememberPassword(split ? destination + ".001" : destination, secret);
+        completion.run(this, split ? destination + ".001" : destination);
+        moveSavedInputs(this, saved, split ? destination + ".001" : destination, moveTo);
+        if (closeWhenDone || format == ArchiveFormat::Dmg) {
+            revealInFileManager(split ? destination + ".001" : destination);
+            if (closeWhenDone) close();
+            else statusBar()->showMessage(tr("Disk image created"), 5000);
+        } else {
+            const auto first = split ? destination + ".001" : destination;
+            openArchive(first, format == ArchiveFormat::SevenZip ? createdPassword : std::string{});
+        }
+    });
+}
+
+void MainWindow::extractArchive(const QString& presetId) {
+    QStringList selected;
+    for (const auto* item : tree_->selectedItems()) selected << item->data(0, pathRole).toString();
+    auto request = chooseExtraction(this, archivePath_, archiveEntries_, selected, presetId);
+    bool remember = false;
+    if (!request || (request->passwordRequired && !askPassword(request->options.password, &remember))) return;
+    if (request->archiveDisposition && version_ != savedVersion_) {
+        QMessageBox::information(this, tr("Extract Archive"), tr("Save the open archive before moving or trashing it."));
+        return;
+    }
+    extractTo(request->destination, std::move(request->options), request->showFiles, remember, request->completion,
+              request->archiveDisposition, request->archiveFolder, request->closeWhenDone);
+}
+
+void MainWindow::extractTo(const QString& destination, ExtractOptions settings, bool showFiles, bool remember,
+                           CompletionAction completion, int archiveDisposition, const QString& archiveFolder, bool closeWhenDone) {
+    startJob(tr("Extracting archive"),
+             [source = dataPath(), destination, settings](ProgressCallback progress) mutable {
+        auto archive = ArchiveAccess::open(source.toStdString(), settings.password);
+        if (!archive) return fromError(archive.error());
+        settings.progress = std::move(progress);
+        return archive.value().extract(destination.toStdString(), settings);
+    }, [this, destination, showFiles, completion, archiveDisposition, archiveFolder, closeWhenDone, secret = remember ? settings.password : std::string{}] {
+        rememberPassword(archivePath_, secret);
+        if (showFiles && completion.type != CompletionAction::Reveal) revealInFileManager(destination);
+        completion.run(this, destination);
+        statusBar()->showMessage(tr("Extracted to %1").arg(QDir::toNativeSeparators(destination)));
+        if (archiveDisposition) {
+            const auto original = archivePath_;
+            QFile archive(original);
+            if (archiveDisposition == 1) {
+                if (archive.moveToTrash()) {
+                    removeArchiveFromSearch(original);
+                    closeArchive();
+                } else QMessageBox::warning(this, tr("Move Archive to Trash"), archive.errorString());
+            } else {
+                const auto target = QDir(archiveFolder).filePath(QFileInfo(original).fileName());
+                if (target == original) return;
+                if (archive.rename(target)) {
+                    removeArchiveFromSearch(original);
+                    if (closeWhenDone) closeArchive();
+                    else loadArchive(target, target, true);
+                } else QMessageBox::warning(this, tr("Move Archive"), archive.errorString());
+            }
+        } else if (closeWhenDone) {
+            closeArchive();
+        }
+    }, destination);
+}
+
+void MainWindow::testArchive() {
+    std::string password;
+    bool remember = false;
+    if (encrypted_ && !askPassword(password, &remember)) return;
+    startJob(tr("Testing archive"), [source = dataPath(), password](ProgressCallback progress) {
+        auto archive = ArchiveAccess::open(source.toStdString(), password);
+        if (!archive) return fromError(archive.error());
+        return archive.value().test(password, std::move(progress));
+    }, [this, secret = remember ? password : std::string{}] {
+        rememberPassword(archivePath_, secret);
+        QMessageBox::information(this, tr("Test Archive"), tr("The archive passed its integrity check."));
+    });
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (queue_ && queue_->hasWork()) {
+        showQueue();
+        statusBar()->showMessage(tr("Finish or cancel queued jobs before closing."), 5000);
+        event->ignore();
+        return;
+    }
+    if (busy_ || !confirmCloseArchive()) {
+        event->ignore();
+        return;
+    }
+    if (std::ranges::any_of(tabs_, [this](const ArchiveTab& tab) {
+            return &tab != (activeTab_ >= 0 ? &tabs_.at(activeTab_) : nullptr) && tab.modified();
+        }) && QMessageBox::question(this, tr("Unsaved Archive Tabs"),
+             tr("Discard unsaved changes in the other archive tabs?")) != QMessageBox::Yes) event->ignore();
+    else QMainWindow::closeEvent(event);
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+    if (busy_ || !event->mimeData()->hasUrls()) return;
+    const auto urls = event->mimeData()->urls();
+    if (std::all_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); })) {
+        event->acceptProposedAction();
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent* event) {
+    if (busy_) return;
+    QStringList inputs;
+    for (const auto& url : event->mimeData()->urls()) {
+        if (!url.isLocalFile()) return;
+        inputs << url.toLocalFile();
+    }
+    if (inputs.isEmpty()) return;
+    event->acceptProposedAction();
+    const QFileInfo first(inputs.constFirst());
+    const QStringList archiveSuffixes = {"zip", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
+        "xz", "txz", "z", "tz", "zst", "tzst", "br", "tbr", "cpio", "cpgz", "xar", "iso", "dmg", "cab", "lha", "001",
+        "lzh", "deb", "epub", "jar", "war", "ear", "cbz", "rar", "cbr"};
+    if (inputs.size() == 1 && first.isFile() && (archiveSuffixes.contains(first.suffix().toLower()) ||
+        std::ranges::any_of(archiveHelpers(), [&](const auto& helper) { return helper.extension == first.suffix().toLower(); }))) {
+        openArchive(first.absoluteFilePath());
+    } else if (!archivePath_.isEmpty() && (zip_ || editableSevenZip_)) {
+        addFiles(inputs);
+    } else {
+        createArchive(inputs);
+    }
+}
+
+} // namespace bs

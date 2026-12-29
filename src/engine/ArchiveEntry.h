@@ -1,0 +1,26 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace bs {
+
+// One entry inside an archive. Paths are normalized UTF-8 with '/' separators,
+// no leading slash and no trailing slash for directories.
+struct ArchiveEntry {
+    std::string path;
+    std::uint64_t size = 0;           // uncompressed size in bytes
+    std::uint64_t compressedSize = 0; // compressed size in bytes
+    std::int64_t modified = 0;        // Unix epoch seconds (UTC)
+    std::uint32_t crc = 0;
+    bool isDirectory = false;
+    bool isEncrypted = false;
+    bool hasComment = false;
+    std::string comment;
+
+    std::string name() const;
+    std::string parentPath() const;
+    bool isHidden() const;
+};
+
+} // namespace bs
