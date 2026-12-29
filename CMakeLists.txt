@@ -59,7 +59,6 @@ add_library(bitsquash-ui STATIC
     src/ui/ArchiveMenus.cpp
     src/ui/ArchiveDraft.cpp
     src/ui/ArchiveFilters.cpp
-    src/ui/ArchiveHelpers.cpp
     src/ui/AppSetup.cpp
     src/ui/ChecksumsDialog.cpp
     src/ui/CompletionAction.cpp

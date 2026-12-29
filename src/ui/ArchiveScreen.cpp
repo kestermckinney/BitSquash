@@ -59,6 +59,12 @@ private:
 ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
     auto* localPage = new MockupPage(this);
     setPage(localPage);
+    QWebEngineScript mode;
+    mode.setName(QStringLiteral("BitSquash Archive View"));
+    mode.setInjectionPoint(QWebEngineScript::DocumentCreation);
+    mode.setWorldId(QWebEngineScript::MainWorld);
+    mode.setSourceCode(QStringLiteral("window.bitSquashArchiveView = true;"));
+    localPage->scripts().insert(mode);
     localPage->action = [this](const QUrl& url) {
         const QUrlQuery query(url);
         const auto action = query.queryItemValue("name");
@@ -135,7 +141,7 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     dialog->setObjectName(dialogName);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QObject::tr("BitSquash Settings"));
-    dialog->resize(960, 780);
+    dialog->resize(850, 650);
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     auto* view = new QWebEngineView(dialog);

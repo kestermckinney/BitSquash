@@ -21,6 +21,7 @@
 #include <QLabel>
 #include <QMimeData>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <algorithm>
 #include <set>
@@ -393,27 +394,17 @@ void MainWindow::closeTab(int index) {
 }
 
 void MainWindow::addFiles(QStringList files, bool interactive) {
-    if (files.isEmpty()) files = QFileDialog::getOpenFileNames(this, tr("Add Files"));
-    if (files.isEmpty()) return;
     if (archivePath_.isEmpty()) {
         createArchive(files);
         return;
     }
+    if (!interactive && files.isEmpty()) return;
     QString base;
     const auto selected = tree_->selectedItems();
     if (selected.size() == 1) {
         const auto* item = selected.constFirst();
         const auto path = item->data(0, pathRole).toString();
         base = item->text(4) == tr("Folder") ? path + '/' : parentPath(path);
-    }
-    for (const auto& file : files) {
-        const auto input = QFileInfo(file).canonicalFilePath();
-        const auto active = QFileInfo(archivePath_).canonicalFilePath();
-        if (!validName(QFileInfo(file).fileName()) || active == input ||
-            (QFileInfo(file).isDir() && active.startsWith(input + '/'))) {
-            QMessageBox::warning(this, tr("Add Files"), tr("Choose inputs outside the open archive."));
-            return;
-        }
     }
     if (!zip_ && !editableSevenZip_) {
         QMessageBox::information(this, tr("Add Files"), tr("Open a writable ZIP or non-solid, unencrypted 7z archive."));
@@ -428,6 +419,41 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         dialog.setWindowTitle(tr("Add to Archive"));
         auto* form = new QFormLayout(&dialog);
         form->addRow(new QLabel(tr("Add to %1").arg(base.isEmpty() ? tr("the top level") : base).toHtmlEscaped(), &dialog));
+        dialog.resize(520, 380);
+        auto* inputs = new QListWidget(&dialog);
+        inputs->setAccessibleName(tr("Items to add"));
+        inputs->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        files.removeDuplicates();
+        inputs->addItems(files);
+        form->addRow(inputs);
+        auto* inputButtons = new QHBoxLayout;
+        auto* chooseFiles = new QPushButton(tr("Add Files…"), &dialog);
+        auto* chooseFolder = new QPushButton(tr("Add Folder…"), &dialog);
+        auto* remove = new QPushButton(tr("Remove"), &dialog);
+        inputButtons->addWidget(chooseFiles);
+        inputButtons->addWidget(chooseFolder);
+        inputButtons->addWidget(remove);
+        inputButtons->addStretch();
+        form->addRow(inputButtons);
+        const auto append = [inputs](const QStringList& paths) {
+            for (const auto& path : paths) {
+                if (inputs->findItems(path, Qt::MatchExactly).isEmpty()) inputs->addItem(path);
+            }
+        };
+        connect(chooseFiles, &QPushButton::clicked, &dialog, [&dialog, append] {
+            append(QFileDialog::getOpenFileNames(&dialog, tr("Add Files")));
+        });
+        connect(chooseFolder, &QPushButton::clicked, &dialog, [&dialog, append] {
+            const auto folder = QFileDialog::getExistingDirectory(&dialog, tr("Add Folder"));
+            if (!folder.isEmpty()) append({folder});
+        });
+        remove->setEnabled(false);
+        connect(inputs, &QListWidget::itemSelectionChanged, &dialog, [inputs, remove] {
+            remove->setEnabled(!inputs->selectedItems().isEmpty());
+        });
+        connect(remove, &QPushButton::clicked, &dialog, [inputs] {
+            for (const auto* item : inputs->selectedItems()) delete inputs->takeItem(inputs->row(item));
+        });
         auto* macFiles = new QCheckBox(tr("Leave out Mac-only files"), &dialog);
         macFiles->setChecked(options.removeMacFiles);
         auto* remember = new QCheckBox(tr("Remember the choice for Mac-only files"), &dialog);
@@ -441,11 +467,20 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         for (const auto& item : filters) filter->addItem(item.name);
         form->addRow(tr("Leave out"), filter);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
+        auto* add = buttons->button(QDialogButtonBox::Ok);
+        const auto updateAdd = [inputs, add] {
+            add->setEnabled(inputs->count() > 0);
+            add->setText(tr("Add %n item(s)", nullptr, inputs->count()));
+        };
+        connect(inputs->model(), &QAbstractItemModel::rowsInserted, &dialog, updateAdd);
+        connect(inputs->model(), &QAbstractItemModel::rowsRemoved, &dialog, updateAdd);
+        updateAdd();
         connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         form->addRow(buttons);
         if (dialog.exec() != QDialog::Accepted) return;
+        files.clear();
+        for (int row = 0; row < inputs->count(); ++row) files << inputs->item(row)->text();
         options.removeMacFiles = macFiles->isChecked();
         options.includeHidden = showHidden->isChecked();
         if (remember->isChecked()) {
@@ -455,6 +490,16 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
             options.includeEntry = [expression = filters[filter->currentIndex() - 1].expression](const ArchiveEntry& entry) {
                 return !filterMatches(expression, entry);
             };
+        }
+    }
+
+    for (const auto& file : files) {
+        const auto input = QFileInfo(file).canonicalFilePath();
+        const auto active = QFileInfo(archivePath_).canonicalFilePath();
+        if (!validName(QFileInfo(file).fileName()) || active == input ||
+            (QFileInfo(file).isDir() && active.startsWith(input + '/'))) {
+            QMessageBox::warning(this, tr("Add Files"), tr("Choose inputs outside the open archive."));
+            return;
         }
     }
 
@@ -1029,7 +1074,6 @@ void MainWindow::openWithAction(const QString& action, const QStringList& paths)
 }
 
 void MainWindow::runMenuCommand(const QString& action, const QString& place) {
-    if (action == "helpers") { manageArchiveHelpers(); return; }
     if (action == "favorites") { manageFavorites(); return; }
     if (action == "file-rules") { manageFileRules(); return; }
     if (action == "menu-bar-setting") { updateMenuBarIcon(); return; }

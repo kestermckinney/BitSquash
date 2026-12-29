@@ -117,7 +117,6 @@ private:
     void manageCli(bool install);
     void checkForUpdates(bool manual);
     void manageFavorites();
-    void manageArchiveHelpers();
     void manageFileRules();
     void activateEntry(const QString& path);
     enum class Place { Sidebar, MoveMenu, ExtractMenu };

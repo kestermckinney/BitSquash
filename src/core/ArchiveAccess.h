@@ -3,24 +3,12 @@
 #include "engine/ArchiveReader.h"
 #include "ArchiveLayout.h"
 
-#include <QJsonObject>
 #include <QStringList>
 
 namespace bs {
 
 constexpr int archivePasswordRequired = -42;
 
-struct ArchiveHelper {
-    QString name;
-    QString extension;
-    QString executable;
-    QStringList listArguments;
-    QStringList readArguments;
-    QStringList testArguments;
-};
-
-Result<ArchiveHelper> parseArchiveHelper(const QJsonObject& definition);
-QList<ArchiveHelper> archiveHelpers();
 QString sevenZipExecutable();
 
 class ArchiveAccess {
@@ -42,7 +30,7 @@ public:
 private:
     std::optional<ArchiveReader> native_;
     std::shared_ptr<TemporaryFolder> volumeStorage_;
-    std::optional<ArchiveHelper> helper_;
+    QString sevenZipTool_;
     bool sevenZip_ = false;
     bool editableSevenZip_ = false;
     QString path_;

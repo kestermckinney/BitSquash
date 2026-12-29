@@ -53,7 +53,7 @@ void PreferencesBridge::chooseFolder(const QString& key, const QString& current)
 
 void PreferencesBridge::runAction(const QString& action) {
     if (action == "archive-types" || action == "vault" || action == "lock-vault" ||
-        action == "filters" || action == "helpers" || action == "extensions" || action == "favorites" || action == "file-rules") emit requested(action);
+        action == "filters" || action == "extensions" || action == "favorites" || action == "file-rules") emit requested(action);
 }
 
 void PreferencesBridge::transferPresets(const QString& group, bool exporting) {

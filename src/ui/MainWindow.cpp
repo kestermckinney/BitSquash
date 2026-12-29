@@ -716,8 +716,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
     const QStringList archiveSuffixes = {"zip", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
         "xz", "txz", "z", "tz", "zst", "tzst", "br", "tbr", "cpio", "cpgz", "xar", "iso", "dmg", "cab", "lha", "001",
         "lzh", "deb", "epub", "jar", "war", "ear", "cbz", "rar", "cbr"};
-    if (inputs.size() == 1 && first.isFile() && (archiveSuffixes.contains(first.suffix().toLower()) ||
-        std::ranges::any_of(archiveHelpers(), [&](const auto& helper) { return helper.extension == first.suffix().toLower(); }))) {
+    if (inputs.size() == 1 && first.isFile() && archiveSuffixes.contains(first.suffix().toLower())) {
         openArchive(first.absoluteFilePath());
     } else if (!archivePath_.isEmpty() && (zip_ || editableSevenZip_)) {
         addFiles(inputs);

@@ -55,7 +55,6 @@ private slots:
     void opensAndSwitchesArchiveTabs();
     void checksFilenameEncryptedSevenZip();
     void editsNonSolidSevenZip();
-    void runsCustomArchiveHelper();
     void savesFilteredLayout();
     void refusesRenamedPathCollision();
     void appliesLegacyZipEncoding();
@@ -63,6 +62,7 @@ private slots:
     void validatesExtraSaveParameters();
     void matchesExtendedFilterRules();
     void movesArchiveToFavoriteFolder();
+    void routesEmptyWorkspaceActions();
     void finderSelectionPrefillsNewArchive();
     void quitOnLastWindowSettingAppliesImmediately();
     void scrollsAndSearchesLargeListings();
@@ -225,43 +225,6 @@ void UiTests::editsNonSolidSevenZip() {
     QVERIFY(names.contains("renamed/new.txt"));
     QVERIFY(!names.contains("original/delete.txt"));
     QVERIFY(!names.contains("renamed/delete.txt"));
-}
-
-void UiTests::runsCustomArchiveHelper() {
-    QTemporaryDir temp;
-    const auto helperPath = temp.filePath("fixture-helper");
-    QFile helper(helperPath);
-    QVERIFY(helper.open(QIODevice::WriteOnly));
-    QVERIFY(helper.write(R"script(#!/bin/sh
-case "$1" in
-list) printf '%s' '{"entries":[{"path":"folder/test.txt","size":4,"directory":false}]}' ;;
-read) test "$3" = 'folder/test.txt' && printf 'test' ;;
-test) test -f "$2" ;;
-*) exit 1 ;;
-esac
-)script") > 0);
-    helper.close();
-    QVERIFY(helper.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
-    const QJsonObject definition{{"name", "Fixture Helper"}, {"extension", "bsfixture"}, {"executable", helperPath},
-        {"listArguments", QJsonArray{"list", "{archive}"}}, {"readArguments", QJsonArray{"read", "{archive}", "{entry}"}},
-        {"testArguments", QJsonArray{"test", "{archive}"}}};
-    QVERIFY(bs::parseArchiveHelper(definition));
-    QSettings settings;
-    settings.setValue("archiveHelperDefinitions", QVariantList{QJsonDocument(definition).toJson()});
-    const auto path = temp.filePath("fixture.bsfixture");
-    QFile fixture(path);
-    QVERIFY(fixture.open(QIODevice::WriteOnly));
-    fixture.close();
-    auto archive = bs::ArchiveAccess::open(path.toStdString());
-    QVERIFY2(archive, archive ? "" : archive.error().message.c_str());
-    QCOMPARE(archive.value().formatName(), "Fixture Helper");
-    QVERIFY(archive.value().test({}));
-    auto extracted = archive.value().extract(temp.filePath("out").toStdString(), {});
-    QVERIFY2(extracted, extracted.error.message.c_str());
-    QFile output(temp.filePath("out/folder/test.txt"));
-    QVERIFY(output.open(QIODevice::ReadOnly));
-    QCOMPARE(output.readAll(), QByteArray("test"));
-    settings.remove("archiveHelperDefinitions");
 }
 
 void UiTests::savesFilteredLayout() {
@@ -511,6 +474,19 @@ void UiTests::movesArchiveToFavoriteFolder() {
     settings.setValue("favoriteFolders", QStringList{});
     settings.remove("favoriteFolderVisibility");
     settings.remove("preferences/prefs-places/offer-the-trash-in-the-move-menu");
+}
+
+void UiTests::routesEmptyWorkspaceActions() {
+    bs::ArchiveScreen screen;
+    screen.show();
+    QSignalSpy actions(&screen, &bs::ArchiveScreen::archiveAction);
+    QSignalSpy previews(&screen, &bs::ArchiveScreen::previewRequested);
+    QTRY_VERIFY(browserValue(&screen, "document.querySelector('#stage h3')?.textContent === 'Drop files here'").toBool());
+    QVERIFY(browserValue(&screen, "getComputedStyle(document.querySelector('#rail')).display === 'none'").toBool());
+    QVERIFY(browserValue(&screen, R"JS(document.querySelector('[data-act="command:add-files"]').click(); true)JS").toBool());
+    QTRY_COMPARE(actions.size(), 1);
+    QCOMPARE(actions.takeFirst().at(0).toString(), QStringLiteral("add-files"));
+    QCOMPARE(previews.size(), 0);
 }
 
 void UiTests::scrollsAndSearchesLargeListings() {
