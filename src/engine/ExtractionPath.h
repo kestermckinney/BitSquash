@@ -14,25 +14,26 @@ inline Result<std::optional<std::filesystem::path>> extractionPath(
     namespace fs = std::filesystem;
     std::error_code error;
     auto target = root;
-    for (const auto& part : relative) {
-        target /= part;
+    for (auto part = relative.begin(); part != relative.end(); ++part) {
+        target /= *part;
         const auto type = fs::symlink_status(target, error).type();
         if (error == std::errc::no_such_file_or_directory) error.clear();
         if (error) return Error{1, "Cannot check destination: " + target.string()};
-        if (type == fs::file_type::symlink) return Error{1, "Destination contains a symbolic link: " + target.string()};
+        const bool replacesLink = entry.isSymlink && std::next(part) == relative.end();
+        if (type == fs::file_type::symlink && !replacesLink) return Error{1, "Destination contains a symbolic link: " + target.string()};
     }
 
     if (entry.isDirectory) return std::optional{target};
     const auto type = fs::symlink_status(target, error).type();
     if (type == fs::file_type::not_found) return std::optional{target};
     if (error) return Error{1, "Cannot check destination: " + target.string()};
-    if (type != fs::file_type::regular) return Error{1, "Destination is not a regular file: " + target.string()};
+    if (type != fs::file_type::regular && type != fs::file_type::symlink) return Error{1, "Destination is not a regular file: " + target.string()};
     const auto found = options.fileConflictOverrides.find(entry.path);
     const auto rule = found != options.fileConflictOverrides.end() ? found->second : options.fileConflict;
     if (rule == FileConflictRule::Replace || (rule == FileConflictRule::Default && options.overwrite)) {
         return std::optional{target};
     }
-    if (rule == FileConflictRule::KeepNewer && entry.modified > 0) {
+    if (rule == FileConflictRule::KeepNewer && entry.modified > 0 && type == fs::file_type::regular) {
         const auto existing = fs::last_write_time(target, error);
         if (error) return Error{1, "Cannot read modification time: " + target.string()};
         const auto entryDate = std::chrono::sys_seconds(std::chrono::seconds(entry.modified));

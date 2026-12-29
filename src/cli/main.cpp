@@ -381,6 +381,7 @@ int cmdExtract(const Args& args) {
         std::cerr << "Extract failed: " << st.error.message << "\n";
         return 1;
     }
+    if (!st.warning.empty()) std::cerr << "Warning: " << st.warning << "\n";
     std::cout << "Extracted to " << args.to << "\n";
     return 0;
 }

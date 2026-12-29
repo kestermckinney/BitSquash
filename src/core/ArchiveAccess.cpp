@@ -1,6 +1,7 @@
 #include "ArchiveAccess.h"
 
 #include "engine/ExtractionPath.h"
+#include "engine/ExtractionWriter.h"
 #include "engine/SourceFilter.h"
 
 #include <QCoreApplication>
@@ -10,9 +11,9 @@
 #include <QFile>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 
 #include <algorithm>
 #include <set>
@@ -85,12 +86,35 @@ Status run(const QString& executable, const QStringList& arguments, const std::s
                                   : message);
 }
 
-QStringList sevenArguments(const QString& command, const QString& archive, QStringList entries = {},
-                           QStringList extra = {}) {
-    QStringList arguments{command, "-sccUTF-8", "-bse2", "-bsp0", "-spd"};
-    arguments << extra << "--" << archive << entries;
+QStringList sevenArguments(const QString& command, const QString& archive, QStringList extra = {}) {
+    QStringList arguments{command, "-sccUTF-8", "-scsUTF-8", "-bse2", "-bsp0", "-spd"};
+    arguments << extra << "--" << archive;
     return arguments;
 }
+
+// Entry names go through a list file. QProcess decomposes accented characters in
+// arguments on macOS, and 7-Zip then finds no entry with the composed name.
+class EntryList {
+public:
+    explicit EntryList(const QStringList& entries) {
+        if (!file_.open()) return;
+        QByteArray content;
+        for (const auto& entry : entries) content += '"' + entry.toUtf8() + "\"\n";
+        valid_ = file_.write(content) == content.size() && file_.flush();
+    }
+
+    bool valid() const { return valid_; }
+    // The list must come before "--", which turns off the @ prefix.
+    QStringList arguments(const QString& command, const QString& archive, const QStringList& extra) const {
+        QStringList result{command, "-sccUTF-8", "-scsUTF-8", "-bse2", "-bsp0", "-spd"};
+        result << extra << archive << '@' + file_.fileName();
+        return result;
+    }
+
+private:
+    QTemporaryFile file_;
+    bool valid_ = false;
+};
 
 Result<QByteArray> capture(const QString& tool, const QStringList& arguments, const std::string& password = {},
                            bool sevenZip = false) {
@@ -136,7 +160,7 @@ Result<Listing> listing(const QByteArray& bytes) {
             fields.insert(line.left(equals), line.mid(equals + 3));
         }
         const auto attributes = fields.value(u"Attributes");
-        if (attributes.contains(u" l") || fields.contains(u"Symbolic Link") || fields.contains(u"Hard Link")) continue;
+        if (fields.contains(u"Symbolic Link") || fields.contains(u"Hard Link")) continue;
         const auto path = fields.value(u"Path");
         bool sizeValid = false;
         ArchiveEntry entry;
@@ -145,6 +169,15 @@ Result<Listing> listing(const QByteArray& bytes) {
         entry.path = path.toString().toStdString();
         if (!names.insert(entry.path).second) return Error{1, "Unsafe or ambiguous entry in 7-Zip listing"};
         entry.isDirectory = attributes.startsWith(u'D') || fields.value(u"Folder") == u"+";
+        const auto permissions = attributes.mid(attributes.lastIndexOf(u' ') + 1);
+        if (permissions.size() == 10) {
+            entry.isSymlink = permissions.front() == u'l';
+            for (int bit = 0; bit < 9; ++bit) {
+                const auto flag = permissions[bit + 1];
+                // Uppercase S and T mark a special bit without execute permission.
+                if (flag != u'-' && flag != u'S' && flag != u'T') entry.mode |= 0400u >> bit;
+            }
+        }
         entry.compressedSize = fields.value(u"Packed Size").toULongLong();
         entry.isEncrypted = fields.value(u"Encrypted") == u"+";
         const auto stamp = fields.value(u"Modified").left(19);
@@ -165,8 +198,9 @@ Status streamEntry(const QString& tool, const QString& archive, const QString& e
                    const std::string& password, std::uint64_t expected, const Sink& sink,
                    const std::function<bool()>& cancel = {}) {
     auto received = std::uint64_t{0};
-    const auto args = sevenArguments("x", archive, {entry}, {"-so", "-bso0"});
-    const auto status = run(tool, args, password, [&](const QByteArray& chunk) {
+    const EntryList names({entry});
+    if (!names.valid()) return fail("Cannot prepare the entry list for 7-Zip.");
+    const auto status = run(tool, names.arguments("x", archive, {"-so", "-bso0"}), password, [&](const QByteArray& chunk) {
         const auto size = static_cast<std::uint64_t>(chunk.size());
         if (size > expected - received || !sink(chunk)) return false;
         received += size;
@@ -181,15 +215,20 @@ bool suffixMatches(const QString& path, const QString& suffix) {
 }
 
 void copyInputs(const fs::path& source, const fs::path& root, const fs::path& relative,
-                const fs::path& stagePath, const fs::path& outputPath, const AddOptions& options) {
-    const auto type = fs::symlink_status(source);
+                const fs::path& stagePath, const fs::path& outputPath, const AddOptions& options,
+                const fs::path& linkRoot) {
+    const auto link = sourceLink(source, linkRoot);
+    if (link == SourceLink::Skip) return;
+    const auto type = link == SourceLink::Follow ? fs::status(source) : fs::symlink_status(source);
     const auto canonical = fs::weakly_canonical(source);
     if (canonical == stagePath || canonical == outputPath || !includeSource(options, source, relative.generic_string())) return;
-    if (fs::is_directory(type)) {
+    if (link == SourceLink::Keep) {
+        fs::copy_symlink(source, root / relative);
+    } else if (fs::is_directory(type)) {
         fs::create_directory(root / relative);
         for (const auto& child : fs::directory_iterator(source)) {
             if (!options.includeHidden && child.path().filename().string().starts_with('.')) continue;
-            copyInputs(child.path(), root, relative / child.path().filename(), stagePath, outputPath, options);
+            copyInputs(child.path(), root, relative / child.path().filename(), stagePath, outputPath, options, linkRoot);
         }
     } else if (fs::is_regular_file(type)) {
         fs::copy_file(source, root / relative);
@@ -238,7 +277,7 @@ Result<ArchiveAccess> ArchiveAccess::open(const std::string& source, const std::
     if (!QFileInfo(result.path_).isFile()) return Error{1, "The archive does not exist"};
     result.password_ = password;
     result.sevenZipTool_ = sevenZip;
-    const auto args = sevenArguments("l", result.path_, {}, {"-slt"});
+    const auto args = sevenArguments("l", result.path_, {"-slt"});
     auto raw = capture(sevenZip, args, password, true);
     if (!raw) return raw.error();
     auto parsed = listing(raw.value());
@@ -294,7 +333,7 @@ Result<std::vector<std::uint8_t>> ArchiveAccess::readEntry(const std::string& en
 Status ArchiveAccess::test(const std::string& password, ProgressCallback progress,
                            std::function<bool()> shouldCancel) const {
     if (!sevenZip_) return native_->test(password, std::move(progress), std::move(shouldCancel));
-    const auto args = sevenArguments("t", path_, {}, {"-bso0"});
+    const auto args = sevenArguments("t", path_, {"-bso0"});
     const auto status = run(sevenZipTool_, args, password.empty() ? password_ : password, {}, shouldCancel, {}, true);
     if (status && progress) progress(1, 1);
     return status;
@@ -338,6 +377,7 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
 
         auto staged = options;
         staged.replaceFolders.clear();
+        staged.publishedName = [rename = options.renameEntry](const std::string& path) { return rename ? rename(path) : path; };
         staged.renameEntry = [rename = options.renameEntry, folders = options.replaceFolders, stageName](const std::string& path) {
             const auto name = rename ? rename(path) : path;
             for (const auto& folder : folders) {
@@ -376,7 +416,7 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
             return fail("Could not replace folder " + display(replacement.original) + ": " +
                         QString::fromStdString(error.message()));
         }
-        return Status::ok();
+        return status;
     }
     if (!sevenZip_) return native_->extract(destination, options);
     fs::create_directories(destination);
@@ -390,12 +430,26 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
     std::uint64_t total = 0;
     for (const auto& item : entries_) if (choose(item)) total += item.size;
     std::uint64_t done = 0;
+    LinkWriter links;
     for (const auto& item : entries_) {
         if (options.shouldCancel && options.shouldCancel()) return fail("Extraction cancelled.");
         if (!choose(item) || (item.isDirectory && (!options.keepDirectoryStructure || options.skipEmptyDirectories))) continue;
         const auto name = options.renameEntry ? options.renameEntry(item.path) : item.path;
         if (!safeEntry(QString::fromStdString(name))) return fail("Invalid extraction path.");
         const fs::path relative = options.keepDirectoryStructure ? fs::path(name) : fs::path(name).filename();
+        const auto& secret = options.password.empty() ? password_ : options.password;
+        if (item.isSymlink) {
+            done += item.size;
+            if (!options.keepDirectoryStructure) continue;
+            if (item.size > 4096) return fail("Invalid link: " + QString::fromStdString(item.path));
+            std::string destinationName;
+            const auto status = streamEntry(sevenZipTool_, path_, QString::fromStdString(item.path), secret, item.size,
+                [&](const QByteArray& chunk) { destinationName.append(chunk.constData(), chunk.size()); return true; },
+                options.shouldCancel);
+            if (!status) return status;
+            links.add(item, relative, std::move(destinationName));
+            continue;
+        }
         const auto target = extractionPath(root, relative, item, options);
         if (!target) return Status::failure(target.error().code, target.error().message);
         if (!target.value()) {
@@ -410,24 +464,26 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
             continue;
         }
         fs::create_directories(output.parent_path());
-        QSaveFile file(display(output));
-        if (!file.open(QIODevice::WriteOnly)) return fail(file.errorString());
+        auto file = StagedFile::create(output, item.mode);
+        if (!file) return Status::failure(file.error().code, file.error().message);
+        Status written;
         const auto status = streamEntry(sevenZipTool_, path_, QString::fromStdString(item.path),
-            options.password.empty() ? password_ : options.password, item.size, [&](const QByteArray& chunk) {
-                if (file.write(chunk) != chunk.size()) return false;
+            secret, item.size, [&](const QByteArray& chunk) {
+                written = file.value().write(chunk.constData(), static_cast<std::size_t>(chunk.size()));
+                if (!written) return false;
                 done += static_cast<std::uint64_t>(chunk.size());
                 if (options.progress) options.progress(done, total);
                 return true;
             }, options.shouldCancel);
+        if (!written) return written;
         if (!status) return status;
-        if (!file.commit()) return fail(file.errorString());
-        if (item.modified > 0) {
-            const auto time = std::chrono::sys_seconds(std::chrono::seconds(item.modified));
-            fs::last_write_time(output, fs::file_time_type::clock::from_sys(time), error);
-        }
+        const auto committed = file.value().commit(item.modified);
+        if (!committed) return committed;
     }
+    const auto linked = links.finish(root, original, options);
+    if (!linked) return linked;
     if (options.progress) options.progress(total, total);
-    return Status::ok();
+    return linked;
 } catch (const fs::filesystem_error& error) {
     return Status::failure(1, error.what());
 }
@@ -448,12 +504,13 @@ Status createArchive(const fs::path& destination, const std::vector<fs::path>& i
         }
     }
     if (layout.needsPreparation()) {
-        auto prepared = prepareArchiveSources(destination, inputs, options, layout, format == ArchiveFormat::Zip);
+        auto prepared = prepareArchiveSources(destination, inputs, options, layout);
         if (!prepared) return Status::failure(prepared.error().code, prepared.error().message);
         auto settings = options;
         settings.includeEntry = {};
         settings.includeHidden = true;
         settings.removeMacFiles = false;
+        settings.linkRoot = prepared.value().root;
         const auto result = createArchive(destination, prepared.value().inputs, format, settings, std::move(progress));
         if (!result || !prepared.value().newestFile) return result;
         std::error_code error;
@@ -488,19 +545,23 @@ Status createArchive(const fs::path& destination, const std::vector<fs::path>& i
     QStringList namesToAdd;
     for (const auto& input : inputs) {
         if (options.shouldCancel && options.shouldCancel()) return fail("Archive creation cancelled.");
-        if (input.filename().empty() || fs::canonical(input) == canonicalTarget || !names.insert(input.filename()).second) {
+        if (input.filename().empty() || fs::weakly_canonical(input) == canonicalTarget || !names.insert(input.filename()).second) {
             return fail("Choose distinct inputs and a different output path.");
         }
-        copyInputs(input, sources, input.filename(), stage, canonicalTarget, options);
-        if (fs::exists(sources / input.filename())) namesToAdd << display(input.filename());
+        if (!fs::exists(fs::symlink_status(input))) return fail("Input was not found: " + display(input));
+        copyInputs(input, sources, input.filename(), stage, canonicalTarget, options,
+                   options.linkRoot.empty() ? input : options.linkRoot);
+        if (fs::exists(fs::symlink_status(sources / input.filename()))) namesToAdd << display(input.filename());
     }
     if (namesToAdd.isEmpty()) return fail("No files or folders match the archive options.");
     const auto archive = stage / "archive.7z";
-    QStringList flags{"-t7z", "-ms=off", "-bso0"};
+    QStringList flags{"-t7z", "-ms=off", "-snl", "-bso0"};
     if (options.compressionLevel >= 0) flags << QStringLiteral("-mx=%1").arg(options.compressionLevel);
     flags << extra;
     if (!options.password.empty()) flags << "-p" << "-mhe=on";
-    const auto status = run(sevenZip, sevenArguments("a", display(archive), namesToAdd, flags),
+    const EntryList list(namesToAdd);
+    if (!list.valid()) return fail("Cannot prepare the entry list for 7-Zip.");
+    const auto status = run(sevenZip, list.arguments("a", display(archive), flags),
                             options.password, {}, options.shouldCancel, display(sources));
     if (!status) return status;
     if (options.splitBytes) return splitArchiveVolumes(archive, target, options.splitBytes);
@@ -517,8 +578,10 @@ Status runSevenZipEdit(const QString& archive, const QString& command, const QSt
     const auto tool = sevenZipExecutable();
     if (tool.isEmpty()) return fail("The 7-Zip helper is unavailable.");
     auto flags = QStringList{"-bso0"};
-    if (command == "a") flags << "-ms=off";
-    return run(tool, sevenArguments(command, archive, entries, flags), {}, {}, {}, workingDirectory);
+    if (command == "a") flags << "-ms=off" << "-snl";
+    const EntryList list(entries);
+    if (!list.valid()) return fail("Cannot prepare the entry list for 7-Zip.");
+    return run(tool, list.arguments(command, archive, flags), {}, {}, {}, workingDirectory);
 }
 
 } // namespace bs

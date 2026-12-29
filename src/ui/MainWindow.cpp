@@ -514,7 +514,14 @@ void MainWindow::startJob(const QString& label, ArchiveOperation operation,
             appendTranscript(result ? tr("%1 — Completed").arg(label) :
                                       tr("%1 — %2").arg(label, QString::fromStdString(result.error.message)));
         }
-        if (result) onSuccess();
+        if (result) {
+            onSuccess();
+            if (!result.warning.empty()) {
+                const auto warning = QString::fromStdString(result.warning);
+                if (logDetail != 1) appendTranscript(warning);
+                QMessageBox::warning(this, label, warning);
+            }
+        }
         else if (!onFailure || !onFailure(result.error)) {
             attemptSavedPassword_ = false;
             QMessageBox::warning(this, label, QString::fromStdString(result.error.message));
@@ -615,17 +622,22 @@ void MainWindow::extractArchive(const QString& presetId) {
 
 void MainWindow::extractTo(const QString& destination, ExtractOptions settings, bool showFiles, bool remember,
                            CompletionAction completion, int archiveDisposition, const QString& archiveFolder, bool closeWhenDone) {
+    auto incomplete = std::make_shared<bool>(false);
     startJob(tr("Extracting archive"),
-             [source = dataPath(), destination, settings](ProgressCallback progress) mutable {
+             [source = dataPath(), destination, settings, incomplete](ProgressCallback progress) mutable {
         auto archive = ArchiveAccess::open(source.toStdString(), settings.password);
         if (!archive) return fromError(archive.error());
         settings.progress = std::move(progress);
-        return archive.value().extract(destination.toStdString(), settings);
-    }, [this, destination, showFiles, completion, archiveDisposition, archiveFolder, closeWhenDone, secret = remember ? settings.password : std::string{}] {
+        const auto status = archive.value().extract(destination.toStdString(), settings);
+        *incomplete = !status.warning.empty();
+        return status;
+    }, [this, destination, showFiles, completion, incomplete, disposition = archiveDisposition, archiveFolder, closeWhenDone, secret = remember ? settings.password : std::string{}] {
         rememberPassword(archivePath_, secret);
         if (showFiles && completion.type != CompletionAction::Reveal) revealInFileManager(destination);
         completion.run(this, destination);
         statusBar()->showMessage(tr("Extracted to %1").arg(QDir::toNativeSeparators(destination)));
+        // Keep the archive when some links were left out of the extracted copy.
+        const int archiveDisposition = *incomplete ? 0 : disposition;
         if (archiveDisposition) {
             const auto original = archivePath_;
             QFile archive(original);

@@ -785,6 +785,10 @@ void MainWindow::previewEntry(bool external, bool checksum) {
     }, [this, path = QDir(folder).filePath(name), external, checksum, entry, encrypted,
          secret = remember ? settings.password : std::string{}] {
         rememberPassword(archivePath_, secret);
+        if (!QFileInfo::exists(path)) {
+            statusBar()->showMessage(tr("This link has no contents to show. Open the item it points to."), 4000);
+            return;
+        }
         if (checksum) {
             showChecksums(this, {path});
             return;

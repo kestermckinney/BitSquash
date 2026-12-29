@@ -37,10 +37,11 @@ private:
 struct Status {
     bool success = true;
     Error error;
+    std::string warning; // Set on success when something was left out.
 
     static Status ok() { return Status{}; }
     static Status failure(int code, std::string message) {
-        return Status{false, Error{code, std::move(message)}};
+        return Status{false, Error{code, std::move(message)}, {}};
     }
 
     explicit operator bool() const { return success; }

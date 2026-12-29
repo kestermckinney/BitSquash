@@ -42,6 +42,60 @@ const ArchiveEntry* findEntry(const std::vector<ArchiveEntry>& entries, const st
     return nullptr;
 }
 
+struct TarItem {
+    std::string name;
+    char type; // '0' file, '1' hard link, '2' symbolic link
+    std::string content; // Link target for links
+    int mode = 0644;
+};
+
+// Builds archives that BitSquash itself refuses to create.
+void writeTar(const fs::path& path, const std::vector<TarItem>& items) {
+    std::string data;
+    for (const auto& item : items) {
+        std::string header(512, '\0');
+        const bool file = item.type == '0';
+        header.replace(0, item.name.size(), item.name);
+        std::snprintf(&header[100], 8, "%07o", unsigned(item.mode));
+        std::snprintf(&header[124], 12, "%011o", unsigned(file ? item.content.size() : 0));
+        std::snprintf(&header[136], 12, "%011o", 1600000000u);
+        header[156] = item.type;
+        if (!file) header.replace(157, item.content.size(), item.content);
+        header.replace(257, 8, std::string("ustar\00000", 8));
+        header.replace(148, 8, 8, ' ');
+        unsigned sum = 0;
+        for (const unsigned char byte : header) sum += byte;
+        std::snprintf(&header[148], 8, "%06o", sum);
+        data += header;
+        if (file) data += item.content + std::string((512 - item.content.size() % 512) % 512, '\0');
+    }
+    writeFile(path, data + std::string(1024, '\0'));
+}
+
+void writeZipLinks(const fs::path& path, const std::vector<TarItem>& items) {
+    zip_t* zip = zip_open(path.c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
+    for (const auto& item : items) {
+        const auto index = zip_file_add(zip, item.name.c_str(),
+            zip_source_buffer(zip, item.content.data(), item.content.size(), 0), ZIP_FL_ENC_UTF_8);
+        const zip_uint32_t mode = item.type == '2' ? 0120755 : 0100000 | item.mode;
+        zip_file_set_external_attributes(zip, index, 0, ZIP_OPSYS_UNIX, mode << 16);
+    }
+    zip_close(zip);
+}
+
+std::vector<std::string> filesIn(const fs::path& folder) {
+    std::vector<std::string> names;
+    for (const auto& item : fs::recursive_directory_iterator(folder)) {
+        names.push_back(item.path().lexically_relative(folder).string());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+unsigned permissions(const fs::path& path) {
+    return static_cast<unsigned>(fs::status(path).permissions()) & 0777;
+}
+
 } // namespace
 
 class EngineTests : public QObject {
@@ -59,6 +113,15 @@ private slots:
     void splitArchiveRoundTrip();
     void extractionConflictRules();
     void changeArchivePassword();
+    void failedExtractionKeepsExistingFile_data();
+    void failedExtractionKeepsExistingFile();
+    void linksAndPermissionsRoundTrip_data();
+    void linksAndPermissionsRoundTrip();
+    void escapingLinksAreSkipped_data();
+    void escapingLinksAreSkipped();
+    void entriesAreNotWrittenThroughLinks();
+    void linkConflictRules();
+    void tarHardLinks();
 };
 
 void EngineTests::createAddExtractRoundTrip() {
@@ -481,6 +544,229 @@ void EngineTests::changeArchivePassword() {
     QVERIFY(archive);
     QVERIFY(archive.value().test("new test password"));
     QVERIFY(!archive.value().test("old test password"));
+}
+
+void EngineTests::failedExtractionKeepsExistingFile_data() {
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("name");
+    QTest::newRow("zip") << int(ArchiveFormat::Zip) << "a.zip";
+    QTest::newRow("tar") << int(ArchiveFormat::Tar) << "a.tar";
+    QTest::newRow("tar.gz") << int(ArchiveFormat::TarGzip) << "a.tar.gz";
+    QTest::newRow("xar") << int(ArchiveFormat::Xar) << "a.xar";
+}
+
+void EngineTests::failedExtractionKeepsExistingFile() {
+    QFETCH(int, format);
+    QFETCH(QString, name);
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    // Poorly compressible data spans many read blocks in every format.
+    std::string payload(600000, '\0');
+    unsigned state = 1;
+    for (auto& byte : payload) byte = static_cast<char>((state = state * 1103515245u + 12345u) >> 16);
+    writeFile(root / "input" / "doc.bin", payload);
+    const auto archive = root / name.toStdString();
+    const auto created = createArchiveFile(archive, {root / "input" / "doc.bin"}, ArchiveFormat(format));
+    QVERIFY2(created, created.error.message.c_str());
+
+    const auto output = root / "output";
+    writeFile(output / "doc.bin", "my original");
+    const auto unchanged = [&] {
+        return readFile(output / "doc.bin") == "my original" && filesIn(output) == std::vector<std::string>{"doc.bin"};
+    };
+    {
+        auto opened = ArchiveReader::open(archive.string());
+        QVERIFY(opened);
+        int checks = 0;
+        ExtractOptions options;
+        options.shouldCancel = [&checks] { return ++checks > 4; };
+        QVERIFY(!opened.value().extract(output.string(), options));
+        QVERIFY(checks > 4);
+        QVERIFY(unchanged());
+    }
+
+    auto bytes = readFile(archive);
+    if (ArchiveFormat(format) == ArchiveFormat::Zip) bytes[bytes.size() / 2] ^= 0x55;
+    else bytes.resize(bytes.size() / 2);
+    writeFile(archive, bytes);
+    auto damaged = ArchiveReader::open(archive.string());
+    if (damaged) {
+        const auto result = damaged.value().extract(output.string(), {});
+        QVERIFY(!result);
+        QVERIFY2(result.error.message.find("doc.bin") != std::string::npos, result.error.message.c_str());
+        QVERIFY(result.error.message.find("No error") == std::string::npos);
+    }
+    QVERIFY(unchanged());
+}
+
+void EngineTests::linksAndPermissionsRoundTrip_data() {
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("name");
+    QTest::newRow("zip") << int(ArchiveFormat::Zip) << "a.zip";
+    QTest::newRow("tar") << int(ArchiveFormat::Tar) << "a.tar";
+    QTest::newRow("tar.gz") << int(ArchiveFormat::TarGzip) << "a.tar.gz";
+    QTest::newRow("tar.br") << int(ArchiveFormat::TarBrotli) << "a.tar.br";
+    QTest::newRow("xar") << int(ArchiveFormat::Xar) << "a.xar";
+    QTest::newRow("iso") << int(ArchiveFormat::Iso) << "a.iso";
+#ifdef Q_OS_MACOS
+    QTest::newRow("dmg") << int(ArchiveFormat::Dmg) << "a.dmg";
+#endif
+}
+
+void EngineTests::linksAndPermissionsRoundTrip() {
+    QFETCH(int, format);
+    QFETCH(QString, name);
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    const auto input = root / "input";
+    writeFile(input / "real.txt", "real");
+    writeFile(input / "bin" / "run.sh", "#!/bin/sh\n");
+    fs::permissions(input / "bin" / "run.sh", fs::perms(0755));
+    writeFile(root / "outside.txt", "outside");
+    fs::create_directories(root / "outside-folder");
+    fs::create_symlink("real.txt", input / "file-link");
+    fs::create_symlink("../real.txt", input / "bin" / "parent-link");
+    fs::create_symlink("bin", input / "folder-link");
+    fs::create_symlink("missing", input / "dangling-link");
+    fs::create_symlink(root / "outside.txt", input / "outside-link");
+    fs::create_symlink(root / "outside-folder", input / "outside-folder-link");
+
+    const auto archive = root / name.toStdString();
+    const auto created = createArchiveFile(archive, {input}, ArchiveFormat(format));
+    QVERIFY2(created, created.error.message.c_str());
+    auto opened = ArchiveReader::open(archive.string());
+    QVERIFY(opened);
+    const auto entries = opened.value().entries();
+    QVERIFY(entries);
+    const auto* link = findEntry(entries.value(), "input/file-link");
+    QVERIFY(link && link->isSymlink);
+
+    // The second pass replaces the links created by the first. ISO folders are read-only once extracted.
+    const int passes = ArchiveFormat(format) == ArchiveFormat::Iso ? 1 : 2;
+    for (int pass = 0; pass < passes; ++pass) {
+        const auto extracted = opened.value().extract((root / "output").string(), {});
+        QVERIFY2(extracted, extracted.error.message.c_str());
+        QVERIFY2(extracted.warning.empty(), extracted.warning.c_str());
+    }
+    const auto output = root / "output" / "input";
+    QCOMPARE(fs::read_symlink(output / "file-link"), fs::path("real.txt"));
+    QCOMPARE(fs::read_symlink(output / "bin" / "parent-link"), fs::path("../real.txt"));
+    QCOMPARE(fs::read_symlink(output / "folder-link"), fs::path("bin"));
+    QCOMPARE(fs::read_symlink(output / "dangling-link"), fs::path("missing"));
+    QCOMPARE(readFile(output / "bin" / "parent-link"), std::string("real"));
+    QVERIFY(!fs::is_symlink(output / "outside-link"));
+    QCOMPARE(readFile(output / "outside-link"), std::string("outside"));
+    QVERIFY(!fs::exists(fs::symlink_status(output / "outside-folder-link")));
+    QCOMPARE(permissions(output / "bin" / "run.sh") & 0111, permissions(input / "bin" / "run.sh") & 0111);
+    // ISO images are read-only by design and mark every file executable.
+    if (ArchiveFormat(format) != ArchiveFormat::Iso) QCOMPARE(permissions(output / "real.txt") & 0111, 0u);
+    else for (const auto& folder : {output, output / "bin"}) fs::permissions(folder, fs::perms(0755));
+}
+
+void EngineTests::escapingLinksAreSkipped_data() {
+    QTest::addColumn<bool>("zip");
+    QTest::newRow("zip") << true;
+    QTest::newRow("tar") << false;
+}
+
+void EngineTests::escapingLinksAreSkipped() {
+    QFETCH(bool, zip);
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    const auto archive = root / (zip ? "links.zip" : "links.tar");
+    const std::vector<TarItem> items{
+        {"absolute", '2', "/etc/hosts"},
+        {"parent", '2', "../secret"},
+        {"folder/deep", '2', "../../secret"},
+        {"folder/up", '2', ".."},
+        {"chain", '2', "folder/up/../secret"},
+        {"good", '2', "file.txt"},
+        {"file.txt", '0', "data", 0755},
+    };
+    if (zip) writeZipLinks(archive, items);
+    else writeTar(archive, items);
+    writeFile(root / "secret", "secret");
+    auto opened = ArchiveReader::open(archive.string());
+    QVERIFY(opened);
+    const auto result = opened.value().extract((root / "output").string(), {});
+    QVERIFY2(result, result.error.message.c_str());
+    for (const auto* name : {"absolute", "parent", "folder/deep", "chain"}) {
+        QVERIFY2(result.warning.find(name) != std::string::npos, result.warning.c_str());
+        QVERIFY2(!fs::exists(fs::symlink_status(root / "output" / name)), name);
+    }
+    QCOMPARE(readFile(root / "output" / "good"), std::string("data"));
+    QVERIFY(permissions(root / "output" / "file.txt") & 0100);
+    QCOMPARE(fs::read_symlink(root / "output" / "folder" / "up"), fs::path(".."));
+}
+
+void EngineTests::entriesAreNotWrittenThroughLinks() {
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    writeFile(root / "output" / "target" / "file", "original");
+    for (const bool zip : {true, false}) {
+        const auto archive = root / (zip ? "through.zip" : "through.tar");
+        const std::vector<TarItem> items{{"link", '2', "target"}, {"link/file", '0', "changed"}};
+        if (zip) writeZipLinks(archive, items);
+        else writeTar(archive, items);
+        auto opened = ArchiveReader::open(archive.string());
+        QVERIFY(opened);
+        QVERIFY(!opened.value().extract((root / "output").string(), {}));
+        QCOMPARE(readFile(root / "output" / "target" / "file"), std::string("original"));
+    }
+}
+
+void EngineTests::linkConflictRules() {
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    const auto archive = root / "a.tar";
+    writeTar(archive, {{"new", '0', "new"}, {"link", '2', "new"}});
+    auto opened = ArchiveReader::open(archive.string());
+    QVERIFY(opened);
+    const auto output = root / "output";
+    fs::create_directories(output);
+    fs::create_symlink("old", output / "link");
+    ExtractOptions options;
+    options.fileConflict = FileConflictRule::Skip;
+    QVERIFY(opened.value().extract(output.string(), options));
+    QCOMPARE(fs::read_symlink(output / "link"), fs::path("old"));
+    options.fileConflict = FileConflictRule::KeepBoth;
+    QVERIFY(opened.value().extract(output.string(), options));
+    QCOMPARE(fs::read_symlink(output / "link"), fs::path("old"));
+    QCOMPARE(fs::read_symlink(output / "link (2)"), fs::path("new"));
+    options.fileConflict = FileConflictRule::Replace;
+    QVERIFY(opened.value().extract(output.string(), options));
+    QCOMPARE(fs::read_symlink(output / "link"), fs::path("new"));
+
+    // Dropping folders also drops links, whose targets would no longer resolve.
+    options.keepDirectoryStructure = false;
+    QVERIFY(opened.value().extract((root / "flat").string(), options));
+    QCOMPARE(filesIn(root / "flat"), std::vector<std::string>{"new"});
+}
+
+void EngineTests::tarHardLinks() {
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    const auto archive = root / "hard.tar";
+    writeTar(archive, {{"original", '0', "shared"}, {"copy", '1', "original", 0755}, {"after", '0', "after"}});
+    auto opened = ArchiveReader::open(archive.string());
+    QVERIFY(opened);
+    auto result = opened.value().extract((root / "all").string(), {});
+    QVERIFY2(result, result.error.message.c_str());
+    QCOMPARE(readFile(root / "all" / "copy"), std::string("shared"));
+    QCOMPARE(readFile(root / "all" / "after"), std::string("after"));
+    ExtractOptions options;
+    options.onlyPaths = {"copy"};
+    result = opened.value().extract((root / "one").string(), options);
+    QVERIFY2(result, result.error.message.c_str());
+    QCOMPARE(filesIn(root / "one"), std::vector<std::string>{"copy"});
+    QCOMPARE(readFile(root / "one" / "copy"), std::string("shared"));
+
+    writeTar(root / "outside.tar", {{"copy", '1', "../secret"}});
+    writeFile(root / "secret", "secret");
+    auto outside = ArchiveReader::open((root / "outside.tar").string());
+    QVERIFY(outside);
+    QVERIFY(!outside.value().extract((root / "outside").string(), {}));
+    QVERIFY(!fs::exists(root / "outside" / "copy"));
 }
 
 QTEST_MAIN(EngineTests)

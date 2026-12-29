@@ -1,5 +1,6 @@
 #include "ArchiveReader.h"
 #include "ExtractionPath.h"
+#include "ExtractionWriter.h"
 #include "SourceFilter.h"
 
 #include "BrotliStream.h"
@@ -15,7 +16,9 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <map>
 #include <set>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #ifdef __APPLE__
@@ -97,31 +100,104 @@ bool selected(const ExtractOptions& options, const std::string& name) {
            });
 }
 
+std::string entryPath(std::string path) {
+    while (path.starts_with("./")) path.erase(0, 2);
+    while (path.ends_with('/') && path.size() > 1) path.pop_back();
+    return path;
+}
+
 std::string entryName(archive* stream, archive_entry* entry, const std::string& source) {
     if (archive_format(stream) == ARCHIVE_FORMAT_RAW) {
         return fs::path(source).stem().string();
     }
     const char* name = archive_entry_pathname_utf8(entry);
     if (!name) name = archive_entry_pathname(entry);
-    std::string path = name ? name : "";
-    while (path.starts_with("./")) path.erase(0, 2);
-    while (path.ends_with('/') && path.size() > 1) path.pop_back();
-    return path;
+    return entryPath(name ? name : "");
 }
 
-Status transferEntry(archive* source, archive* destination = nullptr,
+Status transferEntry(archive* source, StagedFile* destination = nullptr,
                      const std::function<bool()>& shouldCancel = {}) {
+    static constexpr std::array<char, 65536> zeros{};
     const void* data;
     size_t size;
     la_int64_t offset;
+    la_int64_t written = 0;
     int result;
     while ((result = archive_read_data_block(source, &data, &size, &offset)) == ARCHIVE_OK) {
         if (shouldCancel && shouldCancel()) return Status::failure(1, "Extraction cancelled");
-        if (destination && archive_write_data_block(destination, data, size, offset) != ARCHIVE_OK) {
-            return failed(destination, "Cannot write extracted file");
+        if (!destination) continue;
+        if (offset < written) return Status::failure(1, "Archive data is out of order");
+        while (written < offset) { // Sparse files leave gaps between blocks.
+            const auto gap = std::min<la_int64_t>(offset - written, zeros.size());
+            const auto filled = destination->write(zeros.data(), static_cast<std::size_t>(gap));
+            if (!filled) return filled;
+            written += gap;
         }
+        const auto status = destination->write(data, size);
+        if (!status) return status;
+        written += static_cast<la_int64_t>(size);
     }
     return result == ARCHIVE_EOF ? Status::ok() : failed(source, "Cannot read entry");
+}
+
+Status writeEntryFile(archive* source, archive_entry* header, const fs::path& target, const ArchiveEntry& entry,
+                      const std::function<bool()>& shouldCancel) {
+    std::error_code error;
+    fs::create_directories(target.parent_path(), error);
+    if (error) return Status::failure(1, "Cannot create folder: " + target.parent_path().string());
+    auto file = StagedFile::create(target, entry.mode);
+    if (!file) return Status::failure(file.error().code, file.error().message);
+    auto status = transferEntry(source, &file.value(), shouldCancel);
+    if (status && archive_entry_sparse_count(header) > 0) {
+        status = file.value().resize(static_cast<std::uint64_t>(archive_entry_size(header)));
+    }
+    return status ? file.value().commit(entry.modified) : status;
+}
+
+Status copyStaged(const fs::path& source, const fs::path& target, const ArchiveEntry& entry,
+                  const std::function<bool()>& shouldCancel) {
+    std::ifstream input(source, std::ios::binary);
+    if (!input) return Status::failure(1, "Cannot read " + source.string());
+    std::error_code error;
+    fs::create_directories(target.parent_path(), error);
+    if (error) return Status::failure(1, "Cannot create folder: " + target.parent_path().string());
+    auto file = StagedFile::create(target, entry.mode);
+    if (!file) return Status::failure(file.error().code, file.error().message);
+    std::array<char, 65536> buffer;
+    while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
+        if (shouldCancel && shouldCancel()) return Status::failure(1, "Extraction cancelled");
+        const auto status = file.value().write(buffer.data(), static_cast<std::size_t>(input.gcount()));
+        if (!status) return status;
+    }
+    if (!input.eof()) return Status::failure(1, "Cannot read " + source.string());
+    return file.value().commit(entry.modified);
+}
+
+using LinkedFiles = std::map<std::string, std::vector<std::pair<ArchiveEntry, fs::path>>>;
+
+// Hard links whose original was not extracted, for example because only the link was selected.
+Status extractLinkedFiles(const std::string& path, const ExtractOptions& options, LinkedFiles missing) {
+    if (missing.empty()) return Status::ok();
+    auto reader = openStream(path, options.password);
+    if (!reader) return Status::failure(reader.error().code, reader.error().message);
+    auto* source = reader.value().get();
+    archive_entry* header;
+    int result = ARCHIVE_OK;
+    while (!missing.empty() && (result = archive_read_next_header(source, &header)) == ARCHIVE_OK) {
+        const auto found = missing.find(entryName(source, header, path));
+        if (found == missing.end() || archive_entry_hardlink(header) || archive_entry_filetype(header) != AE_IFREG) continue;
+        const auto& [first, target] = found->second.front();
+        auto status = writeEntryFile(source, header, target, first, options.shouldCancel);
+        for (std::size_t index = 1; status && index < found->second.size(); ++index) {
+            const auto& [entry, output] = found->second[index];
+            status = copyStaged(target, output, entry, options.shouldCancel);
+        }
+        if (!status) return status;
+        missing.erase(found);
+    }
+    if (result != ARCHIVE_OK && result != ARCHIVE_EOF) return failed(source, "Cannot extract archive");
+    return missing.empty() ? Status::ok()
+        : Status::failure(1, "The archive is missing the original of a linked file: " + missing.begin()->first);
 }
 
 struct FileDescriptor {
@@ -157,20 +233,24 @@ Status configureWriter(archive* stream, ArchiveFormat format) {
     return result == ARCHIVE_OK ? Status::ok() : failed(stream, "Cannot configure compression");
 }
 
-Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
+Status writeEntry(archive* stream, const fs::path& source, const fs::path& name, SourceLink link,
                   const std::function<bool()>& shouldCancel = {}) {
-    const auto type = fs::symlink_status(source);
-    if (!fs::is_directory(type) && !fs::is_regular_file(type)) {
+    const auto type = link == SourceLink::Follow ? fs::status(source) : fs::symlink_status(source);
+    const bool symlink = link == SourceLink::Keep;
+    if (!symlink && !fs::is_directory(type) && !fs::is_regular_file(type)) {
         return Status::failure(1, "Unsupported input: " + source.string());
     }
     Entry entry(archive_entry_new(), archive_entry_free);
     archive_entry_set_pathname_utf8(entry.get(), name.c_str());
-    archive_entry_set_filetype(entry.get(), fs::is_directory(type) ? AE_IFDIR : AE_IFREG);
+    archive_entry_set_filetype(entry.get(), symlink ? AE_IFLNK : fs::is_directory(type) ? AE_IFDIR : AE_IFREG);
+    if (symlink) archive_entry_set_symlink_utf8(entry.get(), fs::read_symlink(source).c_str());
     archive_entry_set_perm(entry.get(), static_cast<int>(type.permissions()) & 0777);
-    const auto modified = std::chrono::time_point_cast<std::chrono::seconds>(
-        fs::file_time_type::clock::to_sys(fs::last_write_time(source)));
-    archive_entry_set_mtime(entry.get(), modified.time_since_epoch().count(), 0);
-    archive_entry_set_size(entry.get(), fs::is_directory(type) ? 0 : fs::file_size(source));
+    struct stat info {};
+    if ((symlink ? lstat(source.c_str(), &info) : stat(source.c_str(), &info)) != 0) {
+        return Status::failure(1, "Cannot read " + source.string());
+    }
+    archive_entry_set_mtime(entry.get(), info.st_mtime, 0);
+    archive_entry_set_size(entry.get(), fs::is_regular_file(type) ? info.st_size : 0);
     if (archive_write_header(stream, entry.get()) != ARCHIVE_OK) {
         return failed(stream, "Cannot add " + source.string());
     }
@@ -246,6 +326,22 @@ private:
     bool mounted_ = false;
 };
 
+ArchiveEntry diskImageEntry(const fs::directory_entry& item, const fs::path& root) {
+    struct stat info {};
+    if (lstat(item.path().c_str(), &info) != 0) {
+        throw fs::filesystem_error("Cannot read disk image item", item.path(),
+                                   std::error_code(errno, std::generic_category()));
+    }
+    ArchiveEntry entry;
+    entry.path = item.path().lexically_relative(root).generic_string();
+    entry.isDirectory = S_ISDIR(info.st_mode);
+    entry.isSymlink = S_ISLNK(info.st_mode);
+    if (!entry.isDirectory) entry.size = static_cast<std::uint64_t>(info.st_size);
+    entry.modified = info.st_mtime;
+    entry.mode = info.st_mode & 0777;
+    return entry;
+}
+
 Result<std::vector<ArchiveEntry>> listDiskImage(const std::string& source) try {
     auto mount = MountedImage::open(source);
     if (!mount) return mount.error();
@@ -253,15 +349,11 @@ Result<std::vector<ArchiveEntry>> listDiskImage(const std::string& source) try {
     std::vector<ArchiveEntry> entries;
     for (const auto& item : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied)) {
         const auto type = item.symlink_status();
-        if (!fs::is_regular_file(type) && !fs::is_directory(type)) continue;
-        ArchiveEntry entry;
-        entry.path = item.path().lexically_relative(root).generic_string();
+        if (!fs::is_regular_file(type) && !fs::is_directory(type) && !fs::is_symlink(type)) continue;
+        const auto entry = diskImageEntry(item, root);
         if (!safePath(entry.path)) continue;
-        entry.isDirectory = fs::is_directory(type);
-        if (!entry.isDirectory) entry.size = item.file_size();
-        entry.modified = std::chrono::duration_cast<std::chrono::seconds>(
-            fs::file_time_type::clock::to_sys(item.last_write_time()).time_since_epoch()).count();
-        entries.push_back(std::move(entry));
+        if (entry.isSymlink && !isContainedLink(entry.path, fs::read_symlink(item.path()).string())) continue;
+        entries.push_back(entry);
     }
     return entries;
 } catch (const fs::filesystem_error& error) {
@@ -306,19 +398,25 @@ Status extractDiskImage(const std::string& source, const std::string& destinatio
     archive_write_disk_set_options(disk.get(), ARCHIVE_EXTRACT_SECURE_SYMLINKS |
         ARCHIVE_EXTRACT_SECURE_NODOTDOT | ARCHIVE_EXTRACT_SAFE_WRITES | ARCHIVE_EXTRACT_TIME);
 
+    LinkWriter links;
     for (const auto& item : fs::recursive_directory_iterator(input)) {
         if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Extraction cancelled");
         const auto type = item.symlink_status();
-        if (!fs::is_regular_file(type) && !fs::is_directory(type)) continue;
-        ArchiveEntry entry;
-        entry.path = item.path().lexically_relative(input).generic_string();
+        if (!fs::is_regular_file(type) && !fs::is_directory(type) && !fs::is_symlink(type)) continue;
+        const auto entry = diskImageEntry(item, input);
         if (!selected(options, entry.path)) continue;
         if (!safePath(entry.path)) return Status::failure(1, "Unsafe archive path: " + entry.path);
-        entry.isDirectory = fs::is_directory(type);
         if (entry.isDirectory && (!options.keepDirectoryStructure || options.skipEmptyDirectories)) continue;
-        if (!entry.isDirectory) entry.size = item.file_size();
-        entry.modified = std::chrono::duration_cast<std::chrono::seconds>(
-            fs::file_time_type::clock::to_sys(item.last_write_time()).time_since_epoch()).count();
+        if (entry.isSymlink) {
+            // Installer images usually link to /Applications. Such links are not listed either.
+            const auto target = fs::read_symlink(item.path()).string();
+            if (!options.keepDirectoryStructure || !isContainedLink(entry.path, target)) continue;
+            if (options.includeEntry && !options.includeEntry(entry)) continue;
+            const auto name = options.renameEntry ? options.renameEntry(entry.path) : entry.path;
+            if (!safePath(name)) return Status::failure(1, "Unsafe destination path: " + name);
+            links.add(entry, name, target);
+            continue;
+        }
         if (options.includeEntry && !options.includeEntry(entry)) continue;
 
         const auto name = options.renameEntry ? options.renameEntry(entry.path) : entry.path;
@@ -331,10 +429,13 @@ Status extractDiskImage(const std::string& source, const std::string& destinatio
         if (*output.value() == image || fs::equivalent(*output.value(), image, equivalentError)) {
             return Status::failure(1, "Cannot replace the open archive");
         }
-        auto written = writeEntry(disk.get(), item.path(), *output.value(), options.shouldCancel);
+        auto written = entry.isDirectory ? writeEntry(disk.get(), item.path(), *output.value(), SourceLink::None)
+            : copyStaged(item.path(), *output.value(), entry, options.shouldCancel);
         if (!written) return written;
     }
-    return archive_write_close(disk.get()) == ARCHIVE_OK ? Status::ok()
+    auto linked = links.finish(root, image, options);
+    if (!linked) return linked;
+    return archive_write_close(disk.get()) == ARCHIVE_OK ? linked
         : failed(disk.get(), "Cannot finish extraction");
 } catch (const fs::filesystem_error& error) {
     return Status::failure(1, error.what());
@@ -353,7 +454,12 @@ Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& input
         const auto& source = inputs[i];
         if (!includeSource(options, source, source.filename().string())) continue;
         const auto target = contents / source.filename();
-        const auto sourceStatus = fs::symlink_status(source);
+        const auto linkRoot = options.linkRoot.empty() ? source : options.linkRoot;
+        if (sourceLink(source, linkRoot) == SourceLink::Keep) {
+            fs::copy_symlink(source, target);
+            continue;
+        }
+        const auto sourceStatus = fs::status(source);
         if (fs::is_regular_file(sourceStatus)) {
             fs::copy_file(source, target);
         } else if (fs::is_directory(sourceStatus)) {
@@ -369,8 +475,11 @@ Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& input
                     continue;
                 }
                 const auto dest = target / path.lexically_relative(source);
-                const auto type = it->symlink_status();
-                if (fs::is_directory(type)) fs::create_directory(dest);
+                const auto link = sourceLink(path, linkRoot);
+                if (link == SourceLink::Skip) continue;
+                const auto type = link == SourceLink::Follow ? it->status() : it->symlink_status();
+                if (link == SourceLink::Keep) fs::copy_symlink(path, dest);
+                else if (fs::is_directory(type)) fs::create_directory(dest);
                 else if (fs::is_regular_file(type)) fs::copy_file(path, dest);
             }
         } else {
@@ -463,6 +572,8 @@ Result<std::vector<ArchiveEntry>> ArchiveReader::entries() const {
         ArchiveEntry entry;
         entry.path = std::move(name);
         entry.isDirectory = archive_entry_filetype(header) == AE_IFDIR;
+        entry.isSymlink = archive_entry_filetype(header) == AE_IFLNK;
+        entry.mode = archive_entry_perm(header) & 0777;
         entry.isEncrypted = archive_entry_is_encrypted(header) > 0;
         entry.size = std::max<la_int64_t>(0, archive_entry_size(header));
         entry.modified = archive_entry_mtime(header);
@@ -546,6 +657,9 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
     if (directoryError) return Status::failure(1, directoryError.message());
     const auto root = fs::canonical(destination, directoryError);
     if (directoryError) return Status::failure(1, directoryError.message());
+    LinkWriter links;
+    std::map<std::string, fs::path> extracted;
+    LinkedFiles missing;
     archive_entry* header;
     int result;
     while ((result = archive_read_next_header(source, &header)) == ARCHIVE_OK) {
@@ -553,7 +667,11 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         if (name.empty() || name == "." || !selected(options, name)) continue;
         if (!safePath(name)) return Status::failure(1, "Unsafe archive path: " + name);
         const auto type = archive_entry_filetype(header);
-        if (archive_entry_hardlink(header) || (type != AE_IFREG && type != AE_IFDIR)) {
+        const char* hardlink = archive_entry_hardlink_utf8(header);
+        if (!hardlink) hardlink = archive_entry_hardlink(header);
+        // Some formats store the shared data with the last link instead of the first.
+        const bool sharesData = hardlink && !(archive_entry_size_is_set(header) && archive_entry_size(header) > 0);
+        if (!hardlink && type != AE_IFREG && type != AE_IFDIR && type != AE_IFLNK) {
             return Status::failure(1, "Unsupported archive entry: " + name);
         }
         if (type == AE_IFDIR && (!options.keepDirectoryStructure || options.skipEmptyDirectories)) continue;
@@ -561,12 +679,20 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         ArchiveEntry entry;
         entry.path = name;
         entry.isDirectory = type == AE_IFDIR;
+        entry.isSymlink = !hardlink && type == AE_IFLNK;
+        entry.mode = archive_entry_perm(header) & 0777;
         entry.size = std::max<la_int64_t>(0, archive_entry_size(header));
         entry.modified = archive_entry_mtime(header);
         if (options.includeEntry && !options.includeEntry(entry)) continue;
         const auto mapped = options.renameEntry ? options.renameEntry(name) : name;
         if (!safePath(mapped)) return Status::failure(1, "Unsafe destination path: " + mapped);
         const auto relative = options.keepDirectoryStructure ? fs::path(mapped) : fs::path(mapped).filename();
+        if (entry.isSymlink) {
+            const char* target = archive_entry_symlink_utf8(header);
+            if (!target) target = archive_entry_symlink(header);
+            if (options.keepDirectoryStructure) links.add(entry, relative, target ? target : "");
+            continue;
+        }
         const auto destinationPath = extractionPath(root, relative, entry, options);
         if (!destinationPath) return Status::failure(destinationPath.error().code, destinationPath.error().message);
         if (!destinationPath.value()) continue;
@@ -575,19 +701,38 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         if (output == fs::weakly_canonical(path_) || fs::equivalent(output, path_, equivalentError)) {
             return Status::failure(1, "Cannot replace the open archive");
         }
+        if (sharesData) {
+            const auto original = entryPath(hardlink);
+            if (const auto found = extracted.find(original); found != extracted.end()) {
+                const auto copied = copyStaged(found->second, output, entry, options.shouldCancel);
+                if (!copied) return copied;
+                extracted[name] = output;
+            } else {
+                missing[original].emplace_back(entry, output);
+            }
+            continue;
+        }
+        if (!entry.isDirectory) {
+            const auto status = writeEntryFile(source, header, output, entry, options.shouldCancel);
+            if (!status) return Status::failure(status.error.code, name + ": " + status.error.message);
+            extracted[name] = output;
+            continue;
+        }
         archive_entry_set_pathname(header, output.c_str());
         archive_entry_set_perm(header, archive_entry_perm(header) & 0777);
         if (archive_write_header(disk.get(), header) != ARCHIVE_OK) {
             return failed(disk.get(), "Cannot extract " + name);
         }
-        auto status = transferEntry(source, disk.get(), options.shouldCancel);
-        if (!status) return status;
         if (archive_write_finish_entry(disk.get()) != ARCHIVE_OK) {
             return failed(disk.get(), "Cannot finish " + name);
         }
     }
     if (result != ARCHIVE_EOF) return failed(source, "Cannot extract archive");
-    return archive_write_close(disk.get()) == ARCHIVE_OK ? Status::ok()
+    const auto recovered = extractLinkedFiles(path_, options, std::move(missing));
+    if (!recovered) return recovered;
+    auto linked = links.finish(root, fs::weakly_canonical(path_, directoryError), options);
+    if (!linked) return linked;
+    return archive_write_close(disk.get()) == ARCHIVE_OK ? linked
                                                         : failed(disk.get(), "Cannot finish extraction");
 }
 
@@ -617,7 +762,7 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
     if (inputs.empty()) return Status::failure(1, "Choose at least one input");
     for (const auto& input : inputs) {
         if (input.filename().empty() || !names.insert(input.filename()).second ||
-            fs::canonical(input) == output) {
+            fs::weakly_canonical(input) == output) {
             return Status::failure(1, "Choose distinct inputs and a different output file");
         }
     }
@@ -689,9 +834,11 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             const auto& source = inputs[i];
             if (!includeSource(options, source, source.filename().string())) continue;
-            auto added = writeEntry(stream.get(), source, source.filename());
+            const auto linkRoot = options.linkRoot.empty() ? source : options.linkRoot;
+            const auto link = sourceLink(source, linkRoot);
+            auto added = writeEntry(stream.get(), source, source.filename(), link);
             if (!added) return added;
-            if (fs::is_directory(source)) {
+            if (link != SourceLink::Keep && fs::is_directory(source)) {
                 for (auto it = fs::recursive_directory_iterator(source); it != fs::recursive_directory_iterator(); ++it) {
                     const auto& child = it->path();
                     const auto filename = child.filename().string();
@@ -703,7 +850,9 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
                         it.disable_recursion_pending();
                         continue;
                     }
-                    added = writeEntry(stream.get(), child, relative);
+                    const auto childLink = sourceLink(child, linkRoot);
+                    if (childLink == SourceLink::Skip) continue;
+                    added = writeEntry(stream.get(), child, relative, childLink);
                     if (!added) return added;
                 }
             }

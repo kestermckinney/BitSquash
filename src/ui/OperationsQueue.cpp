@@ -116,7 +116,7 @@ Status perform(BatchOperation operation, const QString& input, const QString& ta
     const auto published = operation == BatchOperation::Extract ? QDir().rename(staged, target)
                                                                  : QFile::rename(staged, target);
     if (!published) return Status::failure(1, QDialog::tr("Cannot write %1").arg(target).toStdString());
-    return Status::ok();
+    return result;
 }
 
 } // namespace
@@ -276,7 +276,7 @@ void OperationsQueue::observeExtraction(const QString& input, const QString& tar
         watcher->deleteLater();
         job->active = false;
         job->state = result ? State::Complete : State::Failed;
-        job->message = QString::fromStdString(result.error.message);
+        job->message = QString::fromStdString(result ? result.warning : result.error.message);
         if (result) job->progress = 1000;
         refresh(*job);
         dispatch();
@@ -331,6 +331,7 @@ void OperationsQueue::dispatch() {
                 job->state = State::Failed;
                 job->message = QString::fromStdString(result.error.message);
             }
+            if (job->state == State::Complete) job->message = QString::fromStdString(result.warning);
             auto message = tr("%1 — %2").arg(QFileInfo(job->input).fileName(), stateName(job->state));
             if (!job->message.isEmpty()) message += QStringLiteral(". ") + job->message;
             log_(message, job->input);

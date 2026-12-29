@@ -31,12 +31,15 @@ struct ExtractOptions {
     FileConflictRule fileConflict = FileConflictRule::Default;
     std::map<std::string, FileConflictRule> fileConflictOverrides;
     std::vector<std::string> replaceFolders;
+    // Final entry names when renameEntry points into a staging folder.
+    std::function<std::string(const std::string&)> publishedName;
 };
 
 struct AddOptions {
     int compressionLevel = -1; // -1 = library default, 0 = store, 1..9
     bool includeHidden = false;
     std::filesystem::path excludedOutput;
+    std::filesystem::path linkRoot; // Folder that stored links may point into. Empty means each input.
     std::string password; // non-empty encrypts new files (AES-256)
     bool removeMacFiles = false;
     bool requireNew = false;
@@ -129,6 +132,9 @@ public:
     static std::string errorString(int zipErrorCode);
 
 private:
+    // Stores the symbolic link itself instead of the file it points to.
+    Status addLink(const std::string& archivePath, const std::string& sourcePath, const AddOptions& options);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

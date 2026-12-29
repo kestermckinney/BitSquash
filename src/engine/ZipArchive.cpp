@@ -1,5 +1,6 @@
 #include "ZipArchive.h"
 #include "ExtractionPath.h"
+#include "ExtractionWriter.h"
 #include "SourceFilter.h"
 
 #include <zip.h>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <sys/stat.h>
 #include <system_error>
 #include <utility>
 
@@ -92,15 +94,6 @@ std::int64_t mtimeOfPath(const std::string& path) {
     return static_cast<std::int64_t>(sys.time_since_epoch().count());
 }
 
-void applyMtime(const std::string& path, std::int64_t seconds) {
-    if (seconds <= 0) return;
-    std::error_code ec;
-    const auto tp = std::chrono::system_clock::time_point(std::chrono::seconds(seconds));
-    const auto ft = std::chrono::time_point_cast<fs::file_time_type::duration>(
-        tp - std::chrono::system_clock::now() + fs::file_time_type::clock::now());
-    fs::last_write_time(path, ft, ec);
-}
-
 bool matchesOnly(const std::vector<std::string>& only, const std::string& entryPath) {
     if (only.empty()) return true;
     for (const auto& raw : only) {
@@ -115,17 +108,36 @@ bool matchesOnly(const std::vector<std::string>& only, const std::string& entryP
     return false;
 }
 
-Status closeZipFile(zip_file_t* file, zip_t* zip) {
-    const bool hadError = zip_error_code_zip(zip_file_get_error(file)) != 0;
-    if (hadError) {
-        const std::string msg = zip_error_strerror(zip_file_get_error(file));
-        zip_fclose(file);
-        return Status::failure(ZIP_ER_READ, msg);
+// Decompresses one entry into a staged file. The CRC is checked before the destination changes.
+Status writeZipEntry(zip_t* zip, zip_uint64_t index, const ArchiveEntry& entry, const fs::path& target,
+                     const std::string& password, const std::function<bool()>& shouldCancel = {},
+                     const std::function<void(std::uint64_t)>& received = {}) {
+    std::unique_ptr<zip_file_t, decltype(&zip_fclose)> file(
+        zip_fopen_index_encrypted(zip, index, 0, password.empty() ? nullptr : password.c_str()), zip_fclose);
+    if (!file) {
+        if (entry.isEncrypted && password.empty()) {
+            return Status::failure(ZIP_ER_NOPASSWD, "Password required for: " + entry.path);
+        }
+        return Status::failure(ZIP_ER_READ, lastNameError(zip, entry.path));
     }
-    if (zip_fclose(file) != 0) {
-        return Status::failure(ZIP_ER_READ, lastError(zip));
+    auto output = StagedFile::create(target, entry.mode);
+    if (!output) return Status::failure(ZIP_ER_OPEN, output.error().message);
+    std::uint8_t chunk[65536];
+    while (true) {
+        if (shouldCancel && shouldCancel()) return Status::failure(ZIP_ER_CANCELLED, "Extraction cancelled");
+        const zip_int64_t count = zip_fread(file.get(), chunk, sizeof(chunk));
+        if (count < 0) {
+            return Status::failure(ZIP_ER_READ, "'" + entry.path + "': " + zip_file_strerror(file.get()));
+        }
+        if (count == 0) break;
+        const auto written = output.value().write(chunk, static_cast<std::size_t>(count));
+        if (!written) return written;
+        if (received) received(static_cast<std::uint64_t>(count));
     }
-    return Status::ok();
+    if (const int code = zip_fclose(file.release()); code != 0) {
+        return Status::failure(ZIP_ER_READ, "'" + entry.path + "': " + errorFromCode(code));
+    }
+    return output.value().commit(entry.modified);
 }
 
 } // namespace
@@ -253,6 +265,14 @@ Result<std::vector<ArchiveEntry>> ZipArchive::entries() const {
         entry.crc = (st.valid & ZIP_STAT_CRC) ? st.crc : 0;
         entry.isEncrypted = (st.valid & ZIP_STAT_ENCRYPTION_METHOD) &&
                             st.encryption_method != ZIP_EM_NONE;
+        zip_uint8_t system = 0;
+        zip_uint32_t attributes = 0;
+        if (zip_file_get_external_attributes(impl_->zip, i, 0, &system, &attributes) == 0 &&
+            (system == ZIP_OPSYS_UNIX || system == ZIP_OPSYS_OS_X)) {
+            const auto mode = attributes >> 16;
+            entry.mode = mode & 0777;
+            entry.isSymlink = !entry.isDirectory && (mode & S_IFMT) == S_IFLNK;
+        }
         zip_uint32_t commentLen = 0;
         const char* comment = zip_file_get_comment(impl_->zip, i, &commentLen, 0);
         if (comment && commentLen > 0) {
@@ -316,7 +336,7 @@ Result<std::vector<std::uint8_t>> ZipArchive::readEntryWithProgress(
     while (true) {
         const zip_int64_t n = zip_fread(file, chunk, sizeof(chunk));
         if (n < 0) {
-            const std::string msg = lastError(impl_->zip);
+            const std::string msg = zip_file_strerror(file);
             zip_fclose(file);
             return Error{ZIP_ER_READ, msg};
         }
@@ -354,61 +374,15 @@ Status ZipArchive::extractEntryTo(const std::string& entryPath, const std::strin
         return Status::failure(ZIP_ER_INVAL, "Entry is a folder: " + wanted);
     }
 
-    const char* pw = password.empty() ? nullptr : password.c_str();
-    zip_file_t* file =
-        zip_fopen_index_encrypted(impl_->zip, static_cast<zip_uint64_t>(idx), 0, pw);
-    if (!file) {
-        if (st.encryption_method != ZIP_EM_NONE && password.empty()) {
-            return Status::failure(ZIP_ER_NOPASSWD, "Password required for: " + wanted);
-        }
-        return Status::failure(ZIP_ER_READ, lastError(impl_->zip));
-    }
-
     std::error_code ec;
     const fs::path dest(destFilePath);
     if (dest.has_parent_path()) fs::create_directories(dest.parent_path(), ec);
-    if (ec) {
-        zip_fclose(file);
-        return Status::failure(ZIP_ER_OPEN, ec.message());
-    }
-
-    std::ofstream out(dest, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        zip_fclose(file);
-        return Status::failure(ZIP_ER_OPEN, "Cannot write file: " + destFilePath);
-    }
-
-    std::uint8_t chunk[65536];
-    while (true) {
-        const zip_int64_t n = zip_fread(file, chunk, sizeof(chunk));
-        if (n < 0) {
-            const std::string msg = lastError(impl_->zip);
-            zip_fclose(file);
-            out.close();
-            fs::remove(dest, ec);
-            return Status::failure(ZIP_ER_READ, msg);
-        }
-        if (n == 0) break;
-        out.write(reinterpret_cast<const char*>(chunk), static_cast<std::streamsize>(n));
-        if (!out) {
-            zip_fclose(file);
-            fs::remove(dest, ec);
-            return Status::failure(ZIP_ER_OPEN, "Write failed: " + destFilePath);
-        }
-    }
-    out.close();
-    if (!out) {
-        zip_fclose(file);
-        fs::remove(dest, ec);
-        return Status::failure(ZIP_ER_OPEN, "Write failed: " + destFilePath);
-    }
-    const Status closeStatus = closeZipFile(file, impl_->zip);
-    if (!closeStatus) {
-        fs::remove(dest, ec);
-        return closeStatus;
-    }
-    applyMtime(destFilePath, (st.valid & ZIP_STAT_MTIME) ? static_cast<std::int64_t>(st.mtime) : 0);
-    return Status::ok();
+    if (ec) return Status::failure(ZIP_ER_OPEN, ec.message());
+    ArchiveEntry entry;
+    entry.path = wanted;
+    entry.isEncrypted = st.encryption_method != ZIP_EM_NONE;
+    entry.modified = (st.valid & ZIP_STAT_MTIME) ? static_cast<std::int64_t>(st.mtime) : 0;
+    return writeZipEntry(impl_->zip, static_cast<zip_uint64_t>(idx), entry, dest, password);
 }
 
 Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& options) const {
@@ -435,15 +409,26 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
     }
 
     std::uint64_t done = 0;
+    LinkWriter links;
     for (const auto& e : list.value()) {
         if (options.shouldCancel && options.shouldCancel()) return Status::failure(ZIP_ER_CANCELLED, "Extraction cancelled");
         if (!included(e)) continue;
         if (options.progress) options.progress(done, total);
 
         if (e.isDirectory && (!options.keepDirectoryStructure || options.skipEmptyDirectories)) continue;
+        // A link has no meaning once its folder is dropped.
+        if (e.isSymlink && !options.keepDirectoryStructure) continue;
         const auto mapped = options.renameEntry ? options.renameEntry(e.path) : e.path;
         const auto rel = safeRelative(options.keepDirectoryStructure ? mapped : fs::path(mapped).filename().string());
         if (!rel || !safeRelative(e.path)) return Status::failure(ZIP_ER_INVAL, "Refusing unsafe archive path: " + e.path);
+        if (e.isSymlink) {
+            if (e.size > 4096) return Status::failure(ZIP_ER_INVAL, "Invalid link: " + e.path);
+            const auto content = readEntry(e.path, options.password);
+            if (!content) return Status::failure(content.error().code, content.error().message);
+            links.add(e, *rel, std::string(content.value().begin(), content.value().end()));
+            done += e.size;
+            continue;
+        }
         const auto output = extractionPath(root, *rel, e, options);
         if (!output) return Status::failure(output.error().code, output.error().message);
         if (!output.value()) {
@@ -468,62 +453,17 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
         const zip_int64_t idx = locateEntry(impl_->zip, e.path);
         if (idx < 0) return Status::failure(ZIP_ER_NOENT, "Entry not found: " + e.path);
 
-        const char* pw = options.password.empty() ? nullptr : options.password.c_str();
-        zip_file_t* file =
-            zip_fopen_index_encrypted(impl_->zip, static_cast<zip_uint64_t>(idx), 0, pw);
-        if (!file) {
-            if (e.isEncrypted && options.password.empty()) {
-                return Status::failure(ZIP_ER_NOPASSWD, "Password required for: " + e.path);
-            }
-            return Status::failure(ZIP_ER_READ, lastNameError(impl_->zip, e.path));
-        }
-
-        std::ofstream out(target, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            zip_fclose(file);
-            return Status::failure(ZIP_ER_OPEN, "Cannot write file: " + target.string());
-        }
-        std::uint8_t chunk[65536];
-        while (true) {
-            if (options.shouldCancel && options.shouldCancel()) {
-                zip_fclose(file);
-                out.close();
-                fs::remove(target, ec);
-                return Status::failure(ZIP_ER_CANCELLED, "Extraction cancelled");
-            }
-            const zip_int64_t n = zip_fread(file, chunk, sizeof(chunk));
-            if (n < 0) {
-                const std::string msg = lastError(impl_->zip);
-                zip_fclose(file);
-                out.close();
-                fs::remove(target, ec);
-                return Status::failure(ZIP_ER_READ, msg);
-            }
-            if (n == 0) break;
-            out.write(reinterpret_cast<const char*>(chunk), static_cast<std::streamsize>(n));
-            if (!out) {
-                zip_fclose(file);
-                fs::remove(target, ec);
-                return Status::failure(ZIP_ER_OPEN, "Write failed: " + target.string());
-            }
-            done += static_cast<std::uint64_t>(n);
-            if (options.progress) options.progress(done, total);
-        }
-        out.close();
-        if (!out) {
-            zip_fclose(file);
-            fs::remove(target, ec);
-            return Status::failure(ZIP_ER_OPEN, "Write failed: " + target.string());
-        }
-        const Status closeStatus = closeZipFile(file, impl_->zip);
-        if (!closeStatus) {
-            fs::remove(target, ec);
-            return closeStatus;
-        }
-        applyMtime(target.string(), e.modified);
+        const auto written = writeZipEntry(impl_->zip, static_cast<zip_uint64_t>(idx), e, target,
+            options.password, options.shouldCancel, [&](std::uint64_t count) {
+                done += count;
+                if (options.progress) options.progress(done, total);
+            });
+        if (!written) return written;
     }
+    const auto linked = links.finish(root, archive, options);
+    if (!linked) return linked;
     if (options.progress) options.progress(total, total);
-    return Status::ok();
+    return linked;
 }
 
 Status ZipArchive::addFile(const std::string& archivePath, const std::string& sourcePath,
@@ -568,6 +508,39 @@ Status ZipArchive::addFile(const std::string& archivePath, const std::string& so
     return Status::ok();
 }
 
+Status ZipArchive::addLink(const std::string& archivePath, const std::string& sourcePath, const AddOptions& options) {
+    if (!isOpen() || impl_->readOnly) return Status::failure(ZIP_ER_INVAL, "Archive is not writable");
+    const std::string dest = normalized(archivePath);
+    if (!safeRelative(dest)) return Status::failure(ZIP_ER_INVAL, "Unsafe archive path: " + dest);
+    std::error_code ec;
+    const auto target = fs::read_symlink(sourcePath, ec).string();
+    if (ec) return Status::failure(ZIP_ER_READ, "Cannot read link: " + sourcePath);
+    auto* content = std::malloc(target.size());
+    if (!content) return Status::failure(ZIP_ER_MEMORY, "Out of memory");
+    std::memcpy(content, target.data(), target.size());
+    // libzip owns the buffer from here and frees it with the source.
+    auto* source = zip_source_buffer(impl_->zip, content, target.size(), 1);
+    if (!source) {
+        std::free(content);
+        return Status::failure(ZIP_ER_READ, lastError(impl_->zip));
+    }
+    const auto index = zip_file_add(impl_->zip, dest.c_str(), source, ZIP_FL_ENC_UTF_8 | ZIP_FL_OVERWRITE);
+    if (index < 0) {
+        zip_source_free(source);
+        return Status::failure(ZIP_ER_INTERNAL, lastNameError(impl_->zip, dest));
+    }
+    const auto item = static_cast<zip_uint64_t>(index);
+    struct stat info {};
+    if (lstat(sourcePath.c_str(), &info) == 0) zip_file_set_mtime(impl_->zip, item, info.st_mtime, 0);
+    if (zip_file_set_external_attributes(impl_->zip, item, 0, ZIP_OPSYS_UNIX,
+                                        static_cast<zip_uint32_t>(S_IFLNK | 0755) << 16) != 0 ||
+        (!options.password.empty() && zip_file_set_encryption(impl_->zip, item, ZIP_EM_AES_256,
+                                                              options.password.c_str()) != 0)) {
+        return Status::failure(ZIP_ER_INTERNAL, lastNameError(impl_->zip, dest));
+    }
+    return Status::ok();
+}
+
 Status ZipArchive::addDirectoryEntry(const std::string& archivePath) {
     if (!isOpen()) return Status::failure(ZIP_ER_INVAL, "Archive is not open");
     if (impl_->readOnly) return Status::failure(ZIP_ER_INVAL, "Archive is read-only");
@@ -584,7 +557,12 @@ Status ZipArchive::addDirectoryEntry(const std::string& archivePath) {
 Status ZipArchive::addPath(const std::string& sourcePath, const std::string& archivePrefix,
                            const AddOptions& options) {
     std::error_code ec;
-    if (!fs::exists(sourcePath, ec)) {
+    if (options.linkRoot.empty()) {
+        auto rooted = options;
+        rooted.linkRoot = sourcePath;
+        return addPath(sourcePath, archivePrefix, rooted);
+    }
+    if (!fs::exists(fs::symlink_status(sourcePath, ec))) {
         return Status::failure(ZIP_ER_NOENT, "Source not found: " + sourcePath);
     }
     const std::string prefix = normalized(archivePrefix);
@@ -608,6 +586,14 @@ Status ZipArchive::addPath(const std::string& sourcePath, const std::string& arc
         return Status::ok();
     };
 
+    const auto link = sourceLink(sourcePath, options.linkRoot);
+    if (link == SourceLink::Skip) return Status::ok();
+    if (link == SourceLink::Keep) {
+        const auto name = prefix.empty() ? fs::path(sourcePath).filename().string() : prefix;
+        const auto parents = ensureParentDirs(name);
+        return parents ? addLink(name, sourcePath, options) : parents;
+    }
+
     if (fs::is_directory(sourcePath, ec)) {
         if (!prefix.empty()) {
             const std::size_t slash = prefix.find_last_of('/');
@@ -627,7 +613,6 @@ Status ZipArchive::addPath(const std::string& sourcePath, const std::string& arc
         for (const auto& child : children) {
             if (!options.excludedOutput.empty() &&
                 fs::weakly_canonical(child, ec) == options.excludedOutput) continue;
-            if (fs::is_symlink(child, ec) && fs::is_directory(child, ec)) continue;
             const std::string childName = child.filename().string();
             if (!options.includeHidden && !childName.empty() && childName[0] == '.') continue;
             const std::string childArchive =
@@ -730,7 +715,7 @@ Result<bool> ZipArchive::testEntry(const std::string& entryPath,
     while (true) {
         const zip_int64_t n = zip_fread(file, chunk, sizeof(chunk));
         if (n < 0) {
-            const std::string msg = lastError(impl_->zip);
+            const std::string msg = zip_file_strerror(file);
             zip_fclose(file);
             return Error{ZIP_ER_CRC, msg};
         }

@@ -13,7 +13,9 @@ struct ArchiveEntry {
     std::uint64_t compressedSize = 0; // compressed size in bytes
     std::int64_t modified = 0;        // Unix epoch seconds (UTC)
     std::uint32_t crc = 0;
+    std::uint32_t mode = 0;           // Unix permission bits, 0 when unknown
     bool isDirectory = false;
+    bool isSymlink = false;
     bool isEncrypted = false;
     bool hasComment = false;
     std::string comment;

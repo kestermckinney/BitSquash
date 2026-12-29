@@ -31,6 +31,7 @@ add_library(bitsquash-engine STATIC
     src/engine/ArchiveVolumes.cpp
     src/engine/BrotliStream.cpp
     src/engine/ArchiveEntry.cpp
+    src/engine/ExtractionWriter.cpp
     src/engine/ZipArchive.cpp
 )
 target_include_directories(bitsquash-engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

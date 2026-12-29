@@ -23,22 +23,26 @@ bool safe(const QString& name) {
 }
 
 Status stageInput(const fs::path& file, const fs::path& stage, const fs::path& relative,
-                  const AddOptions& options) try {
-    const auto type = fs::symlink_status(file);
+                  const AddOptions& options, const fs::path& linkRoot) try {
+    const auto link = sourceLink(file, linkRoot);
+    if (link == SourceLink::Skip) return Status::ok();
+    const auto type = link == SourceLink::Follow ? fs::status(file) : fs::symlink_status(file);
     if (!includeSource(options, file, relative.generic_string())) return Status::ok();
     const auto dest = stage / relative;
     fs::create_directories(dest.parent_path());
-    if (fs::is_directory(type)) {
+    if (link == SourceLink::Keep) {
+        fs::copy_symlink(file, dest);
+    } else if (fs::is_directory(type)) {
         fs::create_directory(dest);
         for (const auto& child : fs::directory_iterator(file)) {
             if (!options.includeHidden && child.path().filename().string().starts_with('.')) continue;
-            auto result = stageInput(child.path(), stage, relative / child.path().filename(), options);
+            auto result = stageInput(child.path(), stage, relative / child.path().filename(), options, linkRoot);
             if (!result) return result;
         }
     } else if (fs::is_regular_file(type)) {
         fs::copy_file(file, dest);
         fs::last_write_time(dest, fs::last_write_time(file));
-    } else if (!fs::is_symlink(type)) {
+    } else {
         return Status::failure(1, "Choose a regular file or directory.");
     }
     return Status::ok();
@@ -87,7 +91,8 @@ Status EditableArchive::addPath(const std::string& source, const std::string& ta
     if (!safe(name) || !options.password.empty()) return Status::failure(1, "Unsupported 7z entry path or password.");
     QTemporaryDir stage;
     if (!stage.isValid()) return Status::failure(1, stage.errorString().toStdString());
-    auto copied = stageInput(source, stage.path().toStdString(), target, options);
+    auto copied = stageInput(source, stage.path().toStdString(), target, options,
+                             options.linkRoot.empty() ? fs::path(source) : options.linkRoot);
     if (!copied || !QFileInfo::exists(stage.filePath(name))) return copied;
     auto removed = flushRemovals();
     if (!removed) return removed;

@@ -32,6 +32,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <filesystem>
+#include <fstream>
+#include <set>
+
 namespace {
 
 QVariant browserValue(bs::ArchiveScreen* screen, const QString& script) {
@@ -55,6 +59,12 @@ private slots:
     void opensAndSwitchesArchiveTabs();
     void checksFilenameEncryptedSevenZip();
     void editsNonSolidSevenZip();
+    void sevenZipEntryNames();
+    void sevenZipLinksAndPermissions();
+    void failedSevenZipExtractionKeepsExistingFile();
+    void renamedLayoutKeepsLinks_data();
+    void renamedLayoutKeepsLinks();
+    void extractionRenamesLinkTargets();
     void savesFilteredLayout();
     void refusesRenamedPathCollision();
     void appliesLegacyZipEncoding();
@@ -225,6 +235,173 @@ void UiTests::editsNonSolidSevenZip() {
     QVERIFY(names.contains("renamed/new.txt"));
     QVERIFY(!names.contains("original/delete.txt"));
     QVERIFY(!names.contains("renamed/delete.txt"));
+}
+
+bool writeText(const QString& path, const QByteArray& content) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+}
+
+QByteArray readText(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<unreadable>");
+}
+
+void UiTests::sevenZipEntryNames() {
+    if (bs::sevenZipExecutable().isEmpty()) QSKIP("7-Zip console tool not bundled");
+    QTemporaryDir temp;
+    namespace fs = std::filesystem;
+    // std::filesystem keeps the exact bytes. QFile would decompose accented names on macOS.
+    const std::vector<std::string> names{"caf\xc3\xa9.txt", "cafe\xcc\x81 2.txt", "\xe6\x97\xa5\xe6\x9c\xac.txt",
+        "@at.txt", "-dash.txt", "st*r.txt", "\"quoted\"", " spaces "};
+    const fs::path source = temp.filePath("names").toStdString();
+    fs::create_directories(source);
+    for (const auto& name : names) std::ofstream(source / name) << "data " << name;
+    const auto path = temp.filePath("names.7z");
+    const auto created = bs::createArchive(path.toStdString(), {source}, bs::ArchiveFormat::SevenZip);
+    QVERIFY2(created, created.error.message.c_str());
+    const auto entryNames = [&path] {
+        std::set<std::string> result;
+        auto archive = bs::ArchiveAccess::open(path.toStdString());
+        if (!archive) return result;
+        const auto entries = archive.value().entries();
+        for (const auto& entry : entries.value()) result.insert(entry.path);
+        return result;
+    };
+    for (const auto& name : names) QVERIFY2(entryNames().contains("names/" + name), name.c_str());
+
+    auto archive = bs::ArchiveAccess::open(path.toStdString());
+    QVERIFY(archive);
+    const auto extracted = archive.value().extract(temp.filePath("out").toStdString(), {});
+    QVERIFY2(extracted, extracted.error.message.c_str());
+    for (const auto& name : names) {
+        std::ifstream file(fs::path(temp.filePath("out").toStdString()) / "names" / name);
+        QCOMPARE(std::string(std::istreambuf_iterator<char>(file), {}), "data " + name);
+    }
+
+    // Editing must reach the same entries.
+    auto editable = bs::EditableArchive::open(path, true);
+    QVERIFY(editable);
+    QVERIFY(editable.value().removeEntry("names/caf\xc3\xa9.txt"));
+    QVERIFY(editable.value().renameEntry("names/@at.txt", "names/r\xc3\xa9sum\xc3\xa9.txt"));
+    std::ofstream(fs::path(temp.path().toStdString()) / "added") << "added";
+    const auto added = editable.value().addPath(temp.filePath("added").toStdString(), "names/\xc3\xbc.txt");
+    QVERIFY2(added, added.error.message.c_str());
+    const auto saved = editable.value().save();
+    QVERIFY2(saved, saved.error.message.c_str());
+    const auto after = entryNames();
+    QVERIFY(!after.contains("names/caf\xc3\xa9.txt"));
+    QVERIFY(!after.contains("names/@at.txt"));
+    QVERIFY(after.contains("names/r\xc3\xa9sum\xc3\xa9.txt"));
+    QVERIFY(after.contains("names/\xc3\xbc.txt"));
+}
+
+void UiTests::sevenZipLinksAndPermissions() {
+    if (bs::sevenZipExecutable().isEmpty()) QSKIP("7-Zip console tool not bundled");
+    namespace fs = std::filesystem;
+    QTemporaryDir temp;
+    const fs::path root = temp.path().toStdString();
+    QVERIFY(writeText(temp.filePath("input/bin/run.sh"), "#!/bin/sh\n"));
+    QVERIFY(writeText(temp.filePath("input/plain.txt"), "plain"));
+    fs::permissions(root / "input/bin/run.sh", fs::perms(0755));
+    fs::create_symlink("bin/run.sh", root / "input/link");
+    fs::create_symlink("bin", root / "input/folder");
+    fs::create_symlink("missing", root / "input/dangling");
+    for (const std::string password : {"", "test passphrase"}) {
+        bs::AddOptions options;
+        options.password = password;
+        const auto path = root / (password.empty() ? "open.7z" : "locked.7z");
+        const auto created = bs::createArchive(path, {root / "input"}, bs::ArchiveFormat::SevenZip, options);
+        QVERIFY2(created, created.error.message.c_str());
+        auto archive = bs::ArchiveAccess::open(path.string(), password);
+        QVERIFY(archive);
+        const auto output = root / (path.stem().string() + "-out");
+        const auto extracted = archive.value().extract(output.string(), {});
+        QVERIFY2(extracted, extracted.error.message.c_str());
+        QCOMPARE(fs::read_symlink(output / "input/link"), fs::path("bin/run.sh"));
+        QCOMPARE(fs::read_symlink(output / "input/folder"), fs::path("bin"));
+        QCOMPARE(fs::read_symlink(output / "input/dangling"), fs::path("missing"));
+        QVERIFY(QFileInfo(QString::fromStdString((output / "input/bin/run.sh").string())).isExecutable());
+        QVERIFY(!QFileInfo(QString::fromStdString((output / "input/plain.txt").string())).isExecutable());
+    }
+}
+
+void UiTests::failedSevenZipExtractionKeepsExistingFile() {
+    if (bs::sevenZipExecutable().isEmpty()) QSKIP("7-Zip console tool not bundled");
+    QTemporaryDir temp;
+    QByteArray payload(400000, Qt::Uninitialized);
+    unsigned state = 7;
+    for (auto& byte : payload) byte = static_cast<char>((state = state * 1103515245u + 12345u) >> 16);
+    QVERIFY(writeText(temp.filePath("doc.bin"), payload));
+    const auto path = temp.filePath("a.7z");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("doc.bin").toStdString()}, bs::ArchiveFormat::SevenZip));
+    auto bytes = readText(path);
+    bytes[bytes.size() / 2] = static_cast<char>(bytes[bytes.size() / 2] ^ 0x55);
+    QVERIFY(writeText(path, bytes));
+    QVERIFY(writeText(temp.filePath("out/doc.bin"), "my original"));
+    auto archive = bs::ArchiveAccess::open(path.toStdString());
+    QVERIFY(archive);
+    QVERIFY(!archive.value().extract(temp.filePath("out").toStdString(), {}));
+    QCOMPARE(readText(temp.filePath("out/doc.bin")), QByteArray("my original"));
+    QCOMPARE(QDir(temp.filePath("out")).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot),
+             QStringList{"doc.bin"});
+}
+
+void UiTests::renamedLayoutKeepsLinks_data() {
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("name");
+    QTest::newRow("zip") << int(bs::ArchiveFormat::Zip) << "a.zip";
+    QTest::newRow("tar") << int(bs::ArchiveFormat::Tar) << "a.tar";
+    QTest::newRow("7z") << int(bs::ArchiveFormat::SevenZip) << "a.7z";
+}
+
+void UiTests::renamedLayoutKeepsLinks() {
+    QFETCH(int, format);
+    QFETCH(QString, name);
+    namespace fs = std::filesystem;
+    QTemporaryDir temp;
+    const fs::path root = temp.path().toStdString();
+    QVERIFY(writeText(temp.filePath("input/my folder/my file.txt"), "data"));
+    fs::create_symlink("my folder/my file.txt", root / "input/top link");
+    fs::create_symlink("../top link", root / "input/my folder/up link");
+    fs::create_symlink("not here", root / "input/dangling link");
+    bs::ArchiveLayout layout;
+    layout.rename = bs::ArchiveRename::SpacesToUnderscores;
+    layout.omitRoot = true;
+    layout.dateFromNewestFile = true;
+    const auto created = bs::createArchive(root / name.toStdString(), {root / "input"}, bs::ArchiveFormat(format), {}, {}, layout);
+    QVERIFY2(created, created.error.message.c_str());
+    auto archive = bs::ArchiveAccess::open((root / name.toStdString()).string());
+    QVERIFY(archive);
+    const auto extracted = archive.value().extract((root / "out").string(), {});
+    QVERIFY2(extracted && extracted.warning.empty(), extracted.error.message.c_str());
+    QCOMPARE(fs::read_symlink(root / "out/top_link"), fs::path("my_folder/my_file.txt"));
+    QCOMPARE(fs::read_symlink(root / "out/dangling_link"), fs::path("not_here"));
+    QCOMPARE(readText(temp.filePath("out/my_folder/up_link")), QByteArray("data"));
+}
+
+void UiTests::extractionRenamesLinkTargets() {
+    namespace fs = std::filesystem;
+    QTemporaryDir temp;
+    const fs::path root = temp.path().toStdString();
+    QVERIFY(writeText(temp.filePath("input/my folder/my file.txt"), "data"));
+    fs::create_symlink("my folder/my file.txt", root / "input/my link");
+    QVERIFY(bs::createArchive(root / "a.zip", {root / "input"}, bs::ArchiveFormat::Zip));
+    auto archive = bs::ArchiveAccess::open((root / "a.zip").string());
+    QVERIFY(archive);
+    bs::ExtractOptions options;
+    options.renameEntry = bs::archivePathMapping(archive.value().entries().value(), 0, bs::ArchiveRename::SpacesToUnderscores);
+    const auto renamed = archive.value().extract((root / "out").string(), options);
+    QVERIFY2(renamed, renamed.error.message.c_str());
+    QCOMPARE(fs::read_symlink(root / "out/input/my_link"), fs::path("my_folder/my_file.txt"));
+
+    // Replacing a folder extracts into a staging folder first. Links must fit the final location.
+    options.replaceFolders = {"input"};
+    const auto replaced = archive.value().extract((root / "out").string(), options);
+    QVERIFY2(replaced && replaced.warning.empty(), replaced.error.message.c_str());
+    QCOMPARE(fs::read_symlink(root / "out/input/my_link"), fs::path("my_folder/my_file.txt"));
+    QCOMPARE(readText(temp.filePath("out/input/my_link")), QByteArray("data"));
 }
 
 void UiTests::savesFilteredLayout() {
