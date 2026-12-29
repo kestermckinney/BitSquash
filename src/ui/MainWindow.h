@@ -98,7 +98,7 @@ private:
     QString dataPath() const;
     void addRecent(const QString& path);
     void createArchive(QStringList inputs = {}, bool zipPreset = false, bool encrypted = false,
-                       const QString& presetId = {});
+                       const QString& presetId = {}, bool reviewInputs = false);
     void extractArchive(const QString& presetId = {});
     void testArchive();
     void filterEntries(const QString& query);

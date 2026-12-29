@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -61,6 +62,8 @@ private slots:
     void validatesExtraSaveParameters();
     void matchesExtendedFilterRules();
     void movesArchiveToFavoriteFolder();
+    void routesEmptyWorkspaceActions();
+    void finderSelectionPrefillsNewArchive();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -533,6 +536,27 @@ void UiTests::scrollsAndSearchesLargeListings() {
                  "field.dispatchEvent(new Event('input', {bubbles: true})); true").toBool());
     QCOMPARE(eval("document.querySelectorAll('#list tbody tr:not([data-spacer])').length").toInt(), 2);
     QVERIFY(eval("Boolean(document.querySelector('[data-k=\"collection/item0949.txt\"]'))").toBool());
+}
+
+void UiTests::finderSelectionPrefillsNewArchive() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto first = temp.filePath("first file.txt");
+    const auto second = temp.filePath("folder");
+
+    bs::MainWindow window;
+    QStringList listed;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto* files = dialog->findChild<QListWidget*>();
+        if (files) {
+            for (int row = 0; row < files->count(); ++row) listed << files->item(row)->text();
+        }
+        dialog->reject();
+    });
+    window.openWithAction("add-to-new", {first, second});
+    QCOMPARE(listed, (QStringList{first, second}));
 }
 
 void UiTests::benchmarkArchive() {

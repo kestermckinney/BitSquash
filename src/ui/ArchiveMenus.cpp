@@ -1011,6 +1011,8 @@ void MainWindow::openWithAction(const QString& action, const QStringList& paths)
         openArchive(paths.constFirst());
     } else if (action == "compress") {
         if (!busy_) createArchive(paths);
+    } else if (action == "add-to-new") {
+        if (!busy_) createArchive(paths, false, false, {}, true);
     } else if (action == "checksums") {
         showChecksums(this, paths);
     } else if (action == "extract") {

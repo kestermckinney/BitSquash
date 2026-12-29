@@ -19,7 +19,11 @@ static inline void BSOpenInApp(NSString* action, NSArray<NSURL*>* files) {
     components.host = action;
     auto* parameters = [NSMutableArray<NSURLQueryItem*> array];
     for (NSURL* file in files) {
-        if (file.isFileURL) [parameters addObject:[NSURLQueryItem queryItemWithName:@"file" value:file.absoluteString]];
+        if (!file.isFileURL) continue;
+        // Finder can supply file reference URLs. Send the path URL resolved on this Mac.
+        NSURL* pathURL = file.filePathURL;
+        if (!pathURL) pathURL = file;
+        [parameters addObject:[NSURLQueryItem queryItemWithName:@"file" value:pathURL.absoluteString]];
     }
     if (parameters.count == 0) return;
     components.queryItems = parameters;

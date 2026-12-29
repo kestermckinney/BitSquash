@@ -123,7 +123,43 @@
 - (NSString*)toolbarItemName { return @"BitSquash"; }
 - (NSString*)toolbarItemToolTip { return @"Archive actions"; }
 - (NSImage*)toolbarItemImage {
-    return [NSImage imageWithSystemSymbolName:@"archivebox" accessibilityDescription:@"BitSquash"];
+    auto* artwork = [NSImage imageWithSize:NSMakeSize(20, 20) flipped:NO drawingHandler:^BOOL(NSRect) {
+        [NSColor.blackColor setFill];
+
+        auto* squash = [NSBezierPath bezierPath];
+        [squash moveToPoint:NSMakePoint(9, 15.5)];
+        [squash curveToPoint:NSMakePoint(7.2, 10.2) controlPoint1:NSMakePoint(7.2, 14.7)
+                      controlPoint2:NSMakePoint(8, 12)];
+        [squash curveToPoint:NSMakePoint(3.5, 5.4) controlPoint1:NSMakePoint(6.3, 8.5)
+                      controlPoint2:NSMakePoint(3.5, 8.2)];
+        [squash curveToPoint:NSMakePoint(10, 1.7) controlPoint1:NSMakePoint(3.5, 2.7)
+                      controlPoint2:NSMakePoint(6.3, 1.7)];
+        [squash curveToPoint:NSMakePoint(16.5, 5.4) controlPoint1:NSMakePoint(13.7, 1.7)
+                      controlPoint2:NSMakePoint(16.5, 2.7)];
+        [squash curveToPoint:NSMakePoint(12.7, 10.2) controlPoint1:NSMakePoint(16.5, 8.2)
+                      controlPoint2:NSMakePoint(13.6, 8.5)];
+        [squash curveToPoint:NSMakePoint(11, 15.5) controlPoint1:NSMakePoint(11.9, 12)
+                      controlPoint2:NSMakePoint(12.8, 14.7)];
+        [squash closePath];
+        [squash fill];
+
+        auto* stem = [NSBezierPath bezierPath];
+        [stem moveToPoint:NSMakePoint(9.4, 15.1)];
+        [stem curveToPoint:NSMakePoint(11.4, 18.8) controlPoint1:NSMakePoint(9.1, 16.7)
+                    controlPoint2:NSMakePoint(10.2, 18.5)];
+        [stem lineToPoint:NSMakePoint(12.2, 17.7)];
+        [stem curveToPoint:NSMakePoint(10.9, 15.1) controlPoint1:NSMakePoint(11.3, 17.2)
+                    controlPoint2:NSMakePoint(10.9, 16.3)];
+        [stem closePath];
+        [stem fill];
+        return YES;
+    }];
+    // Finder receives a concrete image representation across the extension boundary.
+    auto* icon = [[NSImage alloc] initWithData:artwork.TIFFRepresentation];
+    icon.size = artwork.size;
+    [icon setTemplate:YES];
+    icon.accessibilityDescription = @"BitSquash";
+    return icon;
 }
 
 - (NSMenu*)menuForMenuKind:(FIMenuKind)kind {
@@ -134,20 +170,31 @@
         @"tbz", @"txz", @"zst", @"xar", @"iso", @"cbz", @"cbr", @"001"]];
     BOOL isArchive = YES;
     for (NSURL* url in selected) isArchive &= [archives containsObject:url.pathExtension.lowercaseString];
-    NSArray<NSArray<NSString*>*>* actions = isArchive
-        ? @[@[@"Open in BitSquash", @"open"], @[@"Extract…", @"extract"], @[@"Test Archives…", @"test"]]
-        : @[@[@"Compress…", @"compress"], @[@"Add to New Archive…", @"compress"]];
-    for (NSArray<NSString*>* action in [actions arrayByAddingObject:@[@"Checksums…", @"checksums"]]) {
-        auto* item = [menu addItemWithTitle:action.firstObject action:@selector(runAction:) keyEquivalent:@""];
-        item.target = self;
-        item.representedObject = action.lastObject;
+    if (isArchive) {
+        [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
+        [self addAction:@"Extract…" selector:@selector(extractArchives:) toMenu:menu];
+        [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
+    } else {
+        [self addAction:@"Compress…" selector:@selector(compressFiles:) toMenu:menu];
+        [self addAction:@"Add to New Archive…" selector:@selector(addToNewArchive:) toMenu:menu];
     }
+    [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
     return menu;
 }
 
-- (void)runAction:(NSMenuItem*)sender {
-    auto* files = FIFinderSyncController.defaultController.selectedItemURLs;
-    if (files) BSOpenInApp(sender.representedObject, files);
+- (void)addAction:(NSString*)title selector:(SEL)selector toMenu:(NSMenu*)menu {
+    [menu addItemWithTitle:title action:selector keyEquivalent:@""].target = self;
 }
-@end
 
+// Finder proxies menu items across processes and can omit representedObject.
+- (void)runActionNamed:(NSString*)action {
+    BSOpenInApp(action, FIFinderSyncController.defaultController.selectedItemURLs);
+}
+
+- (void)openArchives:(id)sender { [self runActionNamed:@"open"]; }
+- (void)extractArchives:(id)sender { [self runActionNamed:@"extract"]; }
+- (void)testArchives:(id)sender { [self runActionNamed:@"test"]; }
+- (void)compressFiles:(id)sender { [self runActionNamed:@"compress"]; }
+- (void)addToNewArchive:(id)sender { [self runActionNamed:@"add-to-new"]; }
+- (void)checksums:(id)sender { [self runActionNamed:@"checksums"]; }
+@end

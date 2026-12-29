@@ -527,10 +527,11 @@ void MainWindow::startJob(const QString& label, ArchiveOperation operation,
     }
 }
 
-void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypted, const QString& presetId) {
+void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypted, const QString& presetId,
+                               bool reviewInputs) {
     QString archiveName;
-    if (inputs.isEmpty()) {
-        const auto draft = prepareArchive(this, collectedPaths_);
+    if (inputs.isEmpty() || reviewInputs) {
+        const auto draft = prepareArchive(this, inputs.isEmpty() ? collectedPaths_ : inputs);
         if (!draft) return;
         inputs = draft->inputs;
         archiveName = draft->name;
