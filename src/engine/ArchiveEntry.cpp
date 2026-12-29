@@ -10,7 +10,6 @@ std::string ArchiveEntry::name() const {
 }
 
 std::string ArchiveEntry::parentPath() const {
-    if (isDirectory) return path;
     const auto slash = path.find_last_of('/');
     return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }

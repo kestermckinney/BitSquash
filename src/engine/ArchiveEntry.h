@@ -18,6 +18,7 @@ struct ArchiveEntry {
     bool isSymlink = false;
     bool isEncrypted = false;
     bool hasComment = false;
+    std::uint64_t index = 0;          // Position in a ZIP directory. Names can repeat.
     std::string comment;
     std::string legacyNameBytes;
 

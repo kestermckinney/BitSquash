@@ -217,6 +217,7 @@ bool suffixMatches(const QString& path, const QString& suffix) {
 void copyInputs(const fs::path& source, const fs::path& root, const fs::path& relative,
                 const fs::path& stagePath, const fs::path& outputPath, const AddOptions& options,
                 const fs::path& linkRoot) {
+    if (options.shouldCancel && options.shouldCancel()) return; // The caller stops before running 7-Zip.
     const auto link = sourceLink(source, linkRoot);
     if (link == SourceLink::Skip) return;
     const auto type = link == SourceLink::Follow ? fs::status(source) : fs::symlink_status(source);
@@ -553,6 +554,7 @@ Status createArchive(const fs::path& destination, const std::vector<fs::path>& i
                    options.linkRoot.empty() ? input : options.linkRoot);
         if (fs::exists(fs::symlink_status(sources / input.filename()))) namesToAdd << display(input.filename());
     }
+    if (options.shouldCancel && options.shouldCancel()) return fail("Archive creation cancelled.");
     if (namesToAdd.isEmpty()) return fail("No files or folders match the archive options.");
     const auto archive = stage / "archive.7z";
     QStringList flags{"-t7z", "-ms=off", "-snl", "-bso0"};

@@ -92,6 +92,9 @@ std::vector<std::string> filesIn(const fs::path& folder) {
     return names;
 }
 
+// Mounting is slow, so CTest runs these cases in parallel processes. Running the binary directly includes them.
+bool diskImagesIncluded() { return !qEnvironmentVariableIsSet("BITSQUASH_SKIP_DISK_IMAGES"); }
+
 unsigned permissions(const fs::path& path) {
     return static_cast<unsigned>(fs::status(path).permissions()) & 0777;
 }
@@ -122,6 +125,12 @@ private slots:
     void entriesAreNotWrittenThroughLinks();
     void linkConflictRules();
     void tarHardLinks();
+    void cancelAndProgress_data();
+    void cancelAndProgress();
+    void testsDiskImages();
+    void extractsIsoTwice();
+    void unusualZipNames();
+    void entryParents();
 };
 
 void EngineTests::createAddExtractRoundTrip() {
@@ -609,7 +618,7 @@ void EngineTests::linksAndPermissionsRoundTrip_data() {
     QTest::newRow("xar") << int(ArchiveFormat::Xar) << "a.xar";
     QTest::newRow("iso") << int(ArchiveFormat::Iso) << "a.iso";
 #ifdef Q_OS_MACOS
-    QTest::newRow("dmg") << int(ArchiveFormat::Dmg) << "a.dmg";
+    if (diskImagesIncluded()) QTest::newRow("dmg") << int(ArchiveFormat::Dmg) << "a.dmg";
 #endif
 }
 
@@ -641,9 +650,8 @@ void EngineTests::linksAndPermissionsRoundTrip() {
     const auto* link = findEntry(entries.value(), "input/file-link");
     QVERIFY(link && link->isSymlink);
 
-    // The second pass replaces the links created by the first. ISO folders are read-only once extracted.
-    const int passes = ArchiveFormat(format) == ArchiveFormat::Iso ? 1 : 2;
-    for (int pass = 0; pass < passes; ++pass) {
+    // The second pass replaces the links created by the first.
+    for (int pass = 0; pass < 2; ++pass) {
         const auto extracted = opened.value().extract((root / "output").string(), {});
         QVERIFY2(extracted, extracted.error.message.c_str());
         QVERIFY2(extracted.warning.empty(), extracted.warning.c_str());
@@ -660,7 +668,6 @@ void EngineTests::linksAndPermissionsRoundTrip() {
     QCOMPARE(permissions(output / "bin" / "run.sh") & 0111, permissions(input / "bin" / "run.sh") & 0111);
     // ISO images are read-only by design and mark every file executable.
     if (ArchiveFormat(format) != ArchiveFormat::Iso) QCOMPARE(permissions(output / "real.txt") & 0111, 0u);
-    else for (const auto& folder : {output, output / "bin"}) fs::permissions(folder, fs::perms(0755));
 }
 
 void EngineTests::escapingLinksAreSkipped_data() {
@@ -767,6 +774,127 @@ void EngineTests::tarHardLinks() {
     QVERIFY(outside);
     QVERIFY(!outside.value().extract((root / "outside").string(), {}));
     QVERIFY(!fs::exists(root / "outside" / "copy"));
+}
+
+void EngineTests::cancelAndProgress_data() {
+    linksAndPermissionsRoundTrip_data();
+}
+
+void EngineTests::cancelAndProgress() {
+    QFETCH(int, format);
+    QFETCH(QString, name);
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    std::string payload(3 << 20, '\0');
+    unsigned state = 3;
+    for (auto& byte : payload) byte = static_cast<char>((state = state * 1103515245u + 12345u) >> 16);
+    writeFile(root / "input" / "one.bin", payload);
+    writeFile(root / "input" / "two.bin", payload);
+    const auto archive = root / "work" / name.toStdString();
+    fs::create_directories(archive.parent_path());
+
+    int checks = 0;
+    AddOptions cancelled;
+    cancelled.shouldCancel = [&checks] { return ++checks > 5; };
+    const auto stopped = createArchiveFile(archive, {root / "input"}, ArchiveFormat(format), cancelled);
+    QVERIFY(!stopped);
+    QVERIFY2(stopped.error.message.find("ancel") != std::string::npos, stopped.error.message.c_str());
+    QVERIFY(filesIn(archive.parent_path()).empty());
+
+    struct Track {
+        int calls = 0;
+        std::uint64_t last = 0;
+        bool ordered = true;
+        ProgressCallback callback() {
+            return [this](std::uint64_t current, std::uint64_t total) {
+                ++calls;
+                ordered &= current >= last && current <= total;
+                last = current;
+            };
+        }
+    };
+    Track creating, extracting, testing;
+    const auto created = createArchiveFile(archive, {root / "input"}, ArchiveFormat(format), {}, creating.callback());
+    QVERIFY2(created, created.error.message.c_str());
+    auto opened = ArchiveReader::open(archive.string());
+    QVERIFY(opened);
+    ExtractOptions options;
+    options.progress = extracting.callback();
+    const auto extracted = opened.value().extract((root / "output").string(), options);
+    QVERIFY2(extracted, extracted.error.message.c_str());
+    QCOMPARE(readFile(root / "output" / "input" / "two.bin"), payload);
+    const auto tested = opened.value().test("", testing.callback());
+    QVERIFY2(tested, tested.error.message.c_str());
+    for (const auto* track : {&creating, &extracting, &testing}) {
+        QVERIFY(track->ordered);
+        // Brotli hides its compressed position, so reading reports nothing.
+        if (track == &creating || ArchiveFormat(format) != ArchiveFormat::TarBrotli) QVERIFY(track->calls >= 2);
+    }
+    checks = 0;
+    QVERIFY(!opened.value().test("", {}, [&checks] { return ++checks > 1; }));
+}
+
+void EngineTests::testsDiskImages() {
+#ifndef Q_OS_MACOS
+    QSKIP("Disk images need macOS");
+#endif
+    if (!diskImagesIncluded()) QSKIP("CTest runs the disk image tests separately");
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    std::string payload(1 << 20, '\0');
+    unsigned state = 5;
+    for (auto& byte : payload) byte = static_cast<char>((state = state * 1103515245u + 12345u) >> 16);
+    writeFile(root / "input" / "data.bin", payload);
+    const auto image = root / "a.dmg";
+    QVERIFY(createArchiveFile(image, {root / "input"}, ArchiveFormat::Dmg));
+    auto opened = ArchiveReader::open(image.string());
+    QVERIFY(opened);
+    const auto good = opened.value().test("");
+    QVERIFY2(good, good.error.message.c_str());
+    auto bytes = readFile(image);
+    for (int offset = 0; offset < 200; ++offset) bytes[bytes.size() / 2 + offset] ^= 0x55;
+    writeFile(image, bytes);
+    QVERIFY(!opened.value().test(""));
+}
+
+void EngineTests::extractsIsoTwice() {
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    writeFile(root / "input" / "folder" / "file.txt", "data");
+    QVERIFY(createArchiveFile(root / "a.iso", {root / "input"}, ArchiveFormat::Iso));
+    auto opened = ArchiveReader::open((root / "a.iso").string());
+    QVERIFY(opened);
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto result = opened.value().extract((root / "output").string(), {});
+        QVERIFY2(result, result.error.message.c_str());
+    }
+    QVERIFY(permissions(root / "output" / "input" / "folder") & 0200);
+}
+
+void EngineTests::unusualZipNames() {
+    QTemporaryDir tmp;
+    const fs::path root = tmp.path().toStdString();
+    writeZipLinks(root / "names.zip", {{"folder\\file.txt", '0', "windows"}, {"./dot.txt", '0', "dot"}});
+    auto opened = ArchiveReader::open((root / "names.zip").string());
+    QVERIFY(opened);
+    const auto result = opened.value().extract((root / "output").string(), {});
+    QVERIFY2(result, result.error.message.c_str());
+    QCOMPARE(readFile(root / "output" / "folder" / "file.txt"), std::string("windows"));
+    QCOMPARE(readFile(root / "output" / "dot.txt"), std::string("dot"));
+    QVERIFY(opened.value().test(""));
+    const auto read = opened.value().readEntry("folder/file.txt", 100);
+    QVERIFY(read);
+}
+
+void EngineTests::entryParents() {
+    ArchiveEntry entry;
+    entry.path = "a/b/c";
+    for (const bool folder : {false, true}) {
+        entry.isDirectory = folder;
+        QCOMPARE(entry.parentPath(), std::string("a/b"));
+    }
+    entry.path = "a";
+    QCOMPARE(entry.parentPath(), std::string());
 }
 
 QTEST_MAIN(EngineTests)

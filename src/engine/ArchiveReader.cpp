@@ -19,9 +19,11 @@
 #include <map>
 #include <set>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 #ifdef __APPLE__
+#include <csignal>
 #include <spawn.h>
 #include <fcntl.h>
 #include <sys/mount.h>
@@ -115,8 +117,10 @@ std::string entryName(archive* stream, archive_entry* entry, const std::string& 
     return entryPath(name ? name : "");
 }
 
+using ByteCount = std::function<void(std::uint64_t)>;
+
 Status transferEntry(archive* source, StagedFile* destination = nullptr,
-                     const std::function<bool()>& shouldCancel = {}) {
+                     const std::function<bool()>& shouldCancel = {}, const ByteCount& received = {}) {
     static constexpr std::array<char, 65536> zeros{};
     const void* data;
     size_t size;
@@ -125,6 +129,7 @@ Status transferEntry(archive* source, StagedFile* destination = nullptr,
     int result;
     while ((result = archive_read_data_block(source, &data, &size, &offset)) == ARCHIVE_OK) {
         if (shouldCancel && shouldCancel()) return Status::failure(1, "Extraction cancelled");
+        if (received) received(size);
         if (!destination) continue;
         if (offset < written) return Status::failure(1, "Archive data is out of order");
         while (written < offset) { // Sparse files leave gaps between blocks.
@@ -141,13 +146,13 @@ Status transferEntry(archive* source, StagedFile* destination = nullptr,
 }
 
 Status writeEntryFile(archive* source, archive_entry* header, const fs::path& target, const ArchiveEntry& entry,
-                      const std::function<bool()>& shouldCancel) {
+                      const std::function<bool()>& shouldCancel, const ByteCount& received = {}) {
     std::error_code error;
     fs::create_directories(target.parent_path(), error);
     if (error) return Status::failure(1, "Cannot create folder: " + target.parent_path().string());
     auto file = StagedFile::create(target, entry.mode);
     if (!file) return Status::failure(file.error().code, file.error().message);
-    auto status = transferEntry(source, &file.value(), shouldCancel);
+    auto status = transferEntry(source, &file.value(), shouldCancel, received);
     if (status && archive_entry_sparse_count(header) > 0) {
         status = file.value().resize(static_cast<std::uint64_t>(archive_entry_size(header)));
     }
@@ -155,7 +160,7 @@ Status writeEntryFile(archive* source, archive_entry* header, const fs::path& ta
 }
 
 Status copyStaged(const fs::path& source, const fs::path& target, const ArchiveEntry& entry,
-                  const std::function<bool()>& shouldCancel) {
+                  const std::function<bool()>& shouldCancel, const ByteCount& received = {}) {
     std::ifstream input(source, std::ios::binary);
     if (!input) return Status::failure(1, "Cannot read " + source.string());
     std::error_code error;
@@ -168,9 +173,24 @@ Status copyStaged(const fs::path& source, const fs::path& target, const ArchiveE
         if (shouldCancel && shouldCancel()) return Status::failure(1, "Extraction cancelled");
         const auto status = file.value().write(buffer.data(), static_cast<std::size_t>(input.gcount()));
         if (!status) return status;
+        if (received) received(static_cast<std::uint64_t>(input.gcount()));
     }
     if (!input.eof()) return Status::failure(1, "Cannot read " + source.string());
     return file.value().commit(entry.modified);
+}
+
+// Reports how much of the archive file has been read. The total size of the
+// contents is unknown until a compressed stream has been read to its end.
+ByteCount streamProgress(archive* stream, const std::string& path, const ProgressCallback& progress) {
+    const auto extension = lowerExtension(path);
+    std::error_code error;
+    const auto total = fs::file_size(path, error);
+    // The Brotli reader only counts decompressed bytes.
+    if (!progress || error || extension == ".br" || extension == ".tbr") return {};
+    return [stream, progress, total](std::uint64_t) {
+        const auto position = static_cast<std::uint64_t>(std::max<la_int64_t>(0, archive_filter_bytes(stream, -1)));
+        progress(std::min<std::uint64_t>(position, total), total);
+    };
 }
 
 using LinkedFiles = std::map<std::string, std::vector<std::pair<ArchiveEntry, fs::path>>>;
@@ -234,7 +254,7 @@ Status configureWriter(archive* stream, ArchiveFormat format) {
 }
 
 Status writeEntry(archive* stream, const fs::path& source, const fs::path& name, SourceLink link,
-                  const std::function<bool()>& shouldCancel = {}) {
+                  const std::function<bool()>& shouldCancel = {}, const ByteCount& received = {}) {
     const auto type = link == SourceLink::Follow ? fs::status(source) : fs::symlink_status(source);
     const bool symlink = link == SourceLink::Keep;
     if (!symlink && !fs::is_directory(type) && !fs::is_regular_file(type)) {
@@ -262,6 +282,7 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
             if (archive_write_data(stream, buffer.data(), file.gcount()) != file.gcount()) {
                 return failed(stream, "Cannot add " + source.string());
             }
+            if (received) received(static_cast<std::uint64_t>(file.gcount()));
         }
         if (!file.eof()) return Status::failure(1, "Cannot read " + source.string());
     }
@@ -270,7 +291,7 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
 }
 
 #ifdef __APPLE__
-bool diskImageCommand(std::vector<std::string> arguments) {
+bool diskImageCommand(std::vector<std::string> arguments, const std::function<bool()>& shouldCancel = {}) {
     std::vector<char*> argv;
     for (auto& argument : arguments) argv.push_back(argument.data());
     argv.push_back(nullptr);
@@ -279,15 +300,28 @@ bool diskImageCommand(std::vector<std::string> arguments) {
     if (posix_spawn_file_actions_init(&actions) != 0) return false;
     const auto input = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     const auto output = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    const auto errors = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
     pid_t child;
-    const auto launched = input == 0 && output == 0 &&
+    const auto launched = input == 0 && output == 0 && errors == 0 &&
         posix_spawn(&child, argv.front(), &actions, nullptr, argv.data(), *_NSGetEnviron()) == 0;
     posix_spawn_file_actions_destroy(&actions);
     if (!launched) return false;
 
     int status;
     pid_t waited;
-    do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    bool stopped = false;
+    for (;;) {
+        waited = waitpid(child, &status, shouldCancel && !stopped ? WNOHANG : 0);
+        if (waited == child || (waited < 0 && errno != EINTR)) break;
+        if (waited != 0) continue;
+        if (shouldCancel()) {
+            kill(child, SIGTERM);
+            stopped = true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+    if (stopped) return false;
     return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
@@ -398,6 +432,18 @@ Status extractDiskImage(const std::string& source, const std::string& destinatio
     archive_write_disk_set_options(disk.get(), ARCHIVE_EXTRACT_SECURE_SYMLINKS |
         ARCHIVE_EXTRACT_SECURE_NODOTDOT | ARCHIVE_EXTRACT_SAFE_WRITES | ARCHIVE_EXTRACT_TIME);
 
+    std::uint64_t total = 0;
+    std::uint64_t done = 0;
+    if (options.progress) {
+        for (const auto& item : fs::recursive_directory_iterator(input)) {
+            const auto entry = diskImageEntry(item, input);
+            if (item.is_regular_file() && selected(options, entry.path)) total += entry.size;
+        }
+    }
+    const auto received = [&](std::uint64_t count) {
+        done += count;
+        if (options.progress) options.progress(std::min(done, total), total);
+    };
     LinkWriter links;
     for (const auto& item : fs::recursive_directory_iterator(input)) {
         if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Extraction cancelled");
@@ -430,13 +476,65 @@ Status extractDiskImage(const std::string& source, const std::string& destinatio
             return Status::failure(1, "Cannot replace the open archive");
         }
         auto written = entry.isDirectory ? writeEntry(disk.get(), item.path(), *output.value(), SourceLink::None)
-            : copyStaged(item.path(), *output.value(), entry, options.shouldCancel);
+            : copyStaged(item.path(), *output.value(), entry, options.shouldCancel, received);
         if (!written) return written;
     }
     auto linked = links.finish(root, image, options);
     if (!linked) return linked;
     return archive_write_close(disk.get()) == ARCHIVE_OK ? linked
         : failed(disk.get(), "Cannot finish extraction");
+} catch (const fs::filesystem_error& error) {
+    return Status::failure(1, error.what());
+}
+#endif
+
+std::uint64_t inputBytes(const std::vector<fs::path>& inputs) {
+    std::uint64_t total = 0;
+    std::error_code error;
+    const auto add = [&](const fs::path& path) {
+        if (!fs::is_regular_file(fs::symlink_status(path, error))) return;
+        const auto size = fs::file_size(path, error);
+        if (!error) total += size;
+    };
+    for (const auto& input : inputs) {
+        add(input);
+        fs::recursive_directory_iterator item(input, fs::directory_options::skip_permission_denied, error);
+        for (; !error && item != fs::recursive_directory_iterator(); item.increment(error)) add(item->path());
+        error.clear();
+    }
+    return total;
+}
+
+#ifdef __APPLE__
+Status testDiskImage(const std::string& source, const ProgressCallback& progress,
+                     const std::function<bool()>& shouldCancel) try {
+    if (!diskImageCommand({"/usr/bin/hdiutil", "imageinfo", source}, shouldCancel)) {
+        return Status::failure(1, shouldCancel && shouldCancel() ? "Archive test cancelled" : "The disk image is damaged");
+    }
+    auto mount = MountedImage::open(source);
+    if (!mount) return Status::failure(1, "The disk image is damaged or cannot be mounted");
+    const auto& root = mount.value()->root();
+    std::uint64_t total = 0;
+    std::uint64_t done = 0;
+    for (const auto& item : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied)) {
+        if (fs::is_regular_file(item.symlink_status())) total += item.file_size();
+    }
+    std::array<char, 65536> buffer;
+    for (const auto& item : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied)) {
+        if (!fs::is_regular_file(item.symlink_status())) continue;
+        std::ifstream file(item.path(), std::ios::binary);
+        std::uint64_t size = 0;
+        while (file.read(buffer.data(), buffer.size()) || file.gcount()) {
+            if (shouldCancel && shouldCancel()) return Status::failure(1, "Archive test cancelled");
+            size += static_cast<std::uint64_t>(file.gcount());
+            done += static_cast<std::uint64_t>(file.gcount());
+            if (progress) progress(done, total);
+        }
+        if (!file.eof() || size != item.file_size()) {
+            return Status::failure(1, item.path().lexically_relative(root).string() + ": Cannot read file");
+        }
+    }
+    return Status::ok();
 } catch (const fs::filesystem_error& error) {
     return Status::failure(1, error.what());
 }
@@ -450,6 +548,20 @@ Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& input
     const auto stage = temporary.value()->path;
     const auto contents = stage / "Contents";
     fs::create_directory(contents);
+    // Copying is the first half of the work. hdiutil reports no progress for the second.
+    const auto total = progress ? inputBytes(inputs) : 0;
+    std::uint64_t done = 0;
+    const auto copy = [&](const fs::path& source, const fs::path& target) {
+        ArchiveEntry entry;
+        struct stat info {};
+        if (stat(source.c_str(), &info) != 0) return Status::failure(1, "Cannot read " + source.string());
+        entry.mode = info.st_mode & 0777;
+        entry.modified = info.st_mtime;
+        return copyStaged(source, target, entry, options.shouldCancel, [&](std::uint64_t count) {
+            done += count;
+            if (progress && total) progress(std::min(done, total), total * 2);
+        });
+    };
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         const auto& source = inputs[i];
         if (!includeSource(options, source, source.filename().string())) continue;
@@ -461,10 +573,12 @@ Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& input
         }
         const auto sourceStatus = fs::status(source);
         if (fs::is_regular_file(sourceStatus)) {
-            fs::copy_file(source, target);
+            const auto copied = copy(source, target);
+            if (!copied) return copied;
         } else if (fs::is_directory(sourceStatus)) {
             fs::create_directory(target);
             for (fs::recursive_directory_iterator it(source), end; it != end; ++it) {
+                if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Archive creation cancelled");
                 const auto& path = it->path();
                 const auto name = path.filename().string();
                 const auto canonical = fs::weakly_canonical(path);
@@ -480,30 +594,21 @@ Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& input
                 const auto type = link == SourceLink::Follow ? it->status() : it->symlink_status();
                 if (link == SourceLink::Keep) fs::copy_symlink(path, dest);
                 else if (fs::is_directory(type)) fs::create_directory(dest);
-                else if (fs::is_regular_file(type)) fs::copy_file(path, dest);
+                else if (fs::is_regular_file(type)) {
+                    const auto copied = copy(path, dest);
+                    if (!copied) return copied;
+                }
             }
         } else {
             return Status::failure(1, "Choose a regular file or directory for the disk image");
         }
-        if (progress) progress(i + 1, inputs.size() + 1);
     }
 
     const auto image = stage / "Disk Image.dmg";
-    std::array<std::string, 11> arguments{"/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO",
-        "-srcfolder", contents.string(), "-volname", output.stem().string(), "-ov", image.string()};
-    std::array<char*, arguments.size() + 1> argv{};
-    for (std::size_t index = 0; index < arguments.size(); ++index) argv[index] = arguments[index].data();
-    pid_t process = 0;
-    if (posix_spawn(&process, argv[0], nullptr, nullptr, argv.data(), *_NSGetEnviron()) != 0) {
-        return Status::failure(1, "Cannot launch hdiutil");
-    }
-    int result = 0;
-    pid_t waited;
-    do {
-        waited = waitpid(process, &result, 0);
-    } while (waited < 0 && errno == EINTR);
-    if (waited < 0 || !WIFEXITED(result) || WEXITSTATUS(result) != 0) {
-        return Status::failure(1, "hdiutil could not create the disk image");
+    if (!diskImageCommand({"/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO", "-srcfolder", contents.string(),
+                           "-volname", output.stem().string(), "-ov", image.string()}, options.shouldCancel)) {
+        return Status::failure(1, options.shouldCancel && options.shouldCancel() ? "Archive creation cancelled"
+                                                                                : "hdiutil could not create the disk image");
     }
     fs::rename(image, output);
     return Status::ok();
@@ -657,6 +762,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
     if (directoryError) return Status::failure(1, directoryError.message());
     const auto root = fs::canonical(destination, directoryError);
     if (directoryError) return Status::failure(1, directoryError.message());
+    const auto received = streamProgress(source, path_, options.progress);
     LinkWriter links;
     std::map<std::string, fs::path> extracted;
     LinkedFiles missing;
@@ -713,13 +819,15 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
             continue;
         }
         if (!entry.isDirectory) {
-            const auto status = writeEntryFile(source, header, output, entry, options.shouldCancel);
+            const auto status = writeEntryFile(source, header, output, entry, options.shouldCancel, received);
             if (!status) return Status::failure(status.error.code, name + ": " + status.error.message);
             extracted[name] = output;
             continue;
         }
         archive_entry_set_pathname(header, output.c_str());
-        archive_entry_set_perm(header, archive_entry_perm(header) & 0777);
+        // ISO images mark every folder read-only, which would block later changes to the extracted copy.
+        const bool iso = (archive_format(source) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ISO9660;
+        archive_entry_set_perm(header, (archive_entry_perm(header) & 0777) | (iso ? 0200 : 0));
         if (archive_write_header(disk.get(), header) != ARCHIVE_OK) {
             return failed(disk.get(), "Cannot extract " + name);
         }
@@ -739,14 +847,18 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
 Status ArchiveReader::test(const std::string& password, ProgressCallback progress,
                             std::function<bool()> shouldCancel) const {
     if (zip_) return zip_->test(password, std::move(progress), std::move(shouldCancel));
+#ifdef __APPLE__
+    if (lowerExtension(path_) == ".dmg") return testDiskImage(path_, progress, shouldCancel);
+#endif
     auto reader = openStream(path_, password);
     if (!reader) return Status::failure(reader.error().code, reader.error().message);
     auto* stream = reader.value().get();
+    const auto received = streamProgress(stream, path_, progress);
     archive_entry* header;
     int result;
     while ((result = archive_read_next_header(stream, &header)) == ARCHIVE_OK) {
         if (shouldCancel && shouldCancel()) return Status::failure(1, "Archive test cancelled");
-        auto status = transferEntry(stream, nullptr, shouldCancel);
+        auto status = transferEntry(stream, nullptr, shouldCancel, received);
         if (!status) {
             const auto name = entryName(stream, header, path_);
             return Status::failure(status.error.code, name + ": " + status.error.message);
@@ -804,7 +916,6 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
             const auto& source = inputs[i];
             auto status = zip.value().addPath(source.string(), source.filename().string(), settings);
             if (!status) return status;
-            if (progress) progress(i + 1, inputs.size() + 1);
         }
         if (!options.archiveComment.empty()) {
             auto status = zip.value().setComment(options.archiveComment);
@@ -830,16 +941,23 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
         return failed(stream.get(), "Cannot open output");
     }
 
+    const auto total = progress ? inputBytes(inputs) : 0;
+    std::uint64_t done = 0;
+    const auto received = [&](std::uint64_t count) {
+        done += count;
+        if (progress && total) progress(std::min(done, total), total + 1);
+    };
     status = [&] {
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             const auto& source = inputs[i];
             if (!includeSource(options, source, source.filename().string())) continue;
             const auto linkRoot = options.linkRoot.empty() ? source : options.linkRoot;
             const auto link = sourceLink(source, linkRoot);
-            auto added = writeEntry(stream.get(), source, source.filename(), link);
+            auto added = writeEntry(stream.get(), source, source.filename(), link, options.shouldCancel, received);
             if (!added) return added;
             if (link != SourceLink::Keep && fs::is_directory(source)) {
                 for (auto it = fs::recursive_directory_iterator(source); it != fs::recursive_directory_iterator(); ++it) {
+                    if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Archive creation cancelled");
                     const auto& child = it->path();
                     const auto filename = child.filename().string();
                     const auto canonical = fs::weakly_canonical(child);
@@ -852,15 +970,17 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
                     }
                     const auto childLink = sourceLink(child, linkRoot);
                     if (childLink == SourceLink::Skip) continue;
-                    added = writeEntry(stream.get(), child, relative, childLink);
+                    added = writeEntry(stream.get(), child, relative, childLink, options.shouldCancel, received);
                     if (!added) return added;
                 }
             }
-            if (progress) progress(i + 1, inputs.size() + 1);
         }
+        if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Archive creation cancelled");
         if (archive_write_close(stream.get()) != ARCHIVE_OK) return failed(stream.get(), "Cannot finish archive");
         return Status::ok();
     }();
+    // Without this, libarchive pads the unfinished entry to its full size while closing.
+    if (!status) archive_write_fail(stream.get());
     stream.reset();
     if (close(std::exchange(fd.value, -1)) != 0 && status) {
         return Status::failure(1, "Cannot close output file");

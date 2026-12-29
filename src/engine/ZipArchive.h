@@ -132,6 +132,8 @@ public:
     static std::string errorString(int zipErrorCode);
 
 private:
+    Result<bool> testIndex(std::uint64_t index, const std::string& name, const std::string& password) const;
+
     // Stores the symbolic link itself instead of the file it points to.
     Status addLink(const std::string& archivePath, const std::string& sourcePath, const AddOptions& options);
 

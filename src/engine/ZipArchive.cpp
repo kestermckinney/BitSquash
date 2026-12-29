@@ -76,6 +76,12 @@ zip_int64_t locateEntry(zip_t* zip, const std::string& rawPath) {
     if (p.empty()) return -1;
     zip_int64_t idx = zip_name_locate(zip, p.c_str(), ZIP_FL_ENC_GUESS);
     if (idx < 0) idx = zip_name_locate(zip, (p + "/").c_str(), ZIP_FL_ENC_GUESS);
+    // Stored names can differ from the listed ones, for example with Windows separators.
+    const auto count = idx < 0 ? zip_get_num_entries(zip, 0) : 0;
+    for (zip_int64_t index = 0; index < count; ++index) {
+        const char* name = zip_get_name(zip, static_cast<zip_uint64_t>(index), 0);
+        if (name && normalized(name) == p) return index;
+    }
     return idx;
 }
 
@@ -252,6 +258,7 @@ Result<std::vector<ArchiveEntry>> ZipArchive::entries() const {
         const std::string rawName = st.name;
         ArchiveEntry entry;
         entry.path = normalized(rawName);
+        entry.index = i;
         const auto* original = zip_get_name(impl_->zip, i, ZIP_FL_ENC_RAW);
         const auto* strict = zip_get_name(impl_->zip, i, ZIP_FL_ENC_STRICT);
         if (original && strict && std::string_view(original) != strict) {
@@ -450,10 +457,7 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
         fs::create_directories(target.parent_path(), ec);
         if (ec) return Status::failure(ZIP_ER_OPEN, "Cannot create folder: " + target.string());
 
-        const zip_int64_t idx = locateEntry(impl_->zip, e.path);
-        if (idx < 0) return Status::failure(ZIP_ER_NOENT, "Entry not found: " + e.path);
-
-        const auto written = writeZipEntry(impl_->zip, static_cast<zip_uint64_t>(idx), e, target,
+        const auto written = writeZipEntry(impl_->zip, e.index, e, target,
             options.password, options.shouldCancel, [&](std::uint64_t count) {
                 done += count;
                 if (options.progress) options.progress(done, total);
@@ -691,10 +695,13 @@ Result<bool> ZipArchive::testEntry(const std::string& entryPath,
     const std::string wanted = normalized(entryPath);
     const zip_int64_t idx = locateEntry(impl_->zip, wanted);
     if (idx < 0) return Error{ZIP_ER_NOENT, "Entry not found: " + wanted};
+    return testIndex(static_cast<std::uint64_t>(idx), wanted, password);
+}
 
+Result<bool> ZipArchive::testIndex(std::uint64_t idx, const std::string& wanted, const std::string& password) const {
     zip_stat_t st;
     zip_stat_init(&st);
-    if (zip_stat_index(impl_->zip, static_cast<zip_uint64_t>(idx), 0, &st) != 0) {
+    if (zip_stat_index(impl_->zip, idx, 0, &st) != 0) {
         return Error{ZIP_ER_INVAL, lastError(impl_->zip)};
     }
     if (!st.name || st.name[0] == '\0' ||
@@ -763,7 +770,7 @@ Status ZipArchive::test(const std::string& password, ProgressCallback progress,
     for (const auto& e : list.value()) {
         if (shouldCancel && shouldCancel()) return Status::failure(ZIP_ER_CANCELLED, "Archive test cancelled");
         if (e.isDirectory) continue;
-        auto ok = testEntry(e.path, password);
+        auto ok = testIndex(e.index, e.path, password);
         if (!ok) {
             if (firstFailure.empty()) firstFailure = e.path + ": " + ok.error().message;
             ++failed;
