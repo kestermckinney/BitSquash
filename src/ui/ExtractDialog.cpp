@@ -57,14 +57,17 @@ bool planFolderConflicts(QWidget* parent, const QString& destination, int mode,
     };
     QSet<QString> reserved;
     QSet<QString> incomingDirectories;
+    QHash<QString, std::int64_t> newest;
     for (const auto& entry : entries) {
         if (!selectedEntry(entry)) continue;
         auto path = mapped(entry);
         if (entry.isDirectory && !extraction.skipEmptyDirectories) incomingDirectories.insert(path);
         reserved.insert(path);
+        if (entry.isDirectory) newest[path] = std::max(newest.value(path), entry.modified);
         for (auto slash = path.lastIndexOf('/'); slash > 0; slash = path.lastIndexOf('/')) {
             path.truncate(slash);
             incomingDirectories.insert(path);
+            newest[path] = std::max(newest.value(path), entry.modified);
             reserved.insert(path);
         }
     }
@@ -73,6 +76,7 @@ bool planFolderConflicts(QWidget* parent, const QString& destination, int mode,
         return left.size() == right.size() ? left < right : left.size() < right.size();
     });
     QStringList excluded;
+    QStringList replaced;
     QList<QPair<QString, QString>> replacements;
     auto insideFolder = [](const QString& path, const QString& base) {
         return path == base || path.startsWith(base + '/');
@@ -80,6 +84,7 @@ bool planFolderConflicts(QWidget* parent, const QString& destination, int mode,
     const QDir output(destination);
     for (const auto& folder : order) {
         if (std::ranges::any_of(excluded, [&](const auto& base) { return insideFolder(folder, base); }) ||
+            std::ranges::any_of(replaced, [&](const auto& base) { return insideFolder(folder, base); }) ||
             std::ranges::any_of(replacements, [&](const auto& pair) { return insideFolder(folder, pair.first); })) continue;
         const QFileInfo current(output.filePath(folder));
         if (!current.isDir() || current.isSymLink()) continue;
@@ -89,17 +94,29 @@ bool planFolderConflicts(QWidget* parent, const QString& destination, int mode,
                 QDialog::tr("The destination already contains the folder %1.").arg(folder),
                 QMessageBox::Cancel, parent);
             auto* merge = prompt.addButton(QDialog::tr("Merge"), QMessageBox::AcceptRole);
+            auto* replace = prompt.addButton(QDialog::tr("Replace"), QMessageBox::DestructiveRole);
+            auto* newer = prompt.addButton(QDialog::tr("Keep Newer"), QMessageBox::ActionRole);
             auto* skip = prompt.addButton(QDialog::tr("Skip Folder"), QMessageBox::ActionRole);
             auto* both = prompt.addButton(QDialog::tr("Keep Both"), QMessageBox::ActionRole);
             prompt.setDefaultButton(merge);
             prompt.exec();
             if (prompt.clickedButton() == merge) choice = 1;
-            else if (prompt.clickedButton() == skip) choice = 2;
-            else if (prompt.clickedButton() == both) choice = 3;
+            else if (prompt.clickedButton() == replace) choice = 2;
+            else if (prompt.clickedButton() == skip) choice = 3;
+            else if (prompt.clickedButton() == newer) choice = 4;
+            else if (prompt.clickedButton() == both) choice = 5;
             else return false;
         }
-        if (choice == 2) excluded.append(folder);
-        if (choice != 3) continue;
+        if (choice == 4) {
+            const auto incoming = newest.value(folder);
+            choice = incoming > 0 && incoming > current.lastModified().toSecsSinceEpoch() ? 2 : 3;
+        }
+        if (choice == 2) {
+            replaced.append(folder);
+            extraction.replaceFolders.push_back(folder.toStdString());
+        }
+        if (choice == 3) excluded.append(folder);
+        if (choice != 5) continue;
         int index = 2;
         QString alternate;
         do {
@@ -235,14 +252,20 @@ std::optional<ExtractionRequest> chooseExtraction(
                       QDialog::tr("Spaces to underscores"), QDialog::tr("Underscores to spaces"),
                       QDialog::tr("Underscores and dots to spaces")});
     form->addRow(QDialog::tr("Rename"), rename);
+    auto* encoding = new QComboBox(&dialog);
+    encoding->addItems({QDialog::tr("Detect automatically"), QDialog::tr("Western (DOS)"),
+        QDialog::tr("Western (Windows)"), QDialog::tr("Western (Mac OS Roman)"),
+        QDialog::tr("Japanese"), QDialog::tr("Cyrillic")});
+    form->addRow(QDialog::tr("Windows ZIP text"), encoding);
     auto* collision = new QComboBox(&dialog);
     collision->addItems(fileChoices());
     collision->setCurrentIndex(std::clamp(preference("prefs-general", "if-a-file-exists", 0).toInt(), 0, 4));
     form->addRow(QDialog::tr("If a file exists"), collision);
     auto* folderCollision = new QComboBox(&dialog);
-    folderCollision->addItems({QDialog::tr("Ask"), QDialog::tr("Merge"), QDialog::tr("Skip Folder"), QDialog::tr("Keep Both")});
+    folderCollision->addItems({QDialog::tr("Ask"), QDialog::tr("Merge"), QDialog::tr("Replace"),
+        QDialog::tr("Skip Folder"), QDialog::tr("Keep Newer"), QDialog::tr("Keep Both")});
     const auto folderDefault = preference("prefs-general", "if-a-folder-exists", 0).toInt();
-    folderCollision->setCurrentIndex(folderDefault == 3 ? 2 : folderDefault == 5 ? 3 : folderDefault == 1 ? 1 : 0);
+    folderCollision->setCurrentIndex(std::clamp(folderDefault, 0, 5));
     form->addRow(QDialog::tr("If a folder exists"), folderCollision);
 
     auto* wrap = new QComboBox(&dialog);
@@ -281,11 +304,12 @@ std::optional<ExtractionRequest> chooseExtraction(
         skip->setChecked(value("skip-empty-folders", false).toBool());
         collision->setCurrentIndex(std::clamp(value("files", 0).toInt(), 0, 4));
         const auto folderRule = value("folders", 0).toInt();
-        folderCollision->setCurrentIndex(folderRule == 3 ? 2 : folderRule == 5 ? 3 : folderRule == 1 ? 1 : 0);
+        folderCollision->setCurrentIndex(std::clamp(folderRule, 0, 5));
         if (singleVolume) sourceAction->setCurrentIndex(std::clamp(value("move-archive-to", 0).toInt(), 0, 2));
         reveal->setChecked(value("show-files-in-finder", true).toBool());
         wrap->setCurrentIndex(std::clamp(value("make-an-extra-folder", 0).toInt(), 0, 2));
         closeArchive->setChecked(value("close-the-archive-window", true).toBool());
+        encoding->setCurrentIndex(std::clamp(value("windows-zip-text", 0).toInt(), 0, 5));
         rename->setCurrentIndex(std::clamp(value("rename-items", 0).toInt(), 0, 4));
         exclude->setText(value("pattern").toString());
         completion.setAction(value("completion-action", 0).toInt(), value("completion-argument").toString());
@@ -314,11 +338,12 @@ std::optional<ExtractionRequest> chooseExtraction(
         storePreset("extract", name, {{"extract-to", 4}, {"chosen-folder", destination->text().trimmed()},
             {"pattern", exclude->text()}, {"extract-flat", flat->isChecked()},
             {"skip-empty-folders", skip->isChecked()}, {"files", collision->currentIndex()},
-            {"folders", folderCollision->currentIndex() == 2 ? 3 : folderCollision->currentIndex() == 3 ? 5 : folderCollision->currentIndex()},
+            {"folders", folderCollision->currentIndex()},
             {"move-archive-to", sourceAction->currentIndex()},
             {"filter-id", filter->currentData().toString()},
             {"completion-action", completion.action().type}, {"completion-argument", completion.action().argument},
             {"show-files-in-finder", reveal->isChecked()}, {"rename-items", rename->currentIndex()},
+            {"windows-zip-text", encoding->currentIndex()},
             {"make-an-extra-folder", wrap->currentIndex()}, {"close-the-archive-window", closeArchive->isChecked()}});
     });
     form->addRow(buttons);
@@ -367,11 +392,8 @@ std::optional<ExtractionRequest> chooseExtraction(
             return true;
         };
     }
-    if (rename->currentIndex()) {
-        options.renameEntry = [mode = rename->currentIndex()](const std::string& name) {
-            return renameArchivePath(QString::fromStdString(name), static_cast<ArchiveRename>(mode)).toStdString();
-        };
-    }
+    options.renameEntry = archivePathMapping(entries, encoding->currentIndex(),
+                                             static_cast<ArchiveRename>(rename->currentIndex()));
     if (wrap->currentIndex() > 0) {
         QSet<QString> roots;
         for (const auto& entry : entries) {
@@ -409,6 +431,9 @@ std::optional<ExtractionRequest> chooseExtraction(
         result.passwordRequired |= entry.isEncrypted;
         if (entry.isDirectory || collision->currentIndex() != 0) continue;
         const auto mapped = options.renameEntry ? options.renameEntry(entry.path) : entry.path;
+        if (std::ranges::any_of(options.replaceFolders, [&](const auto& folder) {
+            return mapped.starts_with(folder + '/');
+        })) continue;
         auto relative = QString::fromStdString(mapped);
         if (flat->isChecked()) relative = QFileInfo(relative).fileName();
         const QFileInfo existing(QDir(result.destination).filePath(relative));

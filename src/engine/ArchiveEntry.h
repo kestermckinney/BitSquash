@@ -17,6 +17,7 @@ struct ArchiveEntry {
     bool isEncrypted = false;
     bool hasComment = false;
     std::string comment;
+    std::string legacyNameBytes;
 
     std::string name() const;
     std::string parentPath() const;

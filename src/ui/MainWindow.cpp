@@ -429,7 +429,7 @@ void MainWindow::loadArchive(const QString& absolute, const QString& source, boo
     }, {}, [this, absolute, source, newDocument, change, tab, password](const Error& error) {
         if (error.code != archivePasswordRequired) return false;
         if (!password.empty()) QMessageBox::warning(this, tr("Open Archive"), QString::fromStdString(error.message));
-        if (password.empty() && vault_.unlocked()) {
+        if (password.empty() && vault_.unlocked() && preference("prefs-passwords", "use", 0).toInt() == 0) {
             const auto saved = vault_.password(absolute);
             if (!saved.isEmpty()) {
                 loadArchive(absolute, source, newDocument, change, tab, saved.toStdString());
@@ -587,10 +587,9 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
         rememberPassword(split ? destination + ".001" : destination, secret);
         completion.run(this, split ? destination + ".001" : destination);
         moveSavedInputs(this, saved, split ? destination + ".001" : destination, moveTo);
-        if (closeWhenDone || format == ArchiveFormat::Dmg) {
+        if (closeWhenDone) {
             revealInFileManager(split ? destination + ".001" : destination);
-            if (closeWhenDone) close();
-            else statusBar()->showMessage(tr("Disk image created"), 5000);
+            close();
         } else {
             const auto first = split ? destination + ".001" : destination;
             openArchive(first, format == ArchiveFormat::SevenZip ? createdPassword : std::string{});

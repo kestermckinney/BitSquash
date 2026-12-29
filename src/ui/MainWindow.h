@@ -94,7 +94,7 @@ private:
     void showHash();
     void extractTo(const QString& destination, ExtractOptions settings, bool showFiles = false, bool remember = false,
                    CompletionAction completion = {}, int archiveDisposition = 0, const QString& archiveFolder = {}, bool closeWhenDone = false);
-    void extractPreset(const QString& directory, bool applyPreset = false);
+    void extractPreset(const QString& directory);
     QString dataPath() const;
     void addRecent(const QString& path);
     void createArchive(QStringList inputs = {}, bool zipPreset = false, bool encrypted = false,

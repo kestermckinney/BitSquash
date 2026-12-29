@@ -168,6 +168,7 @@ void MainWindow::manageFavorites() {
     }
     settings.setValue(pathsKey, paths);
     settings.setValue(visibilityKey, destinations);
+    settings.sync();
     settings.setValue(QStringLiteral("preferences/prefs-places/") + trashKey, trash->isChecked());
     updateFavorites();
 }

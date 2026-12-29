@@ -15,6 +15,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <set>
@@ -380,6 +381,83 @@ Status ArchiveAccess::test(const std::string& password, ProgressCallback progres
 }
 
 Status ArchiveAccess::extract(const std::string& destination, const ExtractOptions& options) const try {
+    if (!options.replaceFolders.empty()) {
+        const auto root = fs::canonical(destination);
+        QTemporaryDir stage(display(root / ".bitsquash-extract-XXXXXX"));
+        if (!stage.isValid()) return fail(stage.errorString());
+        const auto stageRoot = fs::path(stage.path().toStdString());
+        const auto stageName = stageRoot.filename().generic_string();
+
+        struct Replacement {
+            fs::path original;
+            fs::path incoming;
+            fs::path backup;
+            fs::file_time_type modified;
+        };
+        std::vector<Replacement> replacements;
+        ArchiveEntry folder;
+        folder.isDirectory = true;
+        for (const auto& name : options.replaceFolders) {
+            const fs::path relative(name);
+            if (!relative.is_relative() || name.empty() || name.find_first_of("\\:") != std::string::npos ||
+                std::ranges::any_of(relative, [](const auto& part) { return part == "." || part == ".."; })) {
+                return fail("Unsafe folder replacement path.");
+            }
+            auto checked = extractionPath(root, relative, folder, options);
+            if (!checked) return Status::failure(checked.error().code, checked.error().message);
+            const auto& target = *checked.value();
+            if (!fs::is_directory(target)) return fail("The destination folder changed before extraction.");
+            const auto archiveRelative = fs::weakly_canonical(original_.toStdString()).lexically_relative(target);
+            if (!archiveRelative.empty() && *archiveRelative.begin() != "..") {
+                return fail("Cannot replace the folder containing the open archive.");
+            }
+            replacements.push_back({target, stageRoot / "incoming" / relative,
+                                    stageRoot / ("backup-" + std::to_string(replacements.size())),
+                                    fs::last_write_time(target)});
+        }
+
+        auto staged = options;
+        staged.replaceFolders.clear();
+        staged.renameEntry = [rename = options.renameEntry, folders = options.replaceFolders, stageName](const std::string& path) {
+            const auto name = rename ? rename(path) : path;
+            for (const auto& folder : folders) {
+                if (name == folder || name.starts_with(folder + '/')) return stageName + "/incoming/" + name;
+            }
+            return name;
+        };
+        const auto status = extract(destination, staged);
+        if (!status) return status;
+
+        std::vector<const Replacement*> moved;
+        for (const auto& replacement : replacements) {
+            if (!fs::is_directory(replacement.incoming)) continue;
+            std::error_code error;
+            if (fs::symlink_status(replacement.original, error).type() != fs::file_type::directory ||
+                fs::last_write_time(replacement.original, error) != replacement.modified || error) {
+                error = std::make_error_code(std::errc::device_or_resource_busy);
+            } else {
+                fs::rename(replacement.original, replacement.backup, error);
+                if (!error) {
+                    moved.push_back(&replacement);
+                    fs::rename(replacement.incoming, replacement.original, error);
+                }
+            }
+            if (!error) continue;
+            for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+                const auto& item = **it;
+                std::error_code rollback;
+                if (fs::exists(item.original, rollback)) fs::rename(item.original, item.incoming, rollback);
+                if (!rollback) fs::rename(item.backup, item.original, rollback);
+                if (rollback) {
+                    stage.setAutoRemove(false);
+                }
+            }
+            if (!stage.autoRemove()) return fail("Could not restore every original folder. Backups are in " + stage.path());
+            return fail("Could not replace folder " + display(replacement.original) + ": " +
+                        QString::fromStdString(error.message()));
+        }
+        return Status::ok();
+    }
     if (!helper_) return native_->extract(destination, options);
     fs::create_directories(destination);
     const auto root = fs::canonical(destination);
@@ -437,6 +515,18 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
 Status createArchive(const fs::path& destination, const std::vector<fs::path>& inputs,
                      ArchiveFormat format, const AddOptions& options, ProgressCallback progress,
                      const ArchiveLayout& layout) try {
+    const auto extra = QString::fromStdString(options.extraParameters).simplified().split(' ', Qt::SkipEmptyParts);
+    if (!extra.isEmpty()) {
+        if (format != ArchiveFormat::SevenZip || sevenZipExecutable().isEmpty()) {
+            return fail("Extra compression parameters require the 7-Zip helper.");
+        }
+        static const QRegularExpression allowed(
+            QStringLiteral(R"(\A-(?:m0=(?:LZMA2|LZMA|PPMd|BZip2|Copy)|mmt=(?:on|off|[1-9][0-9]?)|md=[1-9][0-9]*[kKmM])\z)"),
+            QRegularExpression::CaseInsensitiveOption);
+        for (const auto& argument : extra) {
+            if (!allowed.match(argument).hasMatch()) return fail("Unsupported 7-Zip compression parameter: " + argument);
+        }
+    }
     if (layout.needsPreparation()) {
         auto prepared = prepareArchiveSources(destination, inputs, options, layout, format == ArchiveFormat::Zip);
         if (!prepared) return Status::failure(prepared.error().code, prepared.error().message);
@@ -488,6 +578,7 @@ Status createArchive(const fs::path& destination, const std::vector<fs::path>& i
     const auto archive = stage / "archive.7z";
     QStringList flags{"-t7z", "-ms=off", "-bso0"};
     if (options.compressionLevel >= 0) flags << QStringLiteral("-mx=%1").arg(options.compressionLevel);
+    flags << extra;
     if (!options.password.empty()) flags << "-p" << "-mhe=on";
     const auto status = run(sevenZip, sevenArguments("a", display(archive), namesToAdd, flags),
                             options.password, {}, options.shouldCancel, display(sources));

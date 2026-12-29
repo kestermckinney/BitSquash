@@ -2,6 +2,7 @@
 #include "core/EditableArchive.h"
 
 #include "Preferences.h"
+#include "PasswordSuggestion.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -9,11 +10,18 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QInputDialog>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QSettings>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QTimer>
 #include <algorithm>
 
 namespace bs {
@@ -55,6 +63,121 @@ void MainWindow::showVault() {
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     auto* lock = buttons->addButton(tr("Lock Vault"), QDialogButtonBox::ActionRole);
     auto* remove = buttons->addButton(tr("Remove Password"), QDialogButtonBox::DestructiveRole);
+    auto* edit = buttons->addButton(tr("Edit as Text…"), QDialogButtonBox::ActionRole);
+    auto* wordList = buttons->addButton(tr("Word List…"), QDialogButtonBox::ActionRole);
+    connect(wordList, &QPushButton::clicked, &dialog, [&] {
+        QMessageBox choice(QMessageBox::Question, tr("Password Suggestions"),
+            tr("Choose a UTF-8 file with at least 2,048 unique words, one per line."),
+            QMessageBox::Cancel, &dialog);
+        auto* choose = choice.addButton(tr("Choose File…"), QMessageBox::AcceptRole);
+        auto* reset = choice.addButton(tr("Use System Dictionary"), QMessageBox::ResetRole);
+        choice.exec();
+        const QString key = QStringLiteral("preferences/prefs-passwords/word-list-file");
+        if (choice.clickedButton() == reset) QSettings().remove(key);
+        if (choice.clickedButton() != choose) return;
+        const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose Word List"));
+        if (path.isEmpty()) return;
+        if (loadPasswordWords(path).size() < 2048) {
+            QMessageBox::warning(&dialog, tr("Word List"), tr("Choose a readable file under 8 MiB with at least 2,048 unique words."));
+            return;
+        }
+        QSettings().setValue(key, path);
+    });
+    connect(edit, &QPushButton::clicked, &dialog, [&] {
+        if (!unlockVault()) return;
+        if (QMessageBox::question(&dialog, tr("Edit Passwords as Text"),
+            tr("This editor displays saved passwords in plain text. Open it?")) != QMessageBox::Yes) return;
+        QJsonObject previous;
+        for (const auto& path : vault_.archives()) {
+            const auto secret = vault_.password(path);
+            if (secret.isEmpty()) {
+                QMessageBox::warning(&dialog, tr("Password Vault"), tr("A saved password could not be read."));
+                return;
+            }
+            previous.insert(path, secret);
+        }
+        QDialog editor(&dialog);
+        editor.setWindowTitle(tr("Edit Passwords as Text"));
+        editor.resize(620, 380);
+        auto* form = new QVBoxLayout(&editor);
+        auto* text = new QPlainTextEdit(QString::fromUtf8(QJsonDocument(previous).toJson()), &editor);
+        form->addWidget(text);
+        auto* actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &editor);
+        form->addWidget(actions);
+        connect(actions, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+        connect(actions, &QDialogButtonBox::accepted, &editor, [&] {
+            QJsonParseError error;
+            const auto document = QJsonDocument::fromJson(text->toPlainText().toUtf8(), &error);
+            const auto edited = document.object();
+            if (!document.isObject() || std::any_of(edited.begin(), edited.end(), [](const auto& value) {
+                    return !value.isString() || value.toString().isEmpty();
+                }) || edited.contains(QString())) {
+                QMessageBox::warning(&editor, tr("Password Vault"), tr("Enter a JSON object mapping archive paths to nonempty passwords."));
+                return;
+            }
+            QJsonObject updated;
+            for (const auto& path : edited.keys()) {
+                const QFileInfo file(path);
+                auto account = file.canonicalFilePath();
+                if (account.isEmpty()) account = file.absoluteFilePath();
+                if (!file.isAbsolute() || path.contains(QChar::Null) || updated.contains(account)) {
+                    QMessageBox::warning(&editor, tr("Password Vault"), tr("Use unique absolute archive paths."));
+                    return;
+                }
+                updated.insert(account, edited.value(path));
+            }
+            if (updated.isEmpty() && !previous.isEmpty() &&
+                QMessageBox::question(&editor, tr("Remove All Passwords"),
+                    tr("Remove every saved password from the vault?")) != QMessageBox::Yes) return;
+            if (!vault_.unlocked()) {
+                editor.reject();
+                QMessageBox::warning(&dialog, tr("Password Vault"), tr("The vault locked while editing."));
+                return;
+            }
+            for (const auto& path : previous.keys()) {
+                if (vault_.password(path) != previous.value(path).toString()) {
+                    editor.reject();
+                    QMessageBox::warning(&dialog, tr("Password Vault"), tr("A saved password changed while editing."));
+                    return;
+                }
+            }
+            QString failure;
+            QStringList changed;
+            for (const auto& path : updated.keys()) {
+                if (updated.value(path) == previous.value(path)) continue;
+                failure = vault_.save(path, updated.value(path).toString());
+                if (!failure.isEmpty()) break;
+                changed << path;
+            }
+            for (const auto& path : previous.keys()) {
+                if (!failure.isEmpty()) break;
+                if (updated.contains(path)) continue;
+                failure = vault_.remove(path);
+                if (failure.isEmpty()) changed << path;
+            }
+            if (!failure.isEmpty()) {
+                bool restored = true;
+                for (const auto& path : changed) {
+                    const auto rollback = previous.contains(path) ? vault_.save(path, previous.value(path).toString())
+                                                                  : vault_.remove(path);
+                    restored &= rollback.isEmpty();
+                }
+                QMessageBox::warning(&editor, tr("Password Vault"),
+                    restored ? failure : tr("Some changes could not be restored. Reopen the editor to see the current vault."));
+                if (!restored) editor.reject();
+                return;
+            }
+            editor.accept();
+        });
+        QTimer vaultCheck(&editor);
+        connect(&vaultCheck, &QTimer::timeout, &editor, [&] {
+            if (!vault_.unlocked()) editor.reject();
+        });
+        vaultCheck.start(500);
+        editor.exec();
+        archives->clear();
+        archives->addItems(vault_.archives());
+    });
     remove->setEnabled(false);
     connect(archives, &QListWidget::itemSelectionChanged, &dialog, [archives, remove] {
         remove->setEnabled(archives->currentItem() != nullptr);
@@ -74,7 +197,7 @@ void MainWindow::showVault() {
 }
 
 void MainWindow::rememberPassword(const QString& archive, const std::string& secret) {
-    if (secret.empty() || !unlockVault()) return;
+    if (secret.empty() || preference("prefs-passwords", "use", 0).toInt() == 2 || !unlockVault()) return;
     const auto error = vault_.save(archive, QString::fromStdString(secret));
     if (!error.isEmpty()) QMessageBox::warning(this, tr("Save Password"), error);
 }

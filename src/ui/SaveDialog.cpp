@@ -1,6 +1,7 @@
 #include "SaveDialog.h"
 
 #include "Preferences.h"
+#include "PasswordSuggestion.h"
 #include "core/ArchiveAccess.h"
 #include "ArchiveFilters.h"
 
@@ -80,7 +81,10 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     compression->addItems({QDialog::tr("Store"), QDialog::tr("Fast"), QDialog::tr("Normal"),
                            QDialog::tr("High"), QDialog::tr("Maximum")});
     compression->setCurrentIndex(2);
-    form->addRow(QDialog::tr("ZIP compression"), compression);
+    form->addRow(QDialog::tr("Compression"), compression);
+    auto* extraParameters = new QLineEdit(&dialog);
+    extraParameters->setPlaceholderText(QDialog::tr("7-Zip options, e.g. -m0=LZMA2 -mmt=4"));
+    form->addRow(QDialog::tr("Extra parameters"), extraParameters);
     auto* encrypt = new QCheckBox(QDialog::tr("Encrypt with AES-256"), &dialog);
     auto* password = new QLineEdit(&dialog);
     auto* confirmation = new QLineEdit(&dialog);
@@ -95,6 +99,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     auto* remember = new QCheckBox(QDialog::tr("Remember in Password Vault"), &dialog);
     form->addRow(suggest);
     form->addRow(remember);
+    remember->setChecked(preference("prefs-passwords", "save-every-password-i-type", false).toBool());
     auto* comment = new QPlainTextEdit(&dialog);
     comment->setFixedHeight(65);
     form->addRow(QDialog::tr("ZIP comment"), comment);
@@ -155,13 +160,14 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         confirmation->setEnabled(enabled);
         show->setEnabled(enabled);
         suggest->setEnabled(enabled);
-        remember->setEnabled(enabled);
+        remember->setEnabled(enabled && preference("prefs-passwords", "use", 0).toInt() != 2);
     };
     const bool sevenZipAvailable = !sevenZipExecutable().isEmpty();
     auto updateFormat = [&](int index) {
         const bool zip = formats[index].format == ArchiveFormat::Zip;
         const bool sevenZip = sevenZipAvailable && formats[index].format == ArchiveFormat::SevenZip;
         compression->setEnabled(zip || sevenZip);
+        extraParameters->setEnabled(sevenZip);
         comment->setEnabled(zip);
         encrypt->setEnabled(zip || sevenZip);
         encrypt->setText(sevenZip ? QDialog::tr("Encrypt file contents and names") : QDialog::tr("Encrypt with AES-256"));
@@ -186,9 +192,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         confirmation->setEchoMode(mode);
     });
     QObject::connect(suggest, &QPushButton::clicked, &dialog, [&] {
-        const QString symbols = QStringLiteral("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%+-");
-        QString suggestion;
-        for (int i = 0; i < 24; ++i) suggestion += symbols.at(QRandomGenerator::system()->bounded(static_cast<int>(symbols.size())));
+        const auto suggestion = suggestArchivePassword();
         password->setText(suggestion);
         confirmation->setText(suggestion);
         show->setChecked(true);
@@ -227,6 +231,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         unavailableEncryption = method == 0 || (method == 2 && format->currentIndex() == 0) ||
             (method == 3 && format->currentIndex() == 1 && sevenZipAvailable) ? 0 : method;
         encrypt->setChecked(method == 2 || method == 3 || encrypted);
+        extraParameters->setText(value("extra-parameters").toString());
         compression->setCurrentIndex(std::clamp(value("compression", 2).toInt(), 0, 4));
         hidden->setChecked(value("include-hidden-files", false).toBool());
         rename->setCurrentIndex(std::clamp(value("rename-items", 0).toInt(), 0, rename->count() - 1));
@@ -265,7 +270,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     for (int index = 0; index < available.size(); ++index) {
         if (available[index].id == activePreset) choosePreset->setCurrentIndex(index + 1);
     }
-    updatePassword();
+    updateFormat(format->currentIndex());
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     auto* store = buttons->addButton(QDialog::tr("Save Preset…"), QDialogButtonBox::ActionRole);
@@ -280,6 +285,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             {"make-one-archive-per-item-in-the-queue", perItem->isChecked()}, {"split-into-parts-of", split->value()},
             {"unit", unit->currentIndex()}, {"include-hidden-files", hidden->isChecked()},
             {"filter-id", filter->currentData().toString()}, {"rename-items", rename->currentIndex()},
+            {"extra-parameters", extraParameters->isEnabled() ? extraParameters->text().trimmed() : QString()},
             {"leave-out-the-root-folder-if-there-is-only-one", omitRoot->isChecked()},
             {"follow-gitignore-files", gitIgnore->isChecked()},
             {"completion-action", completion.action().type}, {"completion-argument", completion.action().argument},
@@ -348,6 +354,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             };
         }
     }
+    if (extraParameters->isEnabled()) result.options.extraParameters = extraParameters->text().trimmed().toStdString();
     const auto multiplier = std::uint64_t{1024} << (10 * unit->currentIndex());
     result.options.splitBytes = multiplier * split->value();
     if (result.format == ArchiveFormat::Zip || (result.format == ArchiveFormat::SevenZip && sevenZipAvailable)) {

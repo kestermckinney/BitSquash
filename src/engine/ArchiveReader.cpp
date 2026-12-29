@@ -13,11 +13,15 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
+#include <mutex>
 #include <set>
 #include <unistd.h>
 #include <utility>
 #ifdef __APPLE__
 #include <spawn.h>
+#include <fcntl.h>
+#include <sys/mount.h>
 #include <sys/wait.h>
 #include <crt_externs.h>
 #include <cerrno>
@@ -153,7 +157,8 @@ Status configureWriter(archive* stream, ArchiveFormat format) {
     return result == ARCHIVE_OK ? Status::ok() : failed(stream, "Cannot configure compression");
 }
 
-Status writeEntry(archive* stream, const fs::path& source, const fs::path& name) {
+Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
+                  const std::function<bool()>& shouldCancel = {}) {
     const auto type = fs::symlink_status(source);
     if (!fs::is_directory(type) && !fs::is_regular_file(type)) {
         return Status::failure(1, "Unsupported input: " + source.string());
@@ -173,6 +178,7 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name)
         std::ifstream file(source, std::ios::binary);
         std::array<char, 65536> buffer;
         while (file.read(buffer.data(), buffer.size()) || file.gcount()) {
+            if (shouldCancel && shouldCancel()) return Status::failure(1, "Operation cancelled");
             if (archive_write_data(stream, buffer.data(), file.gcount()) != file.gcount()) {
                 return failed(stream, "Cannot add " + source.string());
             }
@@ -182,6 +188,158 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name)
     if (archive_write_finish_entry(stream) != ARCHIVE_OK) return failed(stream, "Cannot finish entry");
     return Status::ok();
 }
+
+#ifdef __APPLE__
+bool diskImageCommand(std::vector<std::string> arguments) {
+    std::vector<char*> argv;
+    for (auto& argument : arguments) argv.push_back(argument.data());
+    argv.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) return false;
+    const auto input = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    const auto output = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    pid_t child;
+    const auto launched = input == 0 && output == 0 &&
+        posix_spawn(&child, argv.front(), &actions, nullptr, argv.data(), *_NSGetEnviron()) == 0;
+    posix_spawn_file_actions_destroy(&actions);
+    if (!launched) return false;
+
+    int status;
+    pid_t waited;
+    do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+class MountedImage {
+public:
+    static Result<std::unique_ptr<MountedImage>> open(const std::string& source) {
+        static std::mutex mountMutex;
+        std::unique_lock lock(mountMutex);
+        auto folder = TemporaryFolder::create(fs::canonical(fs::temp_directory_path()));
+        if (!folder) return folder.error();
+        auto mount = std::unique_ptr<MountedImage>(new MountedImage(std::move(folder.value()), std::move(lock)));
+        const auto attached = diskImageCommand({"/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse",
+            "-noautoopen", "-mount", "required", "-mountpoint", mount->root().string(),
+            fs::absolute(source).string()});
+        struct statfs filesystem {};
+        mount->mounted_ = statfs(mount->root().c_str(), &filesystem) == 0 &&
+            mount->root() == fs::path(filesystem.f_mntonname);
+        if (!attached || !mount->mounted_) return Error{1, "Cannot mount disk image for browsing"};
+        return mount;
+    }
+
+    ~MountedImage() {
+        if (!mounted_) return;
+        if (!diskImageCommand({"/usr/bin/hdiutil", "detach", root().string()})) {
+            diskImageCommand({"/usr/bin/hdiutil", "detach", "-force", root().string()});
+        }
+    }
+
+    const fs::path& root() const { return folder_->path; }
+
+private:
+    MountedImage(std::shared_ptr<TemporaryFolder> folder, std::unique_lock<std::mutex> lock)
+        : lock_(std::move(lock)), folder_(std::move(folder)) {}
+    std::unique_lock<std::mutex> lock_;
+    std::shared_ptr<TemporaryFolder> folder_;
+    bool mounted_ = false;
+};
+
+Result<std::vector<ArchiveEntry>> listDiskImage(const std::string& source) try {
+    auto mount = MountedImage::open(source);
+    if (!mount) return mount.error();
+    const auto& root = mount.value()->root();
+    std::vector<ArchiveEntry> entries;
+    for (const auto& item : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied)) {
+        const auto type = item.symlink_status();
+        if (!fs::is_regular_file(type) && !fs::is_directory(type)) continue;
+        ArchiveEntry entry;
+        entry.path = item.path().lexically_relative(root).generic_string();
+        if (!safePath(entry.path)) continue;
+        entry.isDirectory = fs::is_directory(type);
+        if (!entry.isDirectory) entry.size = item.file_size();
+        entry.modified = std::chrono::duration_cast<std::chrono::seconds>(
+            fs::file_time_type::clock::to_sys(item.last_write_time()).time_since_epoch()).count();
+        entries.push_back(std::move(entry));
+    }
+    return entries;
+} catch (const fs::filesystem_error& error) {
+    return Error{1, error.what()};
+}
+
+Result<std::vector<std::uint8_t>> readDiskImageEntry(
+    const std::string& source, const std::string& name, std::uint64_t limit) try {
+    if (!safePath(name)) return Error{1, "Unsafe disk image entry path"};
+    auto mount = MountedImage::open(source);
+    if (!mount) return mount.error();
+    auto item = mount.value()->root();
+    for (const auto& component : fs::path(name)) {
+        item /= component;
+        if (fs::is_symlink(fs::symlink_status(item))) return Error{1, "Cannot preview a symbolic link"};
+    }
+    if (!fs::is_regular_file(item)) return Error{1, "Disk image file not found"};
+    const auto size = fs::file_size(item);
+    if (size > limit || size > std::vector<std::uint8_t>().max_size() ||
+        size > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())) {
+        return Error{1, "Preview exceeds the size limit"};
+    }
+    std::ifstream input(item, std::ios::binary);
+    std::vector<std::uint8_t> bytes(size);
+    if (!input || (size && !input.read(reinterpret_cast<char*>(bytes.data()), size))) {
+        return Error{1, "Cannot read disk image file"};
+    }
+    return bytes;
+} catch (const fs::filesystem_error& error) {
+    return Error{1, error.what()};
+}
+Status extractDiskImage(const std::string& source, const std::string& destination,
+                        const ExtractOptions& options) try {
+    auto mount = MountedImage::open(source);
+    if (!mount) return Status::failure(mount.error().code, mount.error().message);
+
+    const auto& input = mount.value()->root();
+    fs::create_directories(destination);
+    const auto root = fs::canonical(destination);
+    const auto image = fs::canonical(source);
+    Writer disk(archive_write_disk_new(), archive_write_free);
+    archive_write_disk_set_options(disk.get(), ARCHIVE_EXTRACT_SECURE_SYMLINKS |
+        ARCHIVE_EXTRACT_SECURE_NODOTDOT | ARCHIVE_EXTRACT_SAFE_WRITES | ARCHIVE_EXTRACT_TIME);
+
+    for (const auto& item : fs::recursive_directory_iterator(input)) {
+        if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Extraction cancelled");
+        const auto type = item.symlink_status();
+        if (!fs::is_regular_file(type) && !fs::is_directory(type)) continue;
+        ArchiveEntry entry;
+        entry.path = item.path().lexically_relative(input).generic_string();
+        if (!selected(options, entry.path)) continue;
+        if (!safePath(entry.path)) return Status::failure(1, "Unsafe archive path: " + entry.path);
+        entry.isDirectory = fs::is_directory(type);
+        if (entry.isDirectory && (!options.keepDirectoryStructure || options.skipEmptyDirectories)) continue;
+        if (!entry.isDirectory) entry.size = item.file_size();
+        entry.modified = std::chrono::duration_cast<std::chrono::seconds>(
+            fs::file_time_type::clock::to_sys(item.last_write_time()).time_since_epoch()).count();
+        if (options.includeEntry && !options.includeEntry(entry)) continue;
+
+        const auto name = options.renameEntry ? options.renameEntry(entry.path) : entry.path;
+        if (!safePath(name)) return Status::failure(1, "Unsafe destination path: " + name);
+        const auto relative = options.keepDirectoryStructure ? fs::path(name) : fs::path(name).filename();
+        auto output = extractionPath(root, relative, entry, options);
+        if (!output) return Status::failure(output.error().code, output.error().message);
+        if (!output.value()) continue;
+        std::error_code equivalentError;
+        if (*output.value() == image || fs::equivalent(*output.value(), image, equivalentError)) {
+            return Status::failure(1, "Cannot replace the open archive");
+        }
+        auto written = writeEntry(disk.get(), item.path(), *output.value(), options.shouldCancel);
+        if (!written) return written;
+    }
+    return archive_write_close(disk.get()) == ARCHIVE_OK ? Status::ok()
+        : failed(disk.get(), "Cannot finish extraction");
+} catch (const fs::filesystem_error& error) {
+    return Status::failure(1, error.what());
+}
+#endif
 
 Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& inputs,
                       const AddOptions& options, ProgressCallback progress) {
@@ -259,12 +417,19 @@ Result<ArchiveReader> ArchiveReader::open(const std::string& source) {
     if (!volumes) return volumes.error();
     const auto path = volumes.value().file.string();
     const auto extension = lowerExtension(path);
-    if (extension == ".dmg") return Error{1, "Opening DMG files requires a disk image reader"};
     const auto finalize = [&](std::optional<ZipArchive> zip) {
         ArchiveReader archive(path, std::move(zip));
         archive.volumeStorage_ = std::move(volumes.value().storage);
         return archive;
     };
+    if (extension == ".dmg") {
+#ifdef __APPLE__
+        if (!fs::is_regular_file(path)) return Error{1, "Disk image file not found"};
+        return finalize(std::nullopt);
+#else
+        return Error{1, "Disk image browsing requires macOS"};
+#endif
+    }
     auto zip = ZipArchive::open(path);
     if (zip) return finalize(std::move(zip.value()));
     auto stream = openStream(path);
@@ -282,6 +447,9 @@ Result<ArchiveReader> ArchiveReader::open(const std::string& source) {
 }
 
 Result<std::vector<ArchiveEntry>> ArchiveReader::entries() const {
+#ifdef __APPLE__
+    if (lowerExtension(path_) == ".dmg") return listDiskImage(path_);
+#endif
     if (zip_) return zip_->entries();
     auto reader = openStream(path_);
     if (!reader) return reader.error();
@@ -305,6 +473,9 @@ Result<std::vector<ArchiveEntry>> ArchiveReader::entries() const {
 }
 
 Result<std::vector<std::uint8_t>> ArchiveReader::readEntry(const std::string& name, std::uint64_t limit) const {
+#ifdef __APPLE__
+    if (lowerExtension(path_) == ".dmg") return readDiskImageEntry(path_, name, limit);
+#endif
     if (zip_) {
         auto list = zip_->entries();
         if (!list) return list.error();
@@ -360,6 +531,9 @@ Result<std::string> ArchiveReader::comment() const {
 
 Status ArchiveReader::extract(const std::string& destination, const ExtractOptions& options) const {
     if (zip_) return zip_->extract(destination, options);
+#ifdef __APPLE__
+    if (lowerExtension(path_) == ".dmg") return extractDiskImage(path_, destination, options);
+#endif
     auto reader = openStream(path_, options.password);
     if (!reader) return Status::failure(reader.error().code, reader.error().message);
     auto* source = reader.value().get();

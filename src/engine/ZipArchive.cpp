@@ -240,6 +240,11 @@ Result<std::vector<ArchiveEntry>> ZipArchive::entries() const {
         const std::string rawName = st.name;
         ArchiveEntry entry;
         entry.path = normalized(rawName);
+        const auto* original = zip_get_name(impl_->zip, i, ZIP_FL_ENC_RAW);
+        const auto* strict = zip_get_name(impl_->zip, i, ZIP_FL_ENC_STRICT);
+        if (original && strict && std::string_view(original) != strict) {
+            entry.legacyNameBytes = original;
+        }
         if (entry.path.empty()) continue;
         entry.isDirectory = !rawName.empty() && rawName.back() == '/';
         entry.size = (st.valid & ZIP_STAT_SIZE) ? st.size : 0;

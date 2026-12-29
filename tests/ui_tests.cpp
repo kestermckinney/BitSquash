@@ -1,5 +1,7 @@
 #include "engine/ArchiveReader.h"
 #include "core/ArchiveAccess.h"
+#include "core/ArchiveNames.h"
+#include <zip.h>
 #include "core/EditableArchive.h"
 #include "ui/ArchiveFilters.h"
 #include "ui/ChecksumsDialog.h"
@@ -54,6 +56,9 @@ private slots:
     void runsCustomArchiveHelper();
     void savesFilteredLayout();
     void refusesRenamedPathCollision();
+    void appliesLegacyZipEncoding();
+    void stagesExtractFolderReplacement();
+    void validatesExtraSaveParameters();
     void matchesExtendedFilterRules();
     void movesArchiveToFavoriteFolder();
     void scrollsAndSearchesLargeListings();
@@ -329,6 +334,77 @@ void UiTests::savesFilteredLayout() {
         QVERIFY(stamp <= modified && stamp > modified - std::chrono::seconds(1));
     }
 
+}
+
+void UiTests::appliesLegacyZipEncoding() {
+    QTemporaryDir temp;
+    const auto path = temp.filePath("legacy.zip").toStdString();
+    auto* zip = zip_open(path.c_str(), ZIP_CREATE, nullptr);
+    QVERIFY(zip);
+    auto* payload = zip_source_buffer(zip, "test", 4, 0);
+    QVERIFY(payload);
+    QVERIFY(zip_file_add(zip, "caf\xe9.txt", payload, ZIP_FL_ENC_CP437) >= 0);
+    QCOMPARE(zip_close(zip), 0);
+
+    auto archive = bs::ArchiveAccess::open(path);
+    QVERIFY(archive);
+    const auto entries = archive.value().entries();
+    QVERIFY(entries);
+    bs::ExtractOptions options;
+    options.renameEntry = bs::archivePathMapping(entries.value(), 2, bs::ArchiveRename::Keep);
+    const auto output = temp.filePath("out");
+    const auto result = archive.value().extract(output.toStdString(), options);
+    QVERIFY2(result, result.error.message.c_str());
+    QVERIFY(QFileInfo::exists(output + QString::fromUtf8("/caf\xc3\xa9.txt")));
+}
+
+void UiTests::stagesExtractFolderReplacement() {
+    QTemporaryDir temp;
+    QDir directory(temp.path());
+    QVERIFY(directory.mkpath("input/folder"));
+    QVERIFY(directory.mkpath("out/folder"));
+    for (const auto& name : {"input/folder/new.txt", "out/folder/old.txt"}) {
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("test"), 4);
+    }
+    const auto path = temp.filePath("archive.zip").toStdString();
+    const auto created = bs::createArchive(path, {directory.filePath("input/folder").toStdString()},
+                                           bs::ArchiveFormat::Zip);
+    QVERIFY2(created, created.error.message.c_str());
+    auto archive = bs::ArchiveAccess::open(path);
+    QVERIFY(archive);
+
+    bs::ExtractOptions options;
+    options.replaceFolders = {"folder"};
+    const auto destination = directory.filePath("out").toStdString();
+    options.shouldCancel = [] { return true; };
+    QVERIFY(!archive.value().extract(destination, options));
+    QVERIFY(directory.exists("out/folder/old.txt"));
+    options.shouldCancel = {};
+    const auto extracted = archive.value().extract(destination, options);
+    QVERIFY2(extracted, extracted.error.message.c_str());
+    QVERIFY(directory.exists("out/folder/new.txt"));
+    QVERIFY(!directory.exists("out/folder/old.txt"));
+}
+
+void UiTests::validatesExtraSaveParameters() {
+    if (bs::sevenZipExecutable().isEmpty()) QSKIP("7-Zip helper is unavailable");
+    QTemporaryDir temp;
+    const auto input = temp.filePath("input.txt");
+    QFile source(input);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("bitmap"), 6);
+    source.close();
+    const auto path = temp.filePath("archive.7z").toStdString();
+    bs::AddOptions options;
+    options.extraParameters = "-sdel";
+    QVERIFY(!bs::createArchive(path, {input.toStdString()}, bs::ArchiveFormat::SevenZip, options));
+    QVERIFY(QFileInfo::exists(input));
+    options.extraParameters = "-m0=LZMA2 -mmt=2";
+    const auto created = bs::createArchive(path, {input.toStdString()}, bs::ArchiveFormat::SevenZip, options);
+    QVERIFY2(created, created.error.message.c_str());
+    QVERIFY(bs::ArchiveAccess::open(path));
 }
 
 void UiTests::refusesRenamedPathCollision() {

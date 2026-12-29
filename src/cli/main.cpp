@@ -24,6 +24,9 @@ using namespace bs;
 namespace {
 
 struct Args {
+    std::string extraParameters;
+    int zipEncoding = 0;
+    ArchiveRename extractRename = ArchiveRename::Keep;
     std::string command;
     std::vector<std::string> positionals;
     std::vector<std::string> files;
@@ -365,6 +368,14 @@ int cmdExtract(const Args& args) {
     opts.overwrite = !args.noOverwrite;
     opts.skipEmptyDirectories = args.skipEmpty;
     opts.keepDirectoryStructure = !args.flat;
+    if (args.zipEncoding || args.extractRename != ArchiveRename::Keep) {
+        const auto entries = archive.value().entries();
+        if (!entries) {
+            std::cerr << entries.error().message << "\n";
+            return 1;
+        }
+        opts.renameEntry = archivePathMapping(entries.value(), args.zipEncoding, args.extractRename);
+    }
     Status st = archive.value().extract(args.to, opts);
     if (!st) {
         std::cerr << "Extract failed: " << st.error.message << "\n";
@@ -416,6 +427,7 @@ int cmdCompress(const Args& args) {
 
     AddOptions add;
     add.compressionLevel = args.level;
+    add.extraParameters = args.extraParameters;
     add.includeHidden = args.includeHidden;
     add.password = args.password;
     add.splitBytes = args.splitBytes;
@@ -533,6 +545,7 @@ bool applyPreset(Args& args) {
             const int level = value("compression", 2).toInt();
             if (level >= 0 && level < 5) args.level = levels[level];
         }
+        args.extraParameters = value("extra-parameters").toString().toStdString();
         args.layout.rename = static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4));
         args.layout.omitRoot = value("leave-out-the-root-folder-if-there-is-only-one", false).toBool();
         args.layout.respectGitIgnore = value("follow-gitignore-files", false).toBool();
@@ -545,6 +558,8 @@ bool applyPreset(Args& args) {
             if (count <= UINT64_MAX / multiplier) args.splitBytes = count * multiplier;
         }
     } else {
+        args.zipEncoding = value("windows-zip-text", 0).toInt();
+        args.extractRename = static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4));
         args.flat |= value("extract-flat", found->templateIndex == 3).toBool();
         args.noOverwrite |= value("files", 0).toInt() != 1;
         args.skipEmpty = value("skip-empty-folders", false).toBool();

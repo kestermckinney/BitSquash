@@ -2,6 +2,7 @@
 #import "../../src/platform/FinderProgressProtocol.h"
 
 #import <FinderSync/FinderSync.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 #include <pwd.h>
 #include <unistd.h>
@@ -25,6 +26,17 @@
             [directories addObject:[home URLByAppendingPathComponent:folder isDirectory:YES]];
         }
     }
+    auto* defaults = CFPreferencesCopyAppValue(CFSTR("favoriteFolderVisibility"), CFSTR("org.bitsquash.BitSquash"));
+    if (defaults && CFGetTypeID(defaults) == CFDictionaryGetTypeID()) {
+        auto* folders = (__bridge NSDictionary*)defaults;
+        for (NSString* path in folders) {
+            if ([folders[path] respondsToSelector:@selector(intValue)] && ([folders[path] intValue] & 4)) {
+                auto* url = [NSURL fileURLWithPath:path isDirectory:YES];
+                if (url.isFileURL) [directories addObject:url];
+            }
+        }
+    }
+    if (defaults) CFRelease(defaults);
     auto* controller = FIFinderSyncController.defaultController;
     controller.directoryURLs = directories;
     self.visibleFiles = [NSMutableDictionary dictionary];

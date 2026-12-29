@@ -30,6 +30,7 @@ struct ExtractOptions {
     std::function<std::string(const std::string&)> renameEntry;
     FileConflictRule fileConflict = FileConflictRule::Default;
     std::map<std::string, FileConflictRule> fileConflictOverrides;
+    std::vector<std::string> replaceFolders;
 };
 
 struct AddOptions {
@@ -40,6 +41,7 @@ struct AddOptions {
     bool removeMacFiles = false;
     bool requireNew = false;
     std::string archiveComment;
+    std::string extraParameters;
     std::uint64_t splitBytes = 0;
     std::function<bool(const ArchiveEntry&)> includeEntry;
     std::function<bool()> shouldCancel;

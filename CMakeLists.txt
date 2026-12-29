@@ -48,7 +48,8 @@ add_library(bitsquash-core STATIC
     src/core/ArchiveJob.cpp
 )
 target_include_directories(bitsquash-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(bitsquash-core PUBLIC bitsquash-engine Qt6::Core Qt6::Concurrent)
+find_package(Iconv REQUIRED)
+target_link_libraries(bitsquash-core PUBLIC bitsquash-engine Qt6::Core Qt6::Concurrent PRIVATE Iconv::Iconv)
 
 # ---------------------------------------------------------------------------
 # UI library (Qt Widgets).

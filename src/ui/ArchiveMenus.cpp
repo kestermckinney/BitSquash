@@ -916,18 +916,10 @@ void MainWindow::slideshow() {
     }, [this, folder, images] { showSlideshow(this, folder, images); });
 }
 
-void MainWindow::extractPreset(const QString& directory, bool applyPreset) {
+void MainWindow::extractPreset(const QString& directory) {
     if (directory.isEmpty()) return;
     ExtractOptions settings;
     settings.overwrite = false;
-    if (applyPreset) {
-        const QSettings defaults;
-        settings.keepDirectoryStructure = !presetPreference("extract", "extract-flat",
-            defaults.value("extract/flat", false)).toBool();
-        settings.skipEmptyDirectories = presetPreference("extract", "skip-empty-folders",
-            defaults.value("extract/skipEmpty", false)).toBool();
-        settings.overwrite = presetPreference("extract", "files", 0).toInt() == 1;
-    }
     bool password = false;
     const auto selected = tree_->selectedItems();
     for (const auto* item : selected) {
@@ -1121,13 +1113,7 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     else if (action == "test") test_->trigger();
     else if (action == "save" || action == "save-as") saveArchive(action == "save-as");
     else if (action == "extract-preset") {
-        const int presetLocation = presetPreference("extract", "extract-to", 3).toInt();
-        auto folder = presetLocation == 0 ? QFileInfo(archivePath_).absolutePath() :
-            presetLocation == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) :
-            presetLocation == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation) :
-            presetLocation == 4 ? presetPreference("extract", "chosen-folder").toString() : QString();
-        if (folder.isEmpty()) folder = QFileDialog::getExistingDirectory(this, tr("Unpack and Tidy"));
-        if (!folder.isEmpty()) extractPreset(folder, true);
+        extractArchive(preference("preset-library", presetTab("extract") + "-default", "builtin-0").toString());
     }
     else if (action == "extract-next") extractPreset(QFileInfo(archivePath_).absolutePath());
     else if (action == "extract-desktop") extractPreset(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
