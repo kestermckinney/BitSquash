@@ -239,8 +239,14 @@ QString MainWindow::dataPath() const {
 }
 
 void MainWindow::selectPath(const QString& path) {
+    selectPaths({path});
+}
+
+void MainWindow::selectPaths(const QStringList& paths) {
     tree_->clearSelection();
-    if (auto* item = entryItems_.value(path)) item->setSelected(true);
+    for (const auto& path : paths) {
+        if (auto* item = entryItems_.value(path)) item->setSelected(true);
+    }
 }
 
 void MainWindow::editArchive(const QString& label, std::function<Status(EditableArchive&)> edit, bool saveImmediately) {
@@ -734,29 +740,42 @@ void MainWindow::newFolder() {
 
 void MainWindow::dragEntry(const QString& path) {
     if (busy_ || path.isEmpty() || !previews_.isValid()) return;
-    const auto found = std::ranges::find(archiveEntries_, path.toStdString(), &ArchiveEntry::path);
-    if (found == archiveEntries_.end() || found->isEncrypted) {
-        statusBar()->showMessage(tr("Use Extract for password-protected files."), 4000);
-        return;
+    // Dragging one of several selected items takes all of them.
+    QStringList dragged;
+    for (const auto* item : tree_->selectedItems()) dragged << item->data(0, pathRole).toString();
+    if (!dragged.contains(path)) dragged = {path};
+    for (const auto& entry : archiveEntries_) {
+        if (entry.isEncrypted && std::ranges::any_of(dragged, [&](const auto& item) {
+            return inside(entry.path, item.toStdString());
+        })) {
+            statusBar()->showMessage(tr("Use Extract for password-protected files."), 4000);
+            return;
+        }
     }
     const auto directory = previews_.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    const auto output = QDir(directory).filePath(path);
     ExtractOptions options;
-    options.onlyPaths.push_back(found->path);
+    for (const auto& item : dragged) options.onlyPaths.push_back(item.toStdString());
     options.overwrite = false;
+    options.shouldCancel = cancellableJob();
     startJob(tr("Preparing dragged item"), [source = dataPath(), directory, options](ProgressCallback progress) mutable {
         auto archive = ArchiveAccess::open(source.toStdString(), options.password);
         if (!archive) return Status::failure(archive.error().code, archive.error().message);
         options.progress = std::move(progress);
         return archive.value().extract(directory.toStdString(), options);
-    }, [this, output] {
-        if (!QFileInfo::exists(output)) return;
+    }, [this, directory, dragged] {
+        QList<QUrl> urls;
+        for (const auto& item : dragged) {
+            const bool nested = std::ranges::any_of(dragged, [&](const auto& other) { return item.startsWith(other + '/'); });
+            const auto output = QDir(directory).filePath(item);
+            if (!nested && QFileInfo::exists(output)) urls << QUrl::fromLocalFile(output);
+        }
+        if (urls.isEmpty()) return;
         if (!QGuiApplication::mouseButtons().testFlag(Qt::LeftButton)) {
             statusBar()->showMessage(tr("Hold the mouse button until the item is ready to drag."), 4000);
             return;
         }
         auto* payload = new QMimeData;
-        payload->setUrls({QUrl::fromLocalFile(output)});
+        payload->setUrls(urls);
         auto* drag = new QDrag(screen_);
         drag->setMimeData(payload);
         drag->exec(Qt::CopyAction);
@@ -780,6 +799,7 @@ void MainWindow::previewEntry(bool external, bool checksum) {
     const bool encrypted = item->data(0, encryptedRole).toBool();
     bool remember = false;
     if (encrypted && !askPassword(settings.password, &remember)) return;
+    settings.shouldCancel = cancellableJob();
     startJob(tr("Preparing preview"), [source = dataPath(), folder, settings](ProgressCallback) {
         auto archive = ArchiveAccess::open(source.toStdString(), settings.password);
         if (!archive) return Status::failure(archive.error().code, archive.error().message);
@@ -959,6 +979,7 @@ void MainWindow::slideshow() {
     if (password && !askPassword(options.password)) return;
     const auto folder = previews_.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
     options.overwrite = false;
+    options.shouldCancel = cancellableJob();
     startJob(tr("Preparing slideshow"), [source = dataPath(), folder, options](ProgressCallback progress) mutable {
         auto archive = ArchiveAccess::open(source.toStdString(), options.password);
         if (!archive) return Status::failure(archive.error().code, archive.error().message);

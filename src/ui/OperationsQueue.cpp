@@ -136,6 +136,7 @@ struct OperationsQueue::Job {
     std::shared_ptr<JobControl> control = std::make_shared<JobControl>();
     bool active = false;
     bool observeOnly = false;
+    std::shared_ptr<std::atomic_bool> cancelObserved; // Shared with the Cancel button of the main window.
     mutable int lastBadge = -3;
 };
 
@@ -249,7 +250,8 @@ void OperationsQueue::add(BatchOperation operation, const QStringList& paths, co
     dispatch();
 }
 
-void OperationsQueue::observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future) {
+void OperationsQueue::observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future,
+                                        std::shared_ptr<std::atomic_bool> cancel) {
     auto job = std::make_shared<Job>();
     job->operation = BatchOperation::Extract;
     job->input = input;
@@ -257,6 +259,7 @@ void OperationsQueue::observeExtraction(const QString& input, const QString& tar
     job->row = table_->rowCount();
     job->active = true;
     job->observeOnly = true;
+    job->cancelObserved = std::move(cancel);
     job->state = State::Running;
     job->elapsed.start();
     table_->insertRow(job->row);
@@ -277,7 +280,7 @@ void OperationsQueue::observeExtraction(const QString& input, const QString& tar
         const auto result = watcher->result();
         watcher->deleteLater();
         job->active = false;
-        job->state = result ? State::Complete : State::Failed;
+        job->state = result ? State::Complete : job->cancelObserved && job->cancelObserved->load() ? State::Cancelled : State::Failed;
         job->message = QString::fromStdString(result ? result.warning : result.error.message);
         if (result) job->progress = 1000;
         refresh(*job);
@@ -390,7 +393,7 @@ void OperationsQueue::updateButtons() {
         (state == State::Waiting || state == State::Running || state == State::Paused);
     pause_->setEnabled(canPause);
     pause_->setText(state == State::Paused ? tr("Resume") : tr("Pause"));
-    cancel_->setEnabled(canPause || state == State::Password);
+    cancel_->setEnabled(canPause || state == State::Password || (state == State::Running && job->cancelObserved));
     password_->setEnabled(state == State::Password);
     reveal_->setEnabled(state == State::Complete && job && !job->target.isEmpty());
     details_->setEnabled(state == State::Failed);
@@ -425,6 +428,7 @@ void OperationsQueue::cancel() {
         job->control->cancelled = true;
     }
     job->control->changed.notify_all();
+    if (job->cancelObserved) job->cancelObserved->store(true);
     job->state = job->active ? State::Cancelling : State::Cancelled;
     job->password.clear();
     refresh(*job);

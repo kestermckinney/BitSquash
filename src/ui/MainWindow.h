@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "core/ArchiveJob.h"
 #include "platform/PasswordVault.h"
 #include "CompletionAction.h"
@@ -15,6 +16,7 @@ class QDragEnterEvent;
 class QDropEvent;
 class QNetworkAccessManager;
 class QProgressBar;
+class QPushButton;
 class QShowEvent;
 class QSystemTrayIcon;
 class QTabBar;
@@ -44,6 +46,10 @@ private:
     void buildMenus(QMenu* file, QMenu* view);
     void runMenuCommand(const QString& action, const QString& place = {});
     void selectPath(const QString& path);
+    void selectPaths(const QStringList& paths);
+    // Makes the next startJob() show a Cancel button. The job checks the returned function.
+    std::function<bool()> cancellableJob();
+    void cancelJob();
     void requestLivePreview(const QString& path);
     void startLivePreview();
     void requestThumbnails(const QString& paths);
@@ -167,6 +173,9 @@ private:
     QList<ArchiveTab> tabs_;
     int activeTab_ = -1;
     QProgressBar* progress_ = nullptr;
+    QPushButton* cancelJob_ = nullptr;
+    std::shared_ptr<std::atomic_bool> nextCancel_;
+    std::shared_ptr<std::atomic_bool> activeCancel_;
     OperationsQueue* queue_ = nullptr;
     QSystemTrayIcon* tray_ = nullptr;
     QNetworkAccessManager* updateManager_ = nullptr;

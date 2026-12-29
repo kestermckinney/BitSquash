@@ -961,7 +961,8 @@ function visibleCatalog() {
 }
 
 const selectionAttributes = path => `data-act="sel:${esc(path)}" data-k="${esc(path)}"`;
-const selectedClass = path => S.allSelected || S.sel === path ? ' class="on"' : '';
+const isSelected = path => S.allSelected || (S.picked?.size ? S.picked.has(path) : S.sel === path);
+const selectedClass = path => isSelected(path) ? ' class="on"' : '';
 function tableRow([row, depth]) {
     const folder = row.k === 'Folder';
     const name = S.view === 'flat' ? row.p.replaceAll('/', ' / ') : nm(row.p);
@@ -1001,7 +1002,7 @@ function listing() {
             prefix = prefix ? prefix + '/' + part : part;
             if (archiveRow(prefix)?.k === 'Folder') parents.push(prefix);
         }
-        return `<div class="cv">${parents.map(parent=>`<div>${srt(children(parent)).map(x=>`<button type="button" class="${S.sel==x.p||(S.sel||'').startsWith(x.p+'/')?'on':''}" ${selectionAttributes(x.p)}>${fic(x.k)}<span class="sp">${esc(nm(x.p))}</span>${x.k=='Folder'?ic('fwd',12):''}</button>`).join('')}</div>`).join('')}</div>`;
+        return `<div class="cv">${parents.map(parent=>`<div>${srt(children(parent)).map(x=>`<button type="button" class="${isSelected(x.p)||(S.sel||'').startsWith(x.p+'/')?'on':''}" ${selectionAttributes(x.p)}>${fic(x.k)}<span class="sp">${esc(nm(x.p))}</span>${x.k=='Folder'?ic('fwd',12):''}</button>`).join('')}</div>`).join('')}</div>`;
     }
     let rows = [];
     if (S.view === 'flat') {
@@ -1268,7 +1269,42 @@ window.installBitSquashView = () => {
     const select = A.sel;
     let selectionHistory = [''];
     let selectionIndex = 0;
+    S.picked = new Set();
+    let anchor = '';
+    // Every selectable path in display order. A large table only renders some of its rows.
+    const orderedPaths = item => S.view === 'columns'
+        ? Array.from(item.parentElement.querySelectorAll('[data-act^="sel:"]'), button => button.dataset.act.slice(4))
+        : virtualRows ? virtualRows.map(([row]) => row.p)
+        : [...new Set(Array.from(document.querySelectorAll('#list [data-act^="sel:"]'), node => node.dataset.act.slice(4)))];
+    const extendSelection = (item, range) => {
+        const path = item.dataset.act.slice(4);
+        const order = orderedPaths(item);
+        const listed = new Set(order);
+        const before = S.allSelected ? order : S.picked.size ? [...S.picked] : S.sel ? [S.sel] : [];
+        let next = new Set(before.filter(entry => listed.has(entry) || S.view === 'outline' || S.view === 'flat'));
+        if (range) {
+            const start = Math.max(0, order.indexOf(anchor || S.sel));
+            const end = order.indexOf(path);
+            next = new Set(order.slice(Math.min(start, end), Math.max(start, end) + 1));
+        } else {
+            if (!next.delete(path)) next.add(path);
+            anchor = path;
+        }
+        const paths = JSON.stringify([...next]);
+        // Chromium rejects longer addresses, which would leave the app with an outdated selection.
+        if (encodeURIComponent(paths).length > 1900000) { toast('Select fewer items, or use Select All.'); return; }
+        S.allSelected = false;
+        S.picked = next;
+        // Icon and column views open the folder in S.sel, so a folder that joins the selection must not go there.
+        const opens = S.view === 'icons' || S.view === 'columns';
+        if (!next.size) S.sel = opens ? up(path) : '';
+        else if (!opens || archiveRow(path)?.k !== 'Folder') S.sel = next.has(path) ? path : [...next].at(-1);
+        draw(item.dataset.k);
+        action('select-many', paths);
+    };
     const updateSelection = path => {
+        S.picked.clear();
+        anchor = path;
         S.allSelected = false;
         select(path);
         action('select', path);
@@ -1342,7 +1378,7 @@ window.installBitSquashView = () => {
             S[key] = next;
             draw();
         } else if (name === 'search') document.querySelector('#q')?.focus();
-        else if (name === 'select-all') { S.allSelected = true; draw(); }
+        else if (name === 'select-all') { S.picked.clear(); S.allSelected = true; draw(); }
         else if (name === 'next-pane' || name === 'previous-pane') {
             const panes = Array.from(document.querySelectorAll('#stage .tb, #stage .side, #stage .mid, #stage .insp'));
             const current = panes.findIndex(pane => pane.contains(document.activeElement));
@@ -1359,7 +1395,7 @@ window.installBitSquashView = () => {
             nohash: true,
             direct: !!archive.direct,
             collect: !!S.collect,
-            st: S.collect ? "Collecting" : empty ? "Not saved yet" : archive.direct ? "Direct Mode" : archive.modified ? "Edited" : "",
+            st: S.picked.size > 1 ? S.picked.size + ' items selected' : S.collect ? "Collecting" : empty ? "Not saved yet" : archive.direct ? "Direct Mode" : archive.modified ? "Edited" : "",
             over: empty ? {
                 Where: 'Not saved', Format: '—', Items: 'None yet',
                 Size: '0 B', Packed: '0 B', Ratio: '—', Encrypted: '—', Created: '—'
@@ -1394,9 +1430,17 @@ window.installBitSquashView = () => {
         stage.append(panel);
     });
     stage.addEventListener('input', event => {
-        if (event.target.id === 'q') { restoreTableOffset(); updateList(); action('search-query', event.target.value); }
+        if (event.target.id === 'q') {
+            const {includes} = visibleCatalog();
+            S.picked = new Set([...S.picked].filter(path => { const row = archiveRow(path); return row && includes(row); }));
+            restoreTableOffset(); updateList(); action('search-query', event.target.value); }
+    });
+    stage.addEventListener('mousedown', event => {
+        // Shift-click would otherwise select the text between the rows.
+        if (event.shiftKey && event.target.closest('#list')) event.preventDefault();
     });
     stage.addEventListener('dblclick', event => {
+        if (event.metaKey || event.shiftKey) return;
         const item = event.target.closest('[data-act^="sel:"]');
         if (!item?.dataset.act) return;
         const path = item.dataset.act.slice(4);
@@ -1413,7 +1457,7 @@ window.installBitSquashView = () => {
         action('drag-entry', item.dataset.act.slice(4));
     });
     stage.addEventListener('keydown', event => {
-        if (event.key !== 'Enter' || event.target.closest('input, textarea, select') || !archive.editable || !S.sel) return;
+        if (event.key !== 'Enter' || event.target.closest('input, textarea, select') || !archive.editable || !S.sel || S.picked.size > 1) return;
         if (!event.target.closest('[data-act^="sel:"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1421,6 +1465,13 @@ window.installBitSquashView = () => {
     }, true);
     stage.addEventListener('click', event => {
         if (!event.target.closest('#columns-menu')) document.querySelector('#columns-menu')?.remove();
+        const row = (event.metaKey || event.shiftKey) && !event.target.closest('.tw') && event.target.closest('#list [data-act^="sel:"]');
+        if (row) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            extendSelection(row, event.shiftKey);
+            return;
+        }
         const button = event.target.closest('button');
         if (!button) return;
         if (button.dataset.favoriteFolder !== undefined) {
@@ -1492,6 +1543,8 @@ window.installBitSquashView = () => {
         selectionHistory = [''];
         selectionIndex = 0;
         S.allSelected = false;
+        S.picked.clear();
+        anchor = '';
         go();
         document.documentElement.style.visibility = '';
     };

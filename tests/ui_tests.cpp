@@ -38,6 +38,7 @@
 #include <QTableWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QTreeWidget>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -94,6 +95,8 @@ private slots:
     void extractedFilesInheritQuarantine_data();
     void extractedFilesInheritQuarantine();
     void savedArchiveKeepsQuarantine();
+    void selectsSeveralEntries();
+    void cancelsMainWindowExtraction();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -949,6 +952,102 @@ void UiTests::savedArchiveKeepsQuarantine() {
     QVERIFY(saved);
     QCOMPARE(saved.value().stats().value().folderCount, std::uint64_t(1));
     QCOMPARE(bs::readQuarantine(path.toStdString()), mark);
+}
+
+void UiTests::selectsSeveralEntries() {
+    QTemporaryDir temp;
+    std::vector<std::filesystem::path> inputs;
+    for (const auto* name : {"a.txt", "b.txt", "c.txt", "d.txt"}) {
+        QVERIFY(writeText(temp.filePath(name), name));
+        inputs.emplace_back(temp.filePath(name).toStdString());
+    }
+    const auto path = temp.filePath("many.zip");
+    QVERIFY(writeText(temp.filePath("folder/inner.txt"), "inner"));
+    inputs.emplace_back(temp.filePath("folder").toStdString());
+    QVERIFY(bs::createArchive(path.toStdString(), inputs, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    window.show();
+    window.openArchive(path);
+    auto* screen = window.findChild<bs::ArchiveScreen*>();
+    const auto click = [screen](const QString& name, const QString& keys = {}) {
+        return browserValue(screen, QStringLiteral("(() => { const item = document.querySelector('#list button[data-act=\"sel:%1\"]');"
+            "item?.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, %2})); return Boolean(item); })()")
+            .arg(name, keys)).toBool();
+    };
+    const auto selected = [&window] {
+        QStringList names;
+        for (auto* tree : window.findChildren<QTreeWidget*>()) {
+            for (const auto* item : tree->selectedItems()) names << item->data(0, Qt::UserRole).toString();
+        }
+        names.sort();
+        return names;
+    };
+    const auto highlighted = [screen] {
+        return browserValue(screen, "[...document.querySelectorAll('#list .on')].length").toInt();
+    };
+    QTRY_VERIFY(click("a.txt"));
+    QTRY_COMPARE(selected(), QStringList{"a.txt"});
+    QVERIFY(click("c.txt", "metaKey: true"));
+    QTRY_COMPARE(selected(), (QStringList{"a.txt", "c.txt"}));
+    QCOMPARE(highlighted(), 2);
+    QVERIFY(click("a.txt", "metaKey: true"));
+    QTRY_COMPARE(selected(), QStringList{"c.txt"});
+    QVERIFY(click("b.txt"));
+    QTRY_COMPARE(selected(), QStringList{"b.txt"});
+    QVERIFY(click("d.txt", "shiftKey: true"));
+    QTRY_COMPARE(selected(), (QStringList{"b.txt", "c.txt", "d.txt"}));
+    QCOMPARE(highlighted(), 3);
+    QVERIFY(click("b.txt"));
+    QTRY_COMPARE(selected(), QStringList{"b.txt"});
+
+    // In the icon view, adding a folder must not open it.
+    browserValue(screen, "location.hash = 'icon-view'; true");
+    QTRY_VERIFY(browserValue(screen, "Boolean(document.querySelector('#list .ic, .ic button[data-k]'))").toBool());
+    QTRY_VERIFY(click("a.txt"));
+    QTRY_COMPARE(selected(), QStringList{"a.txt"});
+    QVERIFY(click("folder", "metaKey: true"));
+    QTRY_COMPARE(selected(), (QStringList{"a.txt", "folder"}));
+    QCOMPARE(highlighted(), 2);
+}
+
+void UiTests::cancelsMainWindowExtraction() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("big.bin"), QByteArray(60 * 1024 * 1024, 'x')));
+    QVERIFY(QDir(temp.path()).mkdir("Output"));
+    const auto path = temp.filePath("big.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("big.bin").toStdString()}, bs::ArchiveFormat::Zip));
+    QSettings settings;
+    settings.setValue("favoriteFolders", QStringList{temp.filePath("Output")});
+    bs::MainWindow window;
+    window.show();
+    window.openArchive(path);
+    QTRY_VERIFY(window.windowTitle().startsWith("big.zip"));
+    auto* cancel = window.findChild<QPushButton*>("cancelJob");
+    QVERIFY(cancel && !cancel->isVisible());
+    const auto extract = [&window] {
+        for (auto* menu : window.findChildren<QMenu*>()) {
+            if (menu->title() != "Favorite Folders") continue;
+            QMetaObject::invokeMethod(menu, "aboutToShow");
+            for (auto* action : menu->actions()) if (action->text() == "Output" && action->toolTip() == "Output") { action->trigger(); return true; }
+        }
+        return false;
+    };
+    QVERIFY(extract());
+    QVERIFY(cancel->isVisible());
+    cancel->click();
+    QTRY_VERIFY(!cancel->isVisible());
+    QVERIFY(!QApplication::activeModalWidget());
+    QVERIFY(QDir(temp.filePath("Output")).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot));
+    QStringList states;
+    for (const auto* table : window.findChildren<QTableWidget*>()) {
+        if (table->columnCount() == 5 && table->rowCount() == 1) states << table->item(0, 2)->text();
+    }
+    QCOMPARE(states, QStringList{"Cancelled"});
+    // The window must be usable again.
+    QVERIFY(extract());
+    QTRY_VERIFY(QFileInfo::exists(temp.filePath("Output/big.bin")));
+    QTRY_VERIFY(!cancel->isVisible());
+    settings.setValue("favoriteFolders", QStringList{});
 }
 
 void UiTests::scrollsAndSearchesLargeListings() {

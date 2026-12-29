@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -158,6 +159,11 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
         else if (action == "select") {
             selectPath(path);
             requestLivePreview(path);
+        } else if (action == "select-many") {
+            QStringList paths;
+            for (const auto& item : QJsonDocument::fromJson(path.toUtf8()).array()) paths << item.toString();
+            selectPaths(paths);
+            requestLivePreview(paths.size() == 1 ? paths.constFirst() : QString());
         } else if (action == "search-query") {
             filterEntries(path);
         } else if (action == "thumbnails") {
@@ -183,6 +189,11 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     progress_->setTextVisible(false);
     progress_->hide();
     statusBar()->addPermanentWidget(progress_);
+    cancelJob_ = new QPushButton(tr("Cancel"), this);
+    cancelJob_->setObjectName("cancelJob");
+    cancelJob_->hide();
+    connect(cancelJob_, &QPushButton::clicked, this, &MainWindow::cancelJob);
+    statusBar()->addPermanentWidget(cancelJob_);
     updateActions();
     connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive && preference("prefs-passwords", "when-another-app-is-in-front", false).toBool()) {
@@ -485,10 +496,25 @@ void MainWindow::updateActions() {
     tabBar_->setEnabled(!busy_);
 }
 
+std::function<bool()> MainWindow::cancellableJob() {
+    nextCancel_ = std::make_shared<std::atomic_bool>(false);
+    return [flag = nextCancel_] { return flag->load(); };
+}
+
+void MainWindow::cancelJob() {
+    if (!activeCancel_) return;
+    activeCancel_->store(true);
+    cancelJob_->setEnabled(false);
+    statusBar()->showMessage(tr("Cancelling…"));
+}
+
 void MainWindow::startJob(const QString& label, ArchiveOperation operation,
                           std::function<void()> onSuccess, const QString& extractionDestination,
                           std::function<bool(const Error&)> onFailure) {
     busy_ = true;
+    activeCancel_ = std::exchange(nextCancel_, {});
+    cancelJob_->setVisible(activeCancel_ != nullptr);
+    cancelJob_->setEnabled(true);
     updateActions();
     const auto logDetail = preference("prefs-advanced", "log-detail", 0).toInt();
     if (logDetail == 0 || logDetail == 4) appendTranscript(label);
@@ -507,9 +533,17 @@ void MainWindow::startJob(const QString& label, ArchiveOperation operation,
         const auto result = watcher->result();
         watcher->deleteLater();
         busy_ = false;
+        const bool cancelled = !result && activeCancel_ && activeCancel_->load();
+        activeCancel_.reset();
+        cancelJob_->hide();
         progress_->hide();
         statusBar()->clearMessage();
         updateActions();
+        if (cancelled) {
+            if (logDetail != 1) appendTranscript(tr("%1 — Cancelled").arg(label));
+            statusBar()->showMessage(tr("%1 — Cancelled").arg(label), 5000);
+            return;
+        }
         if (logDetail != 1 && (!result || logDetail == 0 || logDetail == 4)) {
             appendTranscript(result ? tr("%1 — Completed").arg(label) :
                                       tr("%1 — %2").arg(label, QString::fromStdString(result.error.message)));
@@ -530,7 +564,7 @@ void MainWindow::startJob(const QString& label, ArchiveOperation operation,
     const auto future = runArchiveJob(std::move(operation));
     watcher->setFuture(future);
     if (!extractionDestination.isEmpty()) {
-        operationsQueue()->observeExtraction(archivePath_, extractionDestination, future);
+        operationsQueue()->observeExtraction(archivePath_, extractionDestination, future, activeCancel_);
         if (preference("prefs-advanced", "open-the-queue-when-a-job-starts", false).toBool()) showQueue();
     }
 }
@@ -562,8 +596,9 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
             seen.insert(target);
             targets << target;
         }
-        startJob(tr("Creating archives"), [sources, targets, request = *request](ProgressCallback progress) {
+        startJob(tr("Creating archives"), [sources, targets, request = *request, cancel = cancellableJob()](ProgressCallback progress) {
             auto settings = request.options;
+            settings.shouldCancel = cancel;
             settings.requireNew = true;
             for (qsizetype index = 0; index < targets.size(); ++index) {
                 const auto result = bs::createArchive(targets[index].toStdString(), {sources[index]}, request.format,
@@ -586,7 +621,8 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
         });
         return;
     }
-    startJob(tr("Creating archive"), [sources, request = *request](ProgressCallback progress) {
+    startJob(tr("Creating archive"), [sources, request = *request, cancel = cancellableJob()](ProgressCallback progress) mutable {
+        request.options.shouldCancel = cancel;
         return bs::createArchive(request.path.toStdString(), sources, request.format,
                                  request.options, std::move(progress), request.layout);
     }, [this, destination, saved = inputs, format = request->format, split = request->options.splitBytes > 0,
@@ -623,6 +659,7 @@ void MainWindow::extractArchive(const QString& presetId) {
 void MainWindow::extractTo(const QString& destination, ExtractOptions settings, bool showFiles, bool remember,
                            CompletionAction completion, int archiveDisposition, const QString& archiveFolder, bool closeWhenDone) {
     auto incomplete = std::make_shared<bool>(false);
+    settings.shouldCancel = cancellableJob();
     startJob(tr("Extracting archive"),
              [source = dataPath(), destination, settings, incomplete](ProgressCallback progress) mutable {
         auto archive = ArchiveAccess::open(source.toStdString(), settings.password);
@@ -665,10 +702,10 @@ void MainWindow::testArchive() {
     std::string password;
     bool remember = false;
     if (encrypted_ && !askPassword(password, &remember)) return;
-    startJob(tr("Testing archive"), [source = dataPath(), password](ProgressCallback progress) {
+    startJob(tr("Testing archive"), [source = dataPath(), password, cancel = cancellableJob()](ProgressCallback progress) {
         auto archive = ArchiveAccess::open(source.toStdString(), password);
         if (!archive) return fromError(archive.error());
-        return archive.value().test(password, std::move(progress));
+        return archive.value().test(password, std::move(progress), cancel);
     }, [this, secret = remember ? password : std::string{}] {
         rememberPassword(archivePath_, secret);
         QMessageBox::information(this, tr("Test Archive"), tr("The archive passed its integrity check."));
