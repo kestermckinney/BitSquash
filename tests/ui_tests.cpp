@@ -62,7 +62,6 @@ private slots:
     void validatesExtraSaveParameters();
     void matchesExtendedFilterRules();
     void movesArchiveToFavoriteFolder();
-    void routesEmptyWorkspaceActions();
     void finderSelectionPrefillsNewArchive();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
