@@ -14,6 +14,9 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QLineEdit>
@@ -23,21 +26,62 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <algorithm>
+#include <optional>
 
 namespace bs {
+namespace {
+
+std::optional<QString> promptForVaultPassword(QWidget* parent, const QString& title, const QString& label) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    auto* layout = new QFormLayout(&dialog);
+    auto* lock = new QLabel(&dialog);
+    const QSize size(44, 44);
+    const auto scale = dialog.devicePixelRatioF();
+    QPixmap icon(size * scale);
+    icon.setDevicePixelRatio(scale);
+    icon.fill(Qt::transparent);
+    {
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(size.width() / 24.0, size.height() / 24.0);
+        painter.setPen(QPen(dialog.palette().color(QPalette::WindowText), 1.7, Qt::SolidLine,
+                            Qt::RoundCap, Qt::RoundJoin));
+        QPainterPath shackle;
+        shackle.moveTo(8, 11);
+        shackle.lineTo(8, 7);
+        shackle.arcTo(QRectF(8, 3, 8, 8), 180, -180);
+        shackle.lineTo(16, 11);
+        painter.drawPath(shackle);
+        painter.drawRect(QRectF(5, 11, 14, 10));
+    }
+    lock->setPixmap(icon);
+    lock->setAlignment(Qt::AlignCenter);
+    layout->addRow(lock);
+
+    auto* password = new QLineEdit(&dialog);
+    password->setEchoMode(QLineEdit::Password);
+    layout->addRow(label, password);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(buttons);
+    password->setFocus();
+    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    return password->text();
+}
+
+} // namespace
 
 bool MainWindow::unlockVault() {
     if (vault_.unlocked()) return true;
     const bool creating = !vault_.exists();
-    bool accepted = false;
     const auto title = creating ? tr("Create Password Vault") : tr("Unlock Password Vault");
-    const auto password = QInputDialog::getText(this, title, tr("Master password"),
-                                                QLineEdit::Password, {}, &accepted);
-    if (!accepted || password.isEmpty()) return false;
+    const auto password = promptForVaultPassword(this, title, tr("Master password"));
+    if (!password || password->isEmpty()) return false;
     if (creating) {
-        const auto confirmation = QInputDialog::getText(this, title, tr("Confirm master password"),
-                                                       QLineEdit::Password, {}, &accepted);
-        if (!accepted) return false;
+        const auto confirmation = promptForVaultPassword(this, title, tr("Confirm master password"));
+        if (!confirmation) return false;
         if (confirmation != password) {
             QMessageBox::warning(this, title, tr("The two passwords differ."));
             return false;
@@ -45,7 +89,7 @@ bool MainWindow::unlockVault() {
     }
     const auto minutes = std::clamp(preference("prefs-passwords", "minutes", 10).toInt(), 1, 240);
     const auto limit = preference("prefs-passwords", "after", true).toBool() ? minutes * 60 : 0;
-    const auto error = vault_.unlock(password, limit);
+    const auto error = vault_.unlock(*password, limit);
     if (error.isEmpty()) return true;
     QMessageBox::warning(this, title, error);
     return false;

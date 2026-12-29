@@ -25,6 +25,11 @@ NSURL* fileUrl(const QString& path) {
 
 } // namespace
 
+void setDockIconVisible(bool visible) {
+    const auto policy = visible ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
+    if (NSApp.activationPolicy != policy) [NSApp setActivationPolicy:policy];
+}
+
 void revealInFileManager(const QString& path) {
     [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[fileUrl(path)]];
 }

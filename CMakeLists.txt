@@ -107,7 +107,7 @@ add_executable(BitSquash MACOSX_BUNDLE
 target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-engine Qt6::Widgets)
 qt_add_resources(BitSquash bitsquash_assets
     PREFIX "/bitsquash"
-    FILES bitsquash-mockup.html assets/BitSquash.svg
+    FILES bitsquash-mockup.html assets/BitSquash.png
 )
 if(APPLE)
     target_sources(BitSquash PRIVATE assets/BitSquash.icns src/app/BitSquash.sdef)

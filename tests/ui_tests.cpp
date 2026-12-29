@@ -8,6 +8,7 @@
 #include "ui/ArchiveScreen.h"
 #include "ui/MainWindow.h"
 #include "ui/OperationsQueue.h"
+#include "ui/PreferencesDialog.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -63,6 +64,7 @@ private slots:
     void matchesExtendedFilterRules();
     void movesArchiveToFavoriteFolder();
     void finderSelectionPrefillsNewArchive();
+    void quitOnLastWindowSettingAppliesImmediately();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -556,6 +558,25 @@ void UiTests::finderSelectionPrefillsNewArchive() {
     });
     window.openWithAction("add-to-new", {first, second});
     QCOMPARE(listed, (QStringList{first, second}));
+}
+
+void UiTests::quitOnLastWindowSettingAppliesImmediately() {
+    QWidget parent;
+    bs::showPreferences(&parent, "prefs-general");
+    auto* bridge = parent.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+
+    const bool previous = QApplication::quitOnLastWindowClosed();
+    const QString key = "prefs-general/quit-when-the-last-window-closes";
+    bridge->setValue(key, true);
+    const bool quits = QApplication::quitOnLastWindowClosed();
+    bridge->setValue(key, false);
+    const bool staysOpen = !QApplication::quitOnLastWindowClosed();
+    bridge->setValue(key, {});
+    QApplication::setQuitOnLastWindowClosed(previous);
+
+    QVERIFY(quits);
+    QVERIFY(staysOpen);
 }
 
 void UiTests::benchmarkArchive() {

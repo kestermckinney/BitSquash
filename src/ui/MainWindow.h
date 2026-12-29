@@ -15,6 +15,7 @@ class QDragEnterEvent;
 class QDropEvent;
 class QNetworkAccessManager;
 class QProgressBar;
+class QShowEvent;
 class QSystemTrayIcon;
 class QTabBar;
 class QTimer;
@@ -34,6 +35,7 @@ public:
     void openWithAction(const QString& action, const QStringList& paths);
 
 protected:
+    void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;

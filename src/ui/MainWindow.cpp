@@ -39,6 +39,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
+#include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QVBoxLayout>
 #include <QStandardPaths>
@@ -662,6 +663,11 @@ void MainWindow::testArchive() {
     });
 }
 
+void MainWindow::showEvent(QShowEvent* event) {
+    setDockIconVisible(true);
+    QMainWindow::showEvent(event);
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (queue_ && queue_->hasWork()) {
         showQueue();
@@ -677,7 +683,16 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             return &tab != (activeTab_ >= 0 ? &tabs_.at(activeTab_) : nullptr) && tab.modified();
         }) && QMessageBox::question(this, tr("Unsaved Archive Tabs"),
              tr("Discard unsaved changes in the other archive tabs?")) != QMessageBox::Yes) event->ignore();
-    else QMainWindow::closeEvent(event);
+    else {
+        QMainWindow::closeEvent(event);
+        if (event->isAccepted()) {
+            QTimer::singleShot(0, this, [this] {
+                if (!isVisible() && tray_ && tray_->isVisible() && !QApplication::quitOnLastWindowClosed()) {
+                    setDockIconVisible(false);
+                }
+            });
+        }
+    }
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {

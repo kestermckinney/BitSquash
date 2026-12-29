@@ -21,7 +21,7 @@ namespace bs {
 void MainWindow::showAbout() {
     QMessageBox about(QMessageBox::Information, tr("About BitSquash"), {}, QMessageBox::Close, this);
     about.setTextFormat(Qt::RichText);
-    about.setIconPixmap(QApplication::windowIcon().pixmap(64, 64));
+    about.setIconPixmap(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")).pixmap(QSize(64, 64), devicePixelRatioF()));
     about.setText(tr("<h2>BitSquash %1</h2><p>Free, open-source archive manager.</p>"
                      "<p><a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU General Public License, version 3</a></p>"
                      "<p>Built with Qt, libzip, libarchive, Brotli, XZ Utils and Zstandard.</p>")

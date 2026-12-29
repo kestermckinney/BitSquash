@@ -11,6 +11,7 @@ void revealInFileManager(const QString& path);
 void shareFile(QWidget* parent, const QString& path);
 void manageArchiveTypes(QWidget* parent);
 void openExtensionSettings();
+void setDockIconVisible(bool visible);
 void publishFinderProgress(const QString& path, int progress);
 void registerScripts();
 void indexArchiveForSearch(const QString& path, const QStringList& entries, const QString& comment);

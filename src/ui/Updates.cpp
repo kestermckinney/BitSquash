@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QInputDialog>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -75,6 +76,7 @@ void MainWindow::checkForUpdates(bool manual) {
         }
         QMessageBox update(QMessageBox::Information, tr("BitSquash Update"),
             tr("BitSquash %1 is available.").arg(versionText), QMessageBox::Close, this);
+        update.setIconPixmap(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")).pixmap(QSize(64, 64), devicePixelRatioF()));
         update.setTextFormat(Qt::PlainText);
         update.setInformativeText(response.value("releaseNotes").toString().left(12000));
         auto* details = update.addButton(tr("Open Release Page"), QMessageBox::ActionRole);

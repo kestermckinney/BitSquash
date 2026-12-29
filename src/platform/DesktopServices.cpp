@@ -26,6 +26,7 @@ void manageArchiveTypes(QWidget* parent) {
 }
 
 void openExtensionSettings() {}
+void setDockIconVisible(bool) {}
 void publishFinderProgress(const QString&, int) {}
 void registerScripts() {}
 

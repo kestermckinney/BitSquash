@@ -2,8 +2,8 @@
 
 #include "OperationsQueue.h"
 #include "Preferences.h"
+#include "platform/DesktopServices.h"
 
-#include <QApplication>
 #include <QColorDialog>
 #include <QDialog>
 #include <QDropEvent>
@@ -54,23 +54,49 @@ void MainWindow::updateMenuBarIcon() {
     const auto enabled = preference("prefs-general", "show-icon-in-the-menu-bar", true).toBool();
     if (tray_) {
         tray_->setVisible(enabled);
+        if (!enabled) setDockIconVisible(true);
         return;
     }
     if (!enabled || !QSystemTrayIcon::isSystemTrayAvailable()) return;
-    tray_ = new QSystemTrayIcon(QApplication::windowIcon(), this);
+    tray_ = new QSystemTrayIcon(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")), this);
     tray_->setToolTip(tr("BitSquash"));
     auto* menu = new QMenu(this);
-    const auto add = [this, menu](const QString& title, const QString& command) {
-        menu->addAction(title, this, [this, command] {
-            if (command != "drop-bar" && command != "queue") {
-                showNormal();
-                raise();
-                activateWindow();
-            }
+    const auto showMainWindow = [this] {
+        showNormal();
+        raise();
+        activateWindow();
+    };
+    auto* mainWindow = menu->addAction(tr("Show Main Window"));
+    mainWindow->setCheckable(true);
+    const auto syncMainWindow = [this, mainWindow] {
+        mainWindow->setChecked(isVisible() && !isMinimized());
+    };
+    connect(menu, &QMenu::aboutToShow, mainWindow, syncMainWindow);
+    connect(mainWindow, &QAction::triggered, this, [this, showMainWindow, syncMainWindow] {
+        if (isVisible() && !isMinimized()) hide();
+        else showMainWindow();
+        syncMainWindow();
+    });
+    const auto add = [this, menu, showMainWindow](const QString& title, const QString& command) {
+        menu->addAction(title, this, [this, showMainWindow, command] {
+            if (command != "queue") showMainWindow();
             runMenuCommand(command);
         });
     };
-    add(tr("Drop Bar"), "drop-bar");
+    auto* dropBar = menu->addAction(tr("Show Drop Bar"));
+    dropBar->setCheckable(true);
+    const auto findDropBar = [this] { return findChild<QDialog*>("dropBar", Qt::FindDirectChildrenOnly); };
+    connect(menu, &QMenu::aboutToShow, dropBar, [dropBar, findDropBar] {
+        const auto* dialog = findDropBar();
+        dropBar->setChecked(dialog && dialog->isVisible());
+    });
+    connect(dropBar, &QAction::triggered, this, [this, findDropBar, dropBar] {
+        auto* dialog = findDropBar();
+        if (dialog && dialog->isVisible()) dialog->hide();
+        else showDropBar();
+        dialog = findDropBar();
+        dropBar->setChecked(dialog && dialog->isVisible());
+    });
     add(tr("New Archive…"), "new");
     add(tr("Open Archive…"), "open");
     add(tr("Collect from Clipboard"), "collect");
@@ -90,6 +116,9 @@ void MainWindow::showDropBar() {
 
     auto* dialog = new QDialog(this, Qt::Tool);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+#ifdef Q_OS_MACOS
+    dialog->setAttribute(Qt::WA_MacAlwaysShowToolWindow);
+#endif
     dialog->setObjectName("dropBar");
     dialog->setWindowTitle(tr("Drop Bar"));
     auto* layout = new QVBoxLayout(dialog);
@@ -163,6 +192,8 @@ void MainWindow::showDropBar() {
         }
     }
     dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
 }
 
 } // namespace bs

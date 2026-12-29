@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "core/Presets.h"
 #include "platform/DesktopServices.h"
 
 #include <QApplication>
@@ -72,8 +73,12 @@ int main(int argc, char* argv[]) {
     app.setOrganizationName(QStringLiteral("BitSquash"));
     app.setApplicationName(QStringLiteral("BitSquash"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
+    app.setQuitOnLastWindowClosed(bs::preference("prefs-general", "quit-when-the-last-window-closes", false).toBool());
     bs::registerScripts();
-    app.setWindowIcon(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.svg")));
+#ifndef Q_OS_MACOS
+    // macOS uses the bundle icon for native alerts and notification authorization.
+    app.setWindowIcon(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")));
+#endif
 
     bs::MainWindow window;
     app.showWindow(window);

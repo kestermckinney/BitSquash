@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QWebChannel>
 
+#include <QApplication>
 #include <QDialog>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -153,6 +154,9 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     page->setWebChannel(channel);
     QObject::connect(bridge, &PreferencesBridge::changed, dialog, [parent, action](const QString& key, const QVariant& value) {
         if (key == "prefs-general/show-icon-in-the-menu-bar" && action) action("menu-bar-setting");
+        if (key == "prefs-general/quit-when-the-last-window-closes") {
+            QApplication::setQuitOnLastWindowClosed(value.toBool());
+        }
         if (key == "prefs-advanced/show-sizes-in-kib-mib-and-gib") {
             if (auto* browser = parent->findChild<ArchiveScreen*>()) {
                 browser->viewCommand(value.toBool() ? "binary-sizes=true" : "binary-sizes=false");
