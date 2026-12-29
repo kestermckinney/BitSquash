@@ -6,6 +6,7 @@
 #include "platform/DesktopServices.h"
 
 #include <QColorDialog>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -50,6 +51,8 @@ private:
 };
 
 } // namespace
+
+bool MainWindow::hasMenuBarIcon() const { return tray_ && tray_->isVisible(); }
 
 void MainWindow::updateMenuBarIcon() {
     const auto enabled = preference("prefs-general", "show-icon-in-the-menu-bar", true).toBool();
@@ -107,6 +110,42 @@ void MainWindow::updateMenuBarIcon() {
     tray_->show();
 }
 
+void MainWindow::queueExtraction(const Preset& preset, const QStringList& paths, QWidget* parent) {
+    if (paths.isEmpty()) return;
+    const auto value = [&](const QString& key, const QVariant& fallback = {}) {
+        return presetValue(QStringLiteral("extract"), preset, key, fallback);
+    };
+    const auto location = value("extract-to").toInt();
+    auto output = location == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
+        : location == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation)
+        : location == 4 ? value("chosen-folder").toString() : QString();
+    if (output.isEmpty() && location != 0) {
+        output = QFileDialog::getExistingDirectory(parent, tr("Choose Output Folder"));
+        if (output.isEmpty()) return;
+    }
+    ExtractOptions options;
+    options.keepDirectoryStructure = !value("extract-flat").toBool();
+    options.skipEmptyDirectories = value("skip-empty-folders", false).toBool();
+    options.renameEntry = archivePathMapping({}, 0,
+        static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4)));
+    const auto filter = presetFilterIndex(QStringLiteral("extract"), preset);
+    applyExtractFilter(filter ? archiveFilters()[filter - 1] : SavedFilter{},
+                       value("pattern").toString().trimmed(), options);
+    std::function<QString(const QString&, const QString&)> whenComplete;
+    if (value("move-archive-to").toInt() == 1) whenComplete = [](const QString& input, const QString&) {
+        const auto suffix = QFileInfo(input).suffix();
+        if (suffix.size() == 3 && suffix.toInt() > 0) return tr("Split archives stay in place.");
+        QFile file(input);
+        return file.moveToTrash() ? QString() : tr("The archive could not be moved to the Trash.");
+    };
+    if (value("open-files").toBool()) whenComplete = [next = whenComplete](const QString& input, const QString& target) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+        return next ? next(input, target) : QString();
+    };
+    operationsQueue()->add(BatchOperation::Extract, paths, output, options, whenComplete);
+    showQueue();
+}
+
 void MainWindow::showDropBar() {
     if (auto* existing = findChild<QDialog*>("dropBar", Qt::FindDirectChildrenOnly)) {
         existing->showNormal();
@@ -145,35 +184,7 @@ void MainWindow::showDropBar() {
                         return;
                     }
                     if (paths.isEmpty()) paths = QFileDialog::getOpenFileNames(dialog, tr("Choose Archives"));
-                    if (paths.isEmpty()) return;
-                    const auto value = [&](const QString& key, const QVariant& fallback = {}) {
-                        return presetValue(kind, preset, key, fallback);
-                    };
-                    const auto location = value("extract-to").toInt();
-                    auto output = location == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
-                        : location == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation)
-                        : location == 4 ? value("chosen-folder").toString() : QString();
-                    if (output.isEmpty() && location != 0) {
-                        output = QFileDialog::getExistingDirectory(dialog, tr("Choose Output Folder"));
-                        if (output.isEmpty()) return;
-                    }
-                    ExtractOptions options;
-                    options.keepDirectoryStructure = !value("extract-flat").toBool();
-                    options.skipEmptyDirectories = value("skip-empty-folders", false).toBool();
-                    options.renameEntry = archivePathMapping({}, 0,
-                        static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4)));
-                    const auto filter = presetFilterIndex(kind, preset);
-                    applyExtractFilter(filter ? archiveFilters()[filter - 1] : SavedFilter{},
-                                       value("pattern").toString().trimmed(), options);
-                    std::function<QString(const QString&)> whenComplete;
-                    if (value("move-archive-to").toInt() == 1) whenComplete = [](const QString& input) {
-                        const auto suffix = QFileInfo(input).suffix();
-                        if (suffix.size() == 3 && suffix.toInt() > 0) return tr("Split archives stay in place.");
-                        QFile file(input);
-                        return file.moveToTrash() ? QString() : tr("The archive could not be moved to the Trash.");
-                    };
-                    operationsQueue()->add(BatchOperation::Extract, paths, output, options, whenComplete);
-                    showQueue();
+                    queueExtraction(preset, paths, dialog);
                 }, dialog);
             const auto applyColor = [button](const QColor& color) {
                 if (color.isValid()) button->setStyleSheet(QStringLiteral("border-left: 6px solid %1").arg(color.name()));

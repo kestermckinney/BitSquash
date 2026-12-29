@@ -945,7 +945,7 @@ const indexArchiveRows = rows => {
 
 function visibleCatalog() {
     const query = S.q.toLowerCase();
-    if (visibleRows?.query === query && visibleRows.hidden === S.hid) return visibleRows;
+    if (visibleRows?.query === query && visibleRows.hidden === S.hid && visibleRows.packages === S.packages) return visibleRows;
     const matches = new Set();
     if (query) {
         for (const row of T) {
@@ -953,9 +953,9 @@ function visibleCatalog() {
             for (let path = row.p; path && !matches.has(path); path = up(path)) matches.add(path);
         }
     }
-    const includes = row => (S.hid || nm(row.p)[0] !== '.') && (!query || matches.has(row.p));
+    const includes = row => !inPackage(row.p) && (S.hid || nm(row.p)[0] !== '.') && (!query || matches.has(row.p));
     const children = parent => (archiveRows ? archiveChildren.get(parent) || [] : T.filter(row => up(row.p) === parent)).filter(includes);
-    const catalog = {query, hidden: S.hid, includes, children};
+    const catalog = {query, hidden: S.hid, packages: S.packages, includes, children};
     if (archiveRows) visibleRows = catalog;
     return catalog;
 }
@@ -966,14 +966,22 @@ const selectedClass = path => isSelected(path) ? ' class="on"' : '';
 function tableRow([row, depth]) {
     const folder = row.k === 'Folder';
     const name = S.view === 'flat' ? row.p.replaceAll('/', ' / ') : nm(row.p);
-    const expand = S.view === 'flat' ? '' : folder
+    const expand = S.view === 'flat' ? '' : folder && !isPackage(row)
         ? `<button type="button" class="tw" aria-label="Open or close ${esc(nm(row.p))}" data-act="tog:${esc(row.p)}" data-k="t${esc(row.p)}">${ic(S.open.has(row.p)||S.q?'down':'fwd',12)}</button>`
         : '<span class="tw"></span>';
     return `<tr${selectedClass(row.p)} data-act="sel:${esc(row.p)}">
         <td style="padding-left:${9+depth*18}px">${expand}<button type="button" class="nm" ${selectionAttributes(row.p)} title="${esc(name)}">${fic(row.k)}<span>${esc(name)}</span></button></td>
         <td>${esc(row.m)}</td><td class="num">${sz(row.s)}</td>
-        <td class="num">${row.c===null?"—":sz(row.c??row.s*row.r/100)}</td><td class="num">${row.r===null?"—":row.r+"%"}</td><td>${esc(row.k)}</td></tr>`;
+        <td class="num">${row.c===null?"—":sz(row.c??row.s*row.r/100)}</td><td class="num">${row.r===null?"—":row.r+"%"}</td><td>${isPackage(row) ? 'Package' : esc(row.k)}</td></tr>`;
 }
+const packagePattern = /\.(app|bundle|framework|plugin|kext|appex|xpc|rtfd|pages|numbers|key|xcodeproj|photoslibrary)$/i;
+// Packages stay closed unless the setting treats them like folders.
+const isPackage = row => row?.k === 'Folder' && S.packages === false && packagePattern.test(row.p);
+const inPackage = path => {
+    if (S.packages !== false) return false;
+    for (let parent = up(path); parent; parent = up(parent)) if (isPackage(archiveRow(parent))) return true;
+    return false;
+};
 const virtualStart = () => Math.min(Math.max(0, virtualRows.length - tableBatchSize),
     Math.max(0, Math.floor(tableOffset / tableRowHeight) - 40));
 function virtualBody() {
@@ -985,14 +993,14 @@ function virtualBody() {
 }
 function listing() {
     virtualRows = null;
-    const viewKey = JSON.stringify([S.view, S.q, S.hid, S.flatFolders, S.sort, S.dir]);
+    const viewKey = JSON.stringify([S.view, S.q, S.hid, S.packages, S.flatFolders, S.sort, S.dir]);
     if (viewKey !== tableViewKey) tableOffset = 0;
     tableViewKey = viewKey;
     const catalog = visibleCatalog();
     const {includes, children} = catalog;
     if (!T.some(includes)) return `<p style="padding:30px;text-align:center">${S.q?`No names contain “${esc(S.q)}”.`:"This archive is empty."}</p>`;
     if (S.view === 'icons') {
-        const parent = archiveRow(S.sel)?.k === 'Folder' ? S.sel : up(S.sel||'');
+        const parent = archiveRow(S.sel)?.k === 'Folder' && !isPackage(archiveRow(S.sel)) ? S.sel : up(S.sel||'');
         return `<div class="ic" style="grid-template-columns:repeat(auto-fill,minmax(${(S.iconSize||54)+42}px,1fr))">${srt(children(parent)).map(x=>`<button type="button"${selectedClass(x.p)} ${selectionAttributes(x.p)}>${S.thumbnails?.get(x.p)?`<img src="data:image/png;base64,${S.thumbnails.get(x.p)}" style="width:${S.iconSize||54}px;height:${S.iconSize||54}px;object-fit:contain" alt="">`:ART[nm(x.p).split('.')[0]]?`<span style="width:76px">${art(nm(x.p).split('.')[0])}</span>`:fic(x.k,S.iconSize||54)}<span>${esc(nm(x.p))}</span></button>`).join('')}</div>`;
     }
     if (S.view === 'columns') {
@@ -1000,7 +1008,7 @@ function listing() {
         let prefix = '';
         for (const part of (S.sel || '').split('/')) {
             prefix = prefix ? prefix + '/' + part : part;
-            if (archiveRow(prefix)?.k === 'Folder') parents.push(prefix);
+            if (archiveRow(prefix)?.k === 'Folder' && !isPackage(archiveRow(prefix))) parents.push(prefix);
         }
         return `<div class="cv">${parents.map(parent=>`<div>${srt(children(parent)).map(x=>`<button type="button" class="${isSelected(x.p)||(S.sel||'').startsWith(x.p+'/')?'on':''}" ${selectionAttributes(x.p)}>${fic(x.k)}<span class="sp">${esc(nm(x.p))}</span>${x.k=='Folder'?ic('fwd',12):''}</button>`).join('')}</div>`).join('')}</div>`;
     }
@@ -1008,7 +1016,7 @@ function listing() {
     if (S.view === 'flat') {
         if (catalog.flatKey === viewKey) rows = catalog.flatRows;
         else {
-            rows = srt(T.filter(row => includes(row) && (S.flatFolders || row.k !== 'Folder'))).map(row => [row, 0]);
+            rows = srt(T.filter(row => includes(row) && (S.flatFolders || row.k !== 'Folder' || isPackage(row)))).map(row => [row, 0]);
             catalog.flatKey = viewKey;
             catalog.flatRows = rows;
         }
@@ -1020,7 +1028,7 @@ function listing() {
             if (next.done) { branches.pop(); continue; }
             const row = next.value;
             rows.push([row, branches.length - 1]);
-            if (row.k === 'Folder' && (S.open.has(row.p) || S.q)) branches.push(srt(children(row.p)).values());
+            if (row.k === 'Folder' && !isPackage(row) && (S.open.has(row.p) || S.q)) branches.push(srt(children(row.p)).values());
         }
     }
     const headings = [['p','Name'],['m','Modified'],['s','Size'],['c','Packed'],['r','Ratio'],['k','Kind']];
@@ -1043,7 +1051,7 @@ const prefs=(id,b,w=780)=>{
  return window.bitSquashPreferencesDialog ? body : win('Settings',body,w)
 }
 const X=[],add=(g,id,t,d,f,r,s)=>X.push({g,id,t,d,f:f.split('|'),r,s})
-const RUN='None|Shell script…|AppleScript…|Automator workflow…|Shortcut: Share archive|Shortcut: Copy to clipboard',REN='Keep names as they are|Make names safe for Windows|Spaces to underscores|Underscores to spaces|Underscores and dots to spaces',FMT='ZIP|7-Zip|TAR|TGZ|TBZ|TXZ|TAR + Zstandard|TAR + Brotli|Disk image (DMG)|ISO|XAR',FIL='No filter|Mac clutter|Version control folders|Build output|Files over 1 GB',CF='Ask me|Replace|Skip|Keep the newer one|Keep both',CD='Ask me|Merge|Replace|Skip|Keep the newer one|Keep both',ENC='None|ZIP classic (weak)|AES-256|AES-256, names hidden too (7z only)',COMP='Store only|Fastest|Normal|Good|Best',MV='Leave in place|Trash|Archive shelf|Choose folder…'
+const RUN='None|Reveal in Finder|Share|Copy path|Run a script…|Run a Shortcut…',REN='Keep names as they are|Make names safe for Windows|Spaces to underscores|Underscores to spaces|Underscores and dots to spaces',FMT='ZIP|7-Zip|TAR|TGZ|TBZ|TXZ|TAR + Zstandard|TAR + Brotli|Disk image (DMG)|ISO|XAR',FIL='No filter|Mac clutter|Version control folders|Build output|Files over 1 GB',CF='Ask me|Replace|Skip|Keep the newer one|Keep both',CD='Ask me|Merge|Replace|Skip|Keep the newer one|Keep both',ENC='None|ZIP classic (weak)|AES-256|AES-256, names hidden too (7z only)',COMP='Store only|Fastest|Normal|Good|Best',MV='Leave in place|Trash|Choose folder…'
 let G='Archive window'
 add(G,'main-window','Main window','Browse an archive without unpacking it. Select files, open folders, sort columns, search, and switch views here.','Outline list with name, modified, size, packed, ratio and kind|Sort by any column|Open folders in place|Favorites sidebar with archive counts|Path bar with back and forward|Info panel for the selected item|Live preview of images, text, PDF, web pages and media|Hash of the archive or selected file|Drag files in to add, drag out to extract|Rename in place with Return|Undo and redo until you save|Show or hide hidden files and path bar|Open archives in tabs',()=>main())
 add(G,'flat-list','Flat list view','Every file in one sortable table, whatever folder it sits in.','All files in one list|Full path beside each name|Sort across folders by size, date or kind|Option to show folders in the list',()=>main())
@@ -1089,8 +1097,8 @@ const seg=(x)=>`<div style="text-align:center;margin-bottom:14px"><span class="s
 const star=on=>`<button type="button" class="ib" title="Show on Drop Bar" aria-label="Show on Drop Bar">${ic('star',18,on?'on':'')}</button>`
 const PS=[['Zip for anyone',0,0,1,1],['Encrypted 7z',1,3,1],['Split for upload',0,0,1],['One zip per item',0,0,0],['Small backup',6,0,0]],PE=[['Unpack and tidy',0,1,1,1],['Unpack and trash archive',0,1,1],['Install app',2,0,0],['Flat to Desktop',1,2,0]]
 add(G,'prefs-general','General','Start-up, opening, conflicts and updates.','Start with an empty window or the Drop Bar|Menu bar icon|Always use Direct Mode|Extract at once when opened from Finder|Default answers for Mac-only files, edits and conflicts|Automatic updates and early versions|Bring back hidden warnings',()=>prefs('prefs-general',`${Ft('At start',cb('Open an empty archive window',1)+cb('Open the Drop Bar')+cb('Quit when the last window closes')+cb('Show icon in the menu bar',1))}${Ft('Opening archives',cb('Always use Direct Mode')+cb('Extract at once when opened from Finder',0,'Hold ⌃⌘ to do the opposite for one archive.'))}${F('Mac-only files when adding',sel('Ask me|Keep them|Leave them out'))}${F('File edited in another app',sel('Ask me|Ignore changes|Mark archive as changed|Save changes, even in Direct Mode'))}${F('If a file exists',sel(CF))}${F('If a folder exists',sel(CD))}${Ft('Updates',cb('Check automatically',1)+cb('Include early versions'))}${F('Update feed',tf('','HTTPS release feed'))}${F('Warnings',btn('Show all warnings again'))}`))
-add(G,'prefs-save-presets','Presets: save','Named sets of save options, used in menus, Finder, Drop Bar and scripts. Click a preset to load it.','Unlimited named presets, drag to reorder|One default preset|Save location, format, compression and encryption|Stored password per preset|File name pattern with date, time and user|Split into parts of any size|Archive comment|Filter and rename|Run a script or Shortcut|Move or trash originals|One archive per item|Leave out a single root folder|Star to show on the Drop Bar|Import and export presets',()=>{const p=PS[S.ps];return prefs('prefs-save-presets',seg(1)+`<div class="two">${plist(PS,'ps')}<div style="--lw:170px">${F('',cb('Use as default',p[4]))}${F('Name',tf(p[0])+star(p[3]))}${F('Save to',sel('Next to originals|Ask each time|Desktop|Choose folder…'))}${F('Format',sel(FMT,p[1]))}${F('Encryption',sel(ENC,p[2])+btn('Set…',{go:'new-password'}))}${F('',cb('Remove Mac-only files',1))}<details open><summary style="padding:7px 0;cursor:pointer">More options</summary>${F('File name',tf('','Leave empty for the original name, or use [name] [date]'))}${F('Compression',sel(COMP,2))}${F('Split into parts of',tf(S.ps==2?'500':'','No split','s')+sel('KB|MB|GB',1,'Unit'))}${F('Extra parameters',tf('','For the archive tool'))}${F('Archive comment',tf('','Comment')+btn('Edit…'))}${F('Run when done',sel(RUN))}${F('Filter',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Move originals to',sel(MV))}${cb('Date the archive like its newest file')}${cb('Close the window when done')}${cb('Make one archive per item in the queue',S.ps==3)}${cb('Leave out the root folder if there is only one')}</details></div></div>`,820)})
-add(G,'prefs-extract-presets','Presets: extract','Named sets of extract options. Click a preset to load it.','Extract to a fixed folder, next to the archive, or ask|Make an extra folder only when needed|Conflict rules for files and folders|Text encoding for old Windows ZIP files|Skip empty folders or extract flat|Move or trash the archive|Run a script or Shortcut|Show or open the results|Close the window when done|Star to show on the Drop Bar',()=>{const p=PE[S.pe];return prefs('prefs-extract-presets',seg(0)+`<div class="two">${plist(PE,'pe')}<div style="--lw:170px">${F('',cb('Use as default',p[4]))}${F('Name',tf(p[0])+star(p[3]))}${F('Extract to',sel('Next to archive|Desktop|Applications|Ask each time|Choose folder…',p[1]))}${F('Make an extra folder',sel('Never|If there is more than one item|Always',p[2]==2?0:p[2]))}${F('Leave out',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Windows ZIP text',sel('Detect automatically|Western (DOS)|Western (Windows)|Western (Mac OS Roman)|Japanese|Cyrillic'))}${F('',cb('Skip empty folders')+cb('Extract flat',S.pe==3))}<div class="box">${H('If something is already there')}${F('Files',sel(CF))}${F('Folders',sel(CD))}</div><div class="box">${H('After extracting')}${F('Move archive to',sel(MV,S.pe==1?1:0))}${F('Run when done',sel(RUN))}${F('',cb('Show files in Finder',1)+cb('Open files',S.pe==2)+cb('Close the archive window',1))}</div></div></div>`,820)})
+add(G,'prefs-save-presets','Presets: save','Named sets of save options, used in menus, Finder, Drop Bar and scripts. Click a preset to load it.','Unlimited named presets, drag to reorder|One default preset|Save location, format, compression and encryption|Stored password per preset|File name pattern with date, time and user|Split into parts of any size|Archive comment|Filter and rename|Run a script or Shortcut|Move or trash originals|One archive per item|Leave out a single root folder|Star to show on the Drop Bar|Import and export presets',()=>{const p=PS[S.ps];return prefs('prefs-save-presets',seg(1)+`<div class="two">${plist(PS,'ps')}<div style="--lw:170px">${F('',cb('Use as default',p[4]))}${F('Name',tf(p[0])+star(p[3]))}${F('Save to',sel('Next to originals|Ask each time|Desktop|Choose folder…'))}${F('Format',sel(FMT,p[1]))}${F('Encryption',sel(ENC,p[2])+btn('Set…',{go:'new-password'}))}${F('',cb('Remove Mac-only files',1))}<details open><summary style="padding:7px 0;cursor:pointer">More options</summary>${F('File name',tf('','Leave empty for the original name, or use [name] [date]'))}${F('Compression',sel(COMP,2))}${F('Split into parts of',tf(S.ps==2?'500':'','No split','s')+sel('KB|MB|GB',1,'Unit'))}${F('Extra parameters',tf('','For the archive tool'))}${F('Archive comment',tf('','Comment')+btn('Edit…'))}${F('Run when done',sel(RUN).replace('<select','<select data-name="completion-action"')+tf('','Script path or Shortcut name').replace('<input','<input data-name="completion-argument"'))}${F('Filter',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Move originals to',sel(MV))}${cb('Date the archive like its newest file')}${cb('Close the window when done')}${cb('Make one archive per item in the queue',S.ps==3)}${cb('Leave out the root folder if there is only one')}</details></div></div>`,820)})
+add(G,'prefs-extract-presets','Presets: extract','Named sets of extract options. Click a preset to load it.','Extract to a fixed folder, next to the archive, or ask|Make an extra folder only when needed|Conflict rules for files and folders|Text encoding for old Windows ZIP files|Skip empty folders or extract flat|Move or trash the archive|Run a script or Shortcut|Show or open the results|Close the window when done|Star to show on the Drop Bar',()=>{const p=PE[S.pe];return prefs('prefs-extract-presets',seg(0)+`<div class="two">${plist(PE,'pe')}<div style="--lw:170px">${F('',cb('Use as default',p[4]))}${F('Name',tf(p[0])+star(p[3]))}${F('Extract to',sel('Next to archive|Desktop|Applications|Ask each time|Choose folder…',p[1]))}${F('Make an extra folder',sel('Never|If there is more than one item|Always',p[2]==2?0:p[2]))}${F('Leave out',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Windows ZIP text',sel('Detect automatically|Western (DOS)|Western (Windows)|Western (Mac OS Roman)|Japanese|Cyrillic'))}${F('',cb('Skip empty folders')+cb('Extract flat',S.pe==3))}<div class="box">${H('If something is already there')}${F('Files',sel(CF))}${F('Folders',sel(CD))}</div><div class="box">${H('After extracting')}${F('Move archive to',sel(MV,S.pe==1?1:0))}${F('Run when done',sel(RUN).replace('<select','<select data-name="completion-action"')+tf('','Script path or Shortcut name').replace('<input','<input data-name="completion-argument"'))}${F('',cb('Show files in Finder',1)+cb('Open files',S.pe==2)+cb('Close the archive window',1))}</div></div></div>`,820)})
 add(G,'prefs-filtering','Filtering','Saved filters you can use in presets and dialogs.','Reusable named filters|Built-in filters for Mac clutter, version control and build output|Edit, duplicate or remove|Restore the built-in set',()=>prefs('prefs-filtering',`<div class="lst">${tbl(['Filter','What it does'],[['Mac clutter','Leaves out ._ files, __MACOSX and .DS_Store'],['Version control folders','Leaves out .git, .svn and CVS'],['Build output','Leaves out build, dist and node_modules'],['Files over 1 GB','Leaves out large files'],['Only pictures','Keeps JPEG, PNG, HEIC and TIFF']])}</div>${pm(btn('Edit…',{go:'filter-editor'})+'<span class="sp"></span>'+btn('Restore defaults'))}`))
 const AT='Name|Path|Kind|Size|Date modified'
 function rules(t,set,m=0){return `<div class="row">${t?'':sel('Leave out|Keep only',0,'Direction')}<span>${t||'items where'}</span></div><div class="row" style="margin:8px 0">${sel('Any|All|None',m,'Match')}<span>of these are true</span><span class="sp"></span>${btn('+')}${btn('+ Group')}</div>${(set||[[AT,1,'is like','.git'],[AT,0,'ends with','.log'],[AT,3,'is greater than','1'],[AT,4,'is before','1 Jan 2020']]).map(([a,i,o,v],n)=>`<div class="row" style="padding:5px 0 5px 22px;border-top:1px solid var(--line)">${sel(a,i,'Attribute')}${sel(i==3?'is greater than|is less than|is|is not|is at most|is at least':i==4?'is before|is after|within last (days to years)':[o,...'is|is not|contains|begins with|ends with|is like|matches regex'.split('|').filter(x=>x!=o)].join('|'),0,'Test')}<input style="width:90px" value="${v}" aria-label="Value ${n+1}">${i==3?sel('GB|MB|KB|bytes',set?1:0,'Unit'):''}<span class="sp"></span>${btn('−')}${btn('+')}</div>`).join('')}`}
@@ -1102,7 +1110,7 @@ add(G,'prefs-places','Places','Folders you use often, and where they appear.','A
 const eseg=x=>seg(x).replace('#prefs-extract-presets','#prefs-quick-look').replace('#prefs-save-presets','#prefs-finder').replace('>Extract<','>Quick Look<').replace('>Save<','>Finder<')
 add(G,'prefs-quick-look','Extensions: Quick Look','How archives look in Finder previews.','Choose the columns|Open packages like folders|Show hidden files|Skip very large TAR files',()=>prefs('prefs-quick-look',eseg(0)+`${Ft('Columns',['Date modified','Size','Packed size','Ratio','Kind','Attributes'].map((a,i)=>cb(a,i<2)).join(''))}${Ft('Listing',cb('Open packages like folders')+cb('Show hidden files')+`<div class="row">${cb('Skip TAR files over',1)}<input class="s" type="number" min="1" max="20480" style="width:70px" value="500" aria-label="Size in MB" data-preference-key="prefs-quick-look/size-in-mb">MB</div>`)}`))
 add(G,'prefs-finder','Extensions: Finder','What BitSquash adds to Finder.','Toolbar button in Finder windows|Right-click menu|Short menu with only the default action|Extra actions such as test, collect and checksums|Show presets of both kinds|Limit to chosen folders',()=>prefs('prefs-finder',eseg(1)+`${Ft('Show',cb('Button in Finder windows',1)+cb('Menu when I right-click',1)+cb('Icon beside the menu',1)+cb('Show progress on files',1))}${Ft('Menu',cb('Only the default action')+cb('Extra actions: open, test, collect, checksums',1)+cb('Always list both kinds of preset'))}${Ft('Folders',cb('Only work in these folders')+`<div class="lst" style="max-width:300px"><button type="button">${fic('Folder')}Projects</button></div>`+pm())}`))
-add(G,'prefs-advanced','Advanced','Speed, logs, text encoding and fine details.','Number of jobs and threads|Low priority to save energy|Log detail and automatic clean-up|Folder for temporary files|Fallback encoding for old ZIP files|One-click toolbar buttons|Notifications|Relative dates and binary sizes|Tidy suggested file names|Quarantine flag for extracted apps',()=>prefs('prefs-advanced',`${H('Speed')}${F('Jobs at once',sel('Automatic|1|2|3|4|6|8|16'))}${F('Threads per job','<input class="s" type="number" value="8" min="1" aria-label="Threads per job">')}${F('',cb('Run at low priority'))}${H('Logs and files')}${F('Log detail',sel('Normal|Do not write logs|Errors only|Warnings|Everything'))}${F('Delete old logs',sel('Never|After 1 day|After 1 week|After 1 month|After 6 months|After 1 year',3))}${F('Temporary folder',tf('Default')+btn('Choose…'))}${F('Old ZIP text',sel('Western (DOS)|Western (Windows)|Western (Mac OS Roman)'))}${F('Detect encoding from','<input type="range" value="70" aria-label="Confidence"> 70% sure')}${F('Time estimates',btn('Reset'))}${H('Behavior')}${Ft('Window',cb('One click runs Save, Extract and View; hold for menu',1)+cb('Show notifications',1)+cb('Open the queue when a job starts')+cb('Say Today and Yesterday',1)+cb('Show sizes in KiB, MiB and GiB')+cb('List all Shortcuts in script menus'))}${Ft('Saving',cb('Show hidden files in dialogs')+cb('Drop numbers at the end of names',0,'photo 1.jpg becomes photo.zip')+cb('Drop the extension',1,'photo.jpg becomes photo.zip')+cb('Save button always uses the default preset')+cb('Start the save dialog with the default preset',1))}${Ft('Security',cb('Show real password length in presets')+cb('Do not quarantine extracted apps',0,'Less safe: macOS will not check them on first launch.'))}`))
+add(G,'prefs-advanced','Advanced','Speed, logs, text encoding and fine details.','Number of jobs and threads|Low priority to save energy|Log detail and automatic clean-up|Folder for temporary files|Fallback encoding for old ZIP files|One-click toolbar buttons|Notifications|Relative dates and binary sizes|Tidy suggested file names|Quarantine flag for extracted apps',()=>prefs('prefs-advanced',`${H('Speed')}${F('Jobs at once',sel('Automatic|1|2|3|4|6|8|16'))}${F('Threads per job','<input class="s" type="number" min="1" max="64" placeholder="Auto" aria-label="Threads per job">')}${F('',cb('Run at low priority'))}${H('Logs and files')}${F('Log detail',sel('Normal|Do not write logs|Errors only|Warnings|Everything'))}${F('Delete old logs',sel('Never|After 1 day|After 1 week|After 1 month|After 6 months|After 1 year',3))}${F('Temporary folder',tf('Default')+btn('Choose…'))}${F('Old ZIP text',sel('Western (DOS)|Western (Windows)|Western (Mac OS Roman)'))}${F('Detect encoding from','<input type="range" value="70" aria-label="Confidence"> 70% sure')}${F('Time estimates',btn('Reset'))}${H('Behavior')}${Ft('Window',cb('One click runs Save, Extract and View; hold for menu')+cb('Show notifications',1)+cb('Open the queue when a job starts')+cb('Say Today and Yesterday',1)+cb('Show sizes in KiB, MiB and GiB')+cb('List all Shortcuts in script menus'))}${Ft('Saving',cb('Show hidden files in dialogs')+cb('Drop numbers at the end of names',0,'photo 1.jpg becomes photo.zip')+cb('Drop the extension',1,'photo.jpg becomes photo.zip')+cb('Save button always uses the default preset')+cb('Start the save dialog with the default preset',1))}${Ft('Security',cb('Show real password length in presets')+cb('Do not quarantine extracted apps',0,'Less safe: macOS will not check them on first launch.'))}`))
 G='Mac integration'
 const finder=(x)=>win('Projects',tbl(['Name','Modified','Size','Kind'],['compost-bin.jpg','raised-beds.jpg','seed-list.csv','irrigation.pdf','Garden Project.zip','Invoices 2026.7z'].map((a,i)=>[fic(/zip|7z/.test(a)?'archive':'JPEG image')+' '+a,'Yesterday',['2.2 MB','3.6 MB','12 KB','410 KB','15.1 MB','8.3 MB'][i],/zip|7z/.test(a)?'Archive':'File'])),640,x||'')
 add(G,'finder-menu','Finder menu','Compress and extract from Finder, by right-click or toolbar button.','Compress with any preset|Extract to a place or with a preset|Add files to a new archive|Start collecting|Open or test archives|Checksums|Menu adapts to the selection|Progress shown on files',()=>`<div style="max-width:980px">${finder(ib('zip','BitSquash',{m:1,on:1}))}<div class="cols" style="margin-top:20px"><div><p class="cap">Files selected</p>${menu(['#Compress with','Zip for anyone~~queue','Encrypted 7z~~new-password','Split for upload~~queue','-','Add to new archive~~new-archive','Start collecting~~collect-mode','Checksums…~~checksums'])}</div><div><p class="cap">Archives selected</p>${menu(['#Extract to','This folder~~extract-queue','Desktop~~extract-queue','#Extract with','Unpack and tidy~~extract-queue','Unpack and trash archive~~extract-queue','-','Open in BitSquash~~main-window','Test~~test-archive','Checksums…~~checksums'])}</div><div><p class="cap">Short menu (optional)</p>${menu(['Compress with BitSquash~~queue'])}<br>${menu(['Extract with BitSquash~~extract-queue'])}</div></div></div>`)
@@ -1364,6 +1372,8 @@ window.installBitSquashView = () => {
     window.bitSquashViewCommand = command => {
         const [name, value] = command.split('=');
         if (name === 'binary-sizes') { S.binarySizes = value === 'true'; draw(); }
+        else if (name === 'packages') { S.packages = value === 'true'; draw(); }
+        else if (name === 'quick-clicks') S.quickClicks = value === 'true';
         else if (name === 'zoom-in' || name === 'zoom-out') {
             if (S.view === 'icons') { S.iconSize = Math.max(28, Math.min(144, (S.iconSize||54) + (name === 'zoom-in' ? 12 : -12))); draw(); }
             else document.body.style.zoom = String(Math.max(0.6, Math.min(2, (Number(document.body.style.zoom)||1) + (name === 'zoom-in' ? 0.1 : -0.1))));
@@ -1439,6 +1449,29 @@ window.installBitSquashView = () => {
         // Shift-click would otherwise select the text between the rows.
         if (event.shiftKey && event.target.closest('#list')) event.preventDefault();
     });
+    // With quick clicks on, a click runs the usual action and holding the button opens its menu.
+    const quickActions = {save: 'save', extract: 'extract', view: 'preview-item'};
+    const quickButton = event => S.quickClicks && !S.menu && event.target.closest('[data-act^="menu:"]');
+    let holdTimer = 0, held = false;
+    stage.addEventListener('pointerdown', event => {
+        const button = quickButton(event);
+        const menu = button?.dataset.act.slice(5);
+        held = false;
+        clearTimeout(holdTimer);
+        if (!quickActions[menu]) return;
+        holdTimer = setTimeout(() => { held = true; S.menu = menu; draw(); }, 400);
+    });
+    addEventListener('pointerup', () => clearTimeout(holdTimer));
+    stage.addEventListener('click', event => {
+        const menu = event.target.closest('[data-act^="menu:"]')?.dataset.act.slice(5);
+        if (held) {
+            held = false;
+            event.stopImmediatePropagation();
+        } else if (quickButton(event) && quickActions[menu]) {
+            event.stopImmediatePropagation();
+            action(quickActions[menu]);
+        }
+    }, true);
     stage.addEventListener('dblclick', event => {
         if (event.metaKey || event.shiftKey) return;
         const item = event.target.closest('[data-act^="sel:"]');
@@ -1447,7 +1480,8 @@ window.installBitSquashView = () => {
         const record = archiveRow(path);
         if (!record) return;
         event.preventDefault();
-        if (record.k === 'Folder') { A.tog(path); draw(); }
+        if (isPackage(record)) action('package', path);
+        else if (record.k === 'Folder') { A.tog(path); draw(); }
         else action('activate-entry', path);
     });
     stage.addEventListener('dragstart', event => {
@@ -1524,6 +1558,8 @@ window.installBitSquashView = () => {
             S.flatFolders = data.viewPreferences.flatFolders;
             S.pathBar = data.viewPreferences.pathBar;
             S.binarySizes = data.viewPreferences.binarySizes;
+            S.packages = data.viewPreferences.packages;
+            S.quickClicks = data.viewPreferences.quickClicks;
             preferencesLoaded = true;
         }
         const rows = new Map();
@@ -1617,6 +1653,7 @@ window.installBitSquashPreferences = () => {
         })));
         const identify = element => {
             const type = element.type;
+            if (element.dataset.name) return element.dataset.name;
             const formLabel = element.closest('.f')?.querySelector(':scope > b')?.textContent || '';
             if (type === 'checkbox') {
                 const label = element.closest('label')?.querySelector('span');
@@ -1641,9 +1678,81 @@ window.installBitSquashPreferences = () => {
                 if (Number.isInteger(value) && value >= 0 && value < field.options.length) field.selectedIndex = value;
             } else field.value = value;
         };
+        // Controls of the design that the app does not offer yet. They stay in the design document.
+        const unavailable = {
+            'prefs-general': ['Show all warnings again'],
+            'prefs-save-presets': ['Set…', 'Edit…'],
+            'prefs-filtering': ['Restore defaults'],
+            'prefs-files': ['+', '−'],
+            'prefs-passwords': ['Change master password…', 'word-list', '+', '−'],
+            'prefs-places': ['+', '−'],
+            'prefs-finder': ['button-in-finder-windows', 'always-list-both-kinds-of-preset'],
+            'prefs-advanced': ['detect-encoding-from', 'Reset', 'list-all-shortcuts-in-script-menus', 'show-hidden-files-in-dialogs',
+                'save-button-always-uses-the-default-preset', 'show-real-password-length-in-presets'],
+        };
+        // Pages whose table is only an illustration open the real editor instead.
+        const editors = {
+            'prefs-archive-types': ['Choose Default Archive Types…', 'archive-types'],
+            'prefs-files': ['Edit Double-click Rules…', 'file-rules'],
+            'prefs-places': ['Edit Favorite Folders…', 'favorites'],
+        };
+        const folderKey = 'prefs-finder/folders';
+        const finderFolders = () => [stored[folderKey] || []].flat();
+        const prepare = stage => {
+            const absent = new Set(unavailable[cur.id] || []);
+            for (const field of stage.querySelectorAll('input, select, textarea')) {
+                if (!absent.has(identify(field))) continue;
+                (field.type === 'checkbox' ? field.closest('label') : field.closest('.f') || field).remove();
+            }
+            for (const button of stage.querySelectorAll('button.b')) {
+                if (!absent.has(button.textContent.trim())) continue;
+                const row = button.closest('.f');
+                (row && !row.querySelector('input, select, textarea') ? row : button).remove();
+            }
+            if (editors[cur.id]) {
+                const [title, action] = editors[cur.id];
+                const open = document.createElement('button');
+                open.type = 'button';
+                open.className = 'b';
+                open.textContent = title;
+                open.dataset.native = action;
+                stage.querySelector('.lst')?.replaceWith(open);
+                if (cur.id === 'prefs-archive-types') {
+                    for (const button of stage.querySelectorAll('button.b')) if (/^Claim/.test(button.textContent)) button.remove();
+                }
+            }
+            if (cur.id === 'prefs-passwords') {
+                // The vault always locks when the app quits and when the Mac sleeps.
+                for (const field of stage.querySelectorAll('input[type=checkbox]')) {
+                    if (!/^when-(bitsquash-quits|the-mac-sleeps)/.test(identify(field))) continue;
+                    field.checked = field.disabled = true;
+                }
+                const actions = stage.querySelector('[aria-label="Password actions"]');
+                actions?.replaceChildren(new Option('Actions'), new Option('Manage saved passwords…'));
+            }
+            for (const option of stage.querySelectorAll('[aria-label="Preset actions"] option')) {
+                if (option.text.startsWith('Add to')) option.remove();
+            }
+            if (cur.id === 'prefs-files') {
+                for (const option of stage.querySelectorAll('option')) if (option.text === 'Other…') option.remove();
+            }
+            if (cur.id === 'prefs-finder') {
+                const folders = finderFolders();
+                S.finderFolder = Math.min(S.finderFolder || 0, Math.max(0, folders.length - 1));
+                stage.querySelector('.lst')?.replaceChildren(...folders.map((folder, index) => {
+                    const row = document.createElement('button');
+                    row.type = 'button';
+                    row.textContent = folder;
+                    row.dataset.finderFolder = index;
+                    row.className = index === S.finderFolder ? 'on' : '';
+                    return row;
+                }));
+            }
+        };
         const bind = () => {
             const stage = $('#stage');
             if (!stage) return;
+            prepare(stage);
             const preset = currentPreset();
             const pageKey = cur.id + '/' + (preset ? preset.id + '/' : '');
             if (cur.id === 'filter-editor') {
@@ -1710,7 +1819,8 @@ window.installBitSquashPreferences = () => {
                     }
                     write(key, getValue(field));
                     if (preset && field.tagName === 'SELECT' && field.value === 'Choose folder…') {
-                        bridge.chooseFolder(pageKey + 'chosen-folder', stored[pageKey + 'chosen-folder'] || '');
+                        const target = pageKey + (label.startsWith('move-') ? label + '-folder' : 'chosen-folder');
+                        bridge.chooseFolder(target, stored[target] || '');
                         draw();
                     }
                 });
@@ -1786,7 +1896,16 @@ window.installBitSquashPreferences = () => {
             const button = event.target.closest('button');
             if (!button) return;
             const text = button.getAttribute('aria-label') || button.textContent.trim();
-            const nativeAction =
+            if (button.dataset.finderFolder !== undefined || (cur.id === 'prefs-finder' && ['+', '−'].includes(text))) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                if (text === '+') bridge.addFolder(folderKey);
+                else if (text === '−') write(folderKey, finderFolders().filter((_, index) => index !== S.finderFolder));
+                else S.finderFolder = Number(button.dataset.finderFolder);
+                draw();
+                return;
+            }
+            const nativeAction = button.dataset.native ||
                 cur.id === 'prefs-filtering' && ['Edit…', '+', '−'].includes(text) ? 'filters' :
                 cur.id === 'prefs-files' && ['+', '−'].includes(text) ? 'file-rules' :
                 cur.id === 'prefs-places' && ['+', '−'].includes(text) ? 'favorites' :
@@ -1874,7 +1993,7 @@ window.installBitSquashPreferences = () => {
             const field = Array.from(stage.querySelectorAll('[data-preference-key]'))
                 .find(element => element.dataset.preferenceKey === key);
             if (field) applyValue(field, value);
-            if (key.endsWith('/chosen-folder')) draw();
+            if (key.endsWith('/chosen-folder') || key === folderKey) draw();
         });
         addEventListener('hashchange', () => {
             if (!allowed.has(location.hash.slice(1))) location.hash = 'prefs-general';

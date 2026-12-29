@@ -1,6 +1,6 @@
 #include "ArchiveAccess.h"
 
-#include "Presets.h"
+#include "PresetRules.h"
 #include "engine/ExtractionPath.h"
 #include "engine/ExtractionWriter.h"
 #include "engine/SourceFilter.h"
@@ -17,6 +17,7 @@
 #include <QTemporaryFile>
 
 #include <algorithm>
+#include <sys/resource.h>
 #include <set>
 #include <unordered_set>
 
@@ -49,6 +50,11 @@ Status run(const QString& executable, const QStringList& arguments, const std::s
     }
     QProcess process;
     if (!cwd.isEmpty()) process.setWorkingDirectory(cwd);
+#ifndef Q_OS_WIN
+    if (preference("prefs-advanced", "run-at-low-priority", false).toBool()) {
+        process.setChildProcessModifier([] { setpriority(PRIO_PROCESS, 0, 10); });
+    }
+#endif
     if (!output) process.setStandardOutputFile(QProcess::nullDevice());
     process.start(executable, arguments);
     if (!process.waitForStarted(5000)) return fail(process.errorString());
@@ -352,6 +358,13 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
             return extract(destination, marked);
         }
     }
+    if (!options.renameEntry && isZip() && zipTextEncoding(0) != 0) {
+        const auto listing = entries();
+        if (!listing) return Status::failure(listing.error().code, listing.error().message);
+        auto renamed = options;
+        renamed.renameEntry = archivePathMapping(listing.value(), zipTextEncoding(0), ArchiveRename::Keep);
+        if (renamed.renameEntry) return extract(destination, renamed);
+    }
     if (!options.replaceFolders.empty()) {
         const auto root = fs::canonical(destination);
         QTemporaryDir stage(display(root / ".bitsquash-extract-XXXXXX"));
@@ -505,6 +518,11 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
 Status createArchive(const fs::path& destination, const std::vector<fs::path>& inputs,
                      ArchiveFormat format, const AddOptions& options, ProgressCallback progress,
                      const ArchiveLayout& layout) try {
+    if (const int threads = preference("prefs-advanced", "threads-per-job", 0).toInt(); threads > 0 && options.threads == 0) {
+        auto settings = options;
+        settings.threads = std::min(threads, 64);
+        return createArchive(destination, inputs, format, settings, std::move(progress), layout);
+    }
     const auto extra = QString::fromStdString(options.extraParameters).simplified().split(' ', Qt::SkipEmptyParts);
     if (!extra.isEmpty()) {
         if (format != ArchiveFormat::SevenZip || sevenZipExecutable().isEmpty()) {
@@ -572,6 +590,7 @@ Status createArchive(const fs::path& destination, const std::vector<fs::path>& i
     const auto archive = stage / "archive.7z";
     QStringList flags{"-t7z", "-ms=off", "-snl", "-bso0"};
     if (options.compressionLevel >= 0) flags << QStringLiteral("-mx=%1").arg(options.compressionLevel);
+    if (options.threads > 0 && extra.filter("-mmt").isEmpty()) flags << QStringLiteral("-mmt=%1").arg(options.threads);
     flags << extra;
     if (!options.password.empty()) flags << "-p" << "-mhe=on";
     const EntryList list(namesToAdd);

@@ -38,7 +38,8 @@ NSData* preview(NSURL* file, NSError** error) {
     const auto tarLimit = flag(@"skip-tar-files-over", YES)
         ? MAX(1, [limit respondsToSelector:@selector(longLongValue)] ? [limit longLongValue] : 500) * 1024 * 1024 : 0;
     process.arguments = @[file.pathExtension, flag(@"show-hidden-files", NO) ? @"1" : @"0",
-                          [NSString stringWithFormat:@"%llu", tarLimit]];
+                          [NSString stringWithFormat:@"%llu", tarLimit],
+                          flag(@"open-packages-like-folders", NO) ? @"1" : @"0"];
     auto* output = [NSPipe pipe];
     process.standardOutput = output;
     process.standardError = NSFileHandle.fileHandleWithNullDevice;

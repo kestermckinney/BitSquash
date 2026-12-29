@@ -47,6 +47,7 @@ struct AddOptions {
     bool requireNew = false;
     std::string archiveComment;
     std::string extraParameters;
+    int threads = 0; // 0 lets the compression library decide
     std::uint64_t splitBytes = 0;
     std::function<bool(const ArchiveEntry&)> includeEntry;
     std::function<bool()> shouldCancel;

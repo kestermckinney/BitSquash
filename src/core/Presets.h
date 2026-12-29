@@ -45,6 +45,7 @@ inline QVariant presetDefault(const QString& kind, int templateIndex, const QStr
     if (key == "make-an-extra-folder") return pick({1, 1, 0, 0});
     if (key == "move-archive-to") return pick({0, 1, 0, 0});
     if (key == "leave-out") return 1;
+    if (key == "open-files") return templateIndex == 2;
     if (key == "show-files-in-finder" || key == "close-the-archive-window") return true;
     return {};
 }

@@ -68,7 +68,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     auto* form = new QFormLayout(content);
     const auto sourceFolder = QFileInfo(inputs.constFirst()).absolutePath();
     const auto sourceName = !archiveName.isEmpty() ? archiveName : inputs.size() == 1
-        ? QFileInfo(inputs.constFirst()).completeBaseName() : QDialog::tr("Archive");
+        ? suggestedArchiveName(inputs.constFirst()) : QDialog::tr("Archive");
     const auto available = presets("save");
     auto* choosePreset = new QComboBox(&dialog);
     choosePreset->addItem(QDialog::tr("Custom"));
@@ -135,8 +135,10 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     form->addRow(newestDate);
     auto* perItem = new QCheckBox(QDialog::tr("Create one archive per input"), &dialog);
     form->addRow(perItem);
-    auto* moveOriginals = new QCheckBox(QDialog::tr("Move originals to a folder after saving"), &dialog);
-    form->addRow(moveOriginals);
+    auto* moveOriginals = new QComboBox(&dialog);
+    moveOriginals->addItems({QDialog::tr("Leave in Place"), QDialog::tr("Move to Trash"), QDialog::tr("Move to Folder…")});
+    form->addRow(QDialog::tr("Originals after saving"), moveOriginals);
+    QString originalsFolder;
     auto* closeWhenDone = new QCheckBox(QDialog::tr("Close the window when done"), &dialog);
     form->addRow(closeWhenDone);
     auto* destination = new QLineEdit(&dialog);
@@ -239,6 +241,8 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         newestDate->setChecked(value("date-the-archive-like-its-newest-file", false).toBool());
         closeWhenDone->setChecked(value("close-the-window-when-done", false).toBool());
         comment->setPlainText(value("archive-comment").toString());
+        moveOriginals->setCurrentIndex(std::clamp(value("move-originals-to", 0).toInt(), 0, 2));
+        originalsFolder = value("move-originals-to-folder").toString();
         split->setValue(value("split-into-parts-of").toInt());
         unit->setCurrentIndex(std::clamp(value("unit", 1).toInt(), 0, 2));
         completion.setAction(value("completion-action", 0).toInt(), value("completion-argument").toString());
@@ -285,6 +289,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             {"leave-out-the-root-folder-if-there-is-only-one", omitRoot->isChecked()},
             {"follow-gitignore-files", gitIgnore->isChecked()},
             {"completion-action", completion.action().type}, {"completion-argument", completion.action().argument},
+            {"move-originals-to", moveOriginals->currentIndex()}, {"move-originals-to-folder", originalsFolder},
             {"remove-mac-only-files", macFiles->isChecked()}, {"archive-comment", comment->toPlainText()},
             {"date-the-archive-like-its-newest-file", newestDate->isChecked()},
             {"close-the-window-when-done", closeWhenDone->isChecked()}});
@@ -322,8 +327,9 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     result.format = formats[format->currentIndex()].format;
     result.suffix = QLatin1String(formats[format->currentIndex()].suffix);
     result.onePerItem = perItem->isChecked();
-    if (moveOriginals->isChecked()) {
-        const auto folder = QFileDialog::getExistingDirectory(parent, QDialog::tr("Move Originals To"));
+    result.trashOriginals = moveOriginals->currentIndex() == 1;
+    if (moveOriginals->currentIndex() == 2) {
+        const auto folder = QFileInfo(originalsFolder).isDir() ? originalsFolder : QFileDialog::getExistingDirectory(parent, QDialog::tr("Move Originals To"));
         if (folder.isEmpty()) return std::nullopt;
         result.moveOriginalsTo = folder;
     }

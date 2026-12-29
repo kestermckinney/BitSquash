@@ -51,6 +51,14 @@ void PreferencesBridge::chooseFolder(const QString& key, const QString& current)
     if (!folder.isEmpty()) setValue(key, folder);
 }
 
+void PreferencesBridge::addFolder(const QString& key) {
+    if (!validKey(key)) return;
+    const auto folder = QFileDialog::getExistingDirectory(dialogParent(this), tr("Choose Folder"));
+    if (folder.isEmpty()) return;
+    auto folders = QSettings().value(QLatin1String(groupName) + '/' + key).toStringList();
+    if (!folders.contains(folder)) setValue(key, folders << folder);
+}
+
 void PreferencesBridge::runAction(const QString& action) {
     if (action == "archive-types" || action == "vault" || action == "lock-vault" ||
         action == "filters" || action == "extensions" || action == "favorites" || action == "file-rules") emit requested(action);

@@ -231,7 +231,7 @@ struct TemporaryOutput {
     }
 };
 
-Status configureWriter(archive* stream, ArchiveFormat format) {
+Status configureWriter(archive* stream, ArchiveFormat format, int threads) {
     int result = ARCHIVE_OK;
     switch (format) {
     case ArchiveFormat::SevenZip: result = archive_write_set_format_7zip(stream); break;
@@ -248,7 +248,11 @@ Status configureWriter(archive* stream, ArchiveFormat format) {
     case ArchiveFormat::TarZstd: result = archive_write_add_filter_zstd(stream); break;
     default: break;
     }
-    return result == ARCHIVE_OK ? Status::ok() : failed(stream, "Cannot configure compression");
+    if (result != ARCHIVE_OK) return failed(stream, "Cannot configure compression");
+    const char* filter = format == ArchiveFormat::TarXz ? "xz" : format == ArchiveFormat::TarZstd ? "zstd" : nullptr;
+    // A library built without threads reports a warning and compresses normally.
+    if (filter && threads > 0) archive_write_set_filter_option(stream, filter, "threads", std::to_string(threads).c_str());
+    return Status::ok();
 }
 
 Status writeEntry(archive* stream, const fs::path& source, const fs::path& name, SourceLink link,
@@ -949,7 +953,7 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
     if (fd.value < 0) return Status::failure(1, "Cannot create output file in " + output.parent_path().string());
     TemporaryOutput temporary{pattern};
     Writer stream(archive_write_new(), archive_write_free);
-    auto status = configureWriter(stream.get(), format);
+    auto status = configureWriter(stream.get(), format, options.threads);
     if (!status) return status;
     const int opened = format == ArchiveFormat::TarBrotli
         ? openBrotliWriter(stream.get(), fd.value) : archive_write_open_fd(stream.get(), fd.value);

@@ -836,6 +836,8 @@ void MainWindow::previewEntry(bool external, bool checksum) {
         } else {
             auto* text = new QPlainTextEdit(dialog);
             text->setReadOnly(true);
+            if (preference("prefs-files", "font", 0).toInt() == 0) text->setFont(QFont("Menlo", 12));
+            else text->setFont(QFont(text->font().family(), 13));
             text->setLineWrapMode(preference("prefs-files", "wrap-long-lines", true).toBool()
                                       ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
             QFile file(path);
@@ -1079,7 +1081,16 @@ void MainWindow::collectClipboard() {
 
 void MainWindow::openWithAction(const QString& action, const QStringList& paths) {
     if (paths.isEmpty()) return;
-    if (action == "open") {
+    if (action == "document") {
+        // Holding Control and Command does the opposite of the setting for one archive.
+        const bool opposite = QGuiApplication::queryKeyboardModifiers() == (Qt::ControlModifier | Qt::MetaModifier);
+        const bool extracting = preference("prefs-general", "extract-at-once-when-opened-from-finder", false).toBool() != opposite;
+        const auto available = presets("extract");
+        const auto id = preference("preset-library", presetTab("extract") + "-default", "builtin-0").toString();
+        const auto preset = std::ranges::find(available, id, &Preset::id);
+        if (extracting && preset != available.end()) queueExtraction(*preset, paths, this);
+        else openArchive(paths.constFirst());
+    } else if (action == "open") {
         openArchive(paths.constFirst());
     } else if (action == "compress") {
         if (!busy_) createArchive(paths);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Presets.h"
+
 #include <atomic>
 #include "core/ArchiveJob.h"
 #include "platform/PasswordVault.h"
@@ -35,6 +37,8 @@ public:
     MainWindow();
     void openArchive(const QString& path, const std::string& password = {});
     void openWithAction(const QString& action, const QStringList& paths);
+
+    bool hasMenuBarIcon() const;
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -101,7 +105,10 @@ private:
     void watchExternalEdit(const QString& path, const QString& entry, bool encrypted);
     void showHash();
     void extractTo(const QString& destination, ExtractOptions settings, bool showFiles = false, bool remember = false,
-                   CompletionAction completion = {}, int archiveDisposition = 0, const QString& archiveFolder = {}, bool closeWhenDone = false);
+                   CompletionAction completion = {}, int archiveDisposition = 0, const QString& archiveFolder = {}, bool closeWhenDone = false,
+                   bool openFiles = false);
+    void queueExtraction(const Preset& preset, const QStringList& paths, QWidget* parent);
+    void cleanTranscripts();
     void extractPreset(const QString& directory);
     QString dataPath() const;
     void addRecent(const QString& path);

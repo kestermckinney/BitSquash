@@ -8,6 +8,7 @@
 #include "platform/DesktopServices.h"
 
 #include "core/ArchiveAccess.h"
+#include "core/PresetRules.h"
 
 #include <QAction>
 #include <QApplication>
@@ -17,6 +18,7 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -65,8 +67,29 @@ Status fromError(const Error& error) {
     return Status::failure(error.code, error.message);
 }
 
-void moveSavedInputs(QWidget* parent, const QStringList& inputs, const QString& output, const QString& destination) {
-    if (destination.isEmpty()) return;
+// Today and yesterday by name, or an empty string for older dates and when the setting is off.
+QString relativeDate(const QDateTime& time, const QLocale& locale) {
+    if (!preference("prefs-advanced", "say-today-and-yesterday", true).toBool()) return {};
+    const auto days = time.date().daysTo(QDate::currentDate());
+    if (days != 0 && days != 1) return {};
+    return (days == 0 ? QObject::tr("Today, %1") : QObject::tr("Yesterday, %1")).arg(locale.toString(time.time(), QLocale::ShortFormat));
+}
+
+void openResults(const QString& folder, const QStringList& names) {
+    constexpr qsizetype limit = 5;
+    // Opening dozens of windows helps nobody, so show the folder instead.
+    if (names.size() > limit) {
+        revealInFileManager(folder);
+        return;
+    }
+    for (const auto& name : names) {
+        const auto path = QDir(folder).filePath(name);
+        if (QFileInfo::exists(path)) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    }
+}
+
+void moveSavedInputs(QWidget* parent, const QStringList& inputs, const QString& output, const QString& destination, bool trash) {
+    if (destination.isEmpty() && !trash) return;
     const auto resolvedOutput = QFileInfo(output).canonicalFilePath();
     if (resolvedOutput.isEmpty()) return;
     QStringList failed;
@@ -74,6 +97,13 @@ void moveSavedInputs(QWidget* parent, const QStringList& inputs, const QString& 
         const QFileInfo source(input);
         const auto canonical = source.canonicalFilePath();
         const auto target = QDir(destination).filePath(source.fileName());
+        if (trash) {
+            // Never discard a folder that holds the new archive.
+            QFile original(input);
+            if (canonical == resolvedOutput || (source.isDir() && resolvedOutput.startsWith(canonical + '/')) ||
+                !original.moveToTrash()) failed << source.fileName();
+            continue;
+        }
         if (canonical == resolvedOutput || (source.isDir() && resolvedOutput.startsWith(canonical + '/')) ||
             (QFileInfo::exists(target) || QFileInfo(target).isSymLink()) || !QDir().rename(input, target)) {
             failed << source.fileName();
@@ -170,6 +200,9 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
             requestThumbnails(path);
         } else if (action == "drag-entry") {
             dragEntry(path);
+        } else if (action == "package") {
+            statusBar()->showMessage(tr("Extract %1 to use it, or turn on “Open packages like folders” in Settings to look inside.")
+                                         .arg(QFileInfo(path).fileName()), 6000);
         } else if (action == "activate-entry") {
             activateEntry(path);
         } else {
@@ -201,6 +234,7 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
         }
     });
     updateMenuBarIcon();
+    cleanTranscripts();
     const auto lastCheck = QSettings().value("updates/lastCheck").toDateTime();
     if (preference("prefs-general", "check-automatically", true).toBool() &&
         (!lastCheck.isValid() || lastCheck.secsTo(QDateTime::currentDateTimeUtc()) > 86400)) {
@@ -400,7 +434,9 @@ void MainWindow::loadArchive(const QString& absolute, const QString& source, boo
                 const auto cached = dates.constFind(entry.modified);
                 if (cached != dates.cend()) time = cached.value();
                 else {
-                    time = locale.toString(QDateTime::fromSecsSinceEpoch(entry.modified), QLocale::ShortFormat);
+                    const auto modified = QDateTime::fromSecsSinceEpoch(entry.modified);
+                    time = relativeDate(modified, locale);
+                    if (time.isEmpty()) time = locale.toString(modified, QLocale::ShortFormat);
                     if (dates.size() < 4096) dates.insert(entry.modified, time);
                 }
             }
@@ -615,7 +651,7 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
             }
             const auto output = QFileInfo(targets.constFirst()).absolutePath();
             request.completion.run(this, output);
-            moveSavedInputs(this, inputs, output, request.moveOriginalsTo);
+            moveSavedInputs(this, inputs, output, request.moveOriginalsTo, request.trashOriginals);
             revealInFileManager(request.options.splitBytes ? targets.constFirst() + ".001" : targets.constFirst());
             if (request.closeWhenDone) close();
         });
@@ -626,12 +662,12 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
         return bs::createArchive(request.path.toStdString(), sources, request.format,
                                  request.options, std::move(progress), request.layout);
     }, [this, destination, saved = inputs, format = request->format, split = request->options.splitBytes > 0,
-        completion = request->completion, moveTo = request->moveOriginalsTo, closeWhenDone = request->closeWhenDone,
+        completion = request->completion, moveTo = request->moveOriginalsTo, trash = request->trashOriginals, closeWhenDone = request->closeWhenDone,
         createdPassword = request->options.password, secret = request->rememberPassword ? request->options.password : std::string{}] {
         for (const auto& file : saved) collectedPaths_.removeAll(file);
         rememberPassword(split ? destination + ".001" : destination, secret);
         completion.run(this, split ? destination + ".001" : destination);
-        moveSavedInputs(this, saved, split ? destination + ".001" : destination, moveTo);
+        moveSavedInputs(this, saved, split ? destination + ".001" : destination, moveTo, trash);
         if (closeWhenDone) {
             revealInFileManager(split ? destination + ".001" : destination);
             close();
@@ -653,11 +689,12 @@ void MainWindow::extractArchive(const QString& presetId) {
         return;
     }
     extractTo(request->destination, std::move(request->options), request->showFiles, remember, request->completion,
-              request->archiveDisposition, request->archiveFolder, request->closeWhenDone);
+              request->archiveDisposition, request->archiveFolder, request->closeWhenDone, request->openFiles);
 }
 
 void MainWindow::extractTo(const QString& destination, ExtractOptions settings, bool showFiles, bool remember,
-                           CompletionAction completion, int archiveDisposition, const QString& archiveFolder, bool closeWhenDone) {
+                           CompletionAction completion, int archiveDisposition, const QString& archiveFolder, bool closeWhenDone, bool openFiles) {
+    const auto results = openFiles ? extractionRoots(archiveEntries_, settings, 6) : QStringList();
     auto incomplete = std::make_shared<bool>(false);
     settings.shouldCancel = cancellableJob();
     startJob(tr("Extracting archive"),
@@ -668,9 +705,10 @@ void MainWindow::extractTo(const QString& destination, ExtractOptions settings, 
         const auto status = archive.value().extract(destination.toStdString(), settings);
         *incomplete = !status.warning.empty();
         return status;
-    }, [this, destination, showFiles, completion, incomplete, disposition = archiveDisposition, archiveFolder, closeWhenDone, secret = remember ? settings.password : std::string{}] {
+    }, [this, destination, showFiles, results, completion, incomplete, disposition = archiveDisposition, archiveFolder, closeWhenDone, secret = remember ? settings.password : std::string{}] {
         rememberPassword(archivePath_, secret);
         if (showFiles && completion.type != CompletionAction::Reveal) revealInFileManager(destination);
+        openResults(destination, results);
         completion.run(this, destination);
         statusBar()->showMessage(tr("Extracted to %1").arg(QDir::toNativeSeparators(destination)));
         // Keep the archive when some links were left out of the extracted copy.
@@ -765,7 +803,8 @@ void MainWindow::dropEvent(QDropEvent* event) {
     const QStringList archiveSuffixes = {"zip", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
         "xz", "txz", "z", "tz", "zst", "tzst", "br", "tbr", "cpio", "cpgz", "xar", "iso", "dmg", "cab", "lha", "001",
         "lzh", "deb", "epub", "jar", "war", "ear", "cbz", "rar", "cbr"};
-    if (inputs.size() == 1 && first.isFile() && archiveSuffixes.contains(first.suffix().toLower())) {
+    if (inputs.size() == 1 && first.isFile() && archiveSuffixes.contains(first.suffix().toLower()) &&
+        opensAsArchive(inputs.constFirst())) {
         openArchive(first.absoluteFilePath());
     } else if (!archivePath_.isEmpty() && (zip_ || editableSevenZip_)) {
         addFiles(inputs);

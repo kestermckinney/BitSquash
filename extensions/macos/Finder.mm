@@ -22,10 +22,18 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
 
 @implementation BSFinder
 
-- (instancetype)init {
-    self = [super init];
-    if (!self) return nil;
+- (void)loadFolders {
     auto* directories = [NSMutableSet<NSURL*> set];
+    if (finderSetting(@"only-work-in-these-folders", NO)) {
+        id chosen = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-finder/folders")));
+        // QSettings stores a list with one item as a plain string.
+        if ([chosen isKindOfClass:NSString.class]) chosen = @[chosen];
+        for (id path in [chosen isKindOfClass:NSArray.class] ? chosen : @[]) {
+            if ([path isKindOfClass:NSString.class]) [directories addObject:[NSURL fileURLWithPath:path isDirectory:YES]];
+        }
+        FIFinderSyncController.defaultController.directoryURLs = directories;
+        return;
+    }
     const auto* user = getpwuid(getuid());
     if (user && user->pw_dir) {
         NSURL* home = [NSURL fileURLWithFileSystemRepresentation:user->pw_dir isDirectory:YES relativeToURL:nil];
@@ -44,8 +52,18 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
         }
     }
     if (defaults) CFRelease(defaults);
+    FIFinderSyncController.defaultController.directoryURLs = directories;
+}
+
+- (void)settingsChanged:(NSNotification*)notice {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self loadFolders]; });
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    [self loadFolders];
     auto* controller = FIFinderSyncController.defaultController;
-    controller.directoryURLs = directories;
     self.visibleFiles = [NSMutableDictionary dictionary];
     self.activeJobs = [NSMutableDictionary dictionary];
     self.updates = [NSMutableDictionary dictionary];
@@ -72,6 +90,8 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
         }];
         [controller setBadgeImage:image label:label forBadgeIdentifier:identifier];
     }
+    [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged:)
+        name:bs::finderSettingsNotification object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(receiveProgress:)
         name:bs::finderProgressNotification object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     return self;
@@ -178,8 +198,19 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
     const BOOL extras = !onlyDefault && finderSetting(@"extra-actions-open-test-collect-checksums", YES);
     auto* archives = [NSSet setWithArray:@[@"zip", @"7z", @"rar", @"tar", @"gz", @"tgz", @"bz2", @"xz",
         @"tbz", @"txz", @"zst", @"xar", @"iso", @"cbz", @"cbr", @"001"]];
+    id excluded = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-archive-types/never-treat-these-as-archives")));
+    auto* never = [NSMutableSet<NSString*> set];
+    if ([excluded isKindOfClass:NSString.class]) {
+        for (NSString* part in [[excluded lowercaseString] componentsSeparatedByCharactersInSet:
+                [NSCharacterSet characterSetWithCharactersInString:@",; "]]) {
+            [never addObject:[part stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]]];
+        }
+    }
     BOOL isArchive = YES;
-    for (NSURL* url in selected) isArchive &= [archives containsObject:url.pathExtension.lowercaseString];
+    for (NSURL* url in selected) {
+        NSString* extension = url.pathExtension.lowercaseString;
+        isArchive &= [archives containsObject:extension] && ![never containsObject:extension];
+    }
     if (isArchive) {
         if (extras) [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
         [self addAction:@"Extract…" selector:@selector(extractArchives:) toMenu:menu];
@@ -193,7 +224,9 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
 }
 
 - (void)addAction:(NSString*)title selector:(SEL)selector toMenu:(NSMenu*)menu {
-    [menu addItemWithTitle:title action:selector keyEquivalent:@""].target = self;
+    auto* item = [menu addItemWithTitle:title action:selector keyEquivalent:@""];
+    item.target = self;
+    if (finderSetting(@"icon-beside-the-menu", YES)) item.image = [self toolbarItemImage];
 }
 
 // Finder proxies menu items across processes and can omit representedObject.

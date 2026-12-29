@@ -18,7 +18,10 @@ public:
 
     void showWindow(bs::MainWindow& window) {
         window_ = &window;
-        window_->show();
+        // Without the window there must be another way to reach the app.
+        const bool reachable = window_->hasMenuBarIcon() || bs::preference("prefs-general", "open-the-drop-bar", false).toBool();
+        if (!reachable || bs::preference("prefs-general", "open-an-empty-archive-window", true).toBool()) window_->show();
+        else if (window_->hasMenuBarIcon()) bs::setDockIconVisible(false);
         for (const auto& request : std::exchange(pending_, {})) {
             QTimer::singleShot(0, this, [this, request] { open(request.first, request.second); });
         }
@@ -43,7 +46,7 @@ protected:
             }
             open(url.host(), files);
         } else {
-            open("open", {url.isLocalFile() ? url.toLocalFile() : request->file()});
+            open("document", {url.isLocalFile() ? url.toLocalFile() : request->file()});
         }
         return true;
     }
@@ -83,6 +86,7 @@ int main(int argc, char* argv[]) {
     bs::MainWindow window;
     app.showWindow(window);
     if (app.arguments().size() > 1) {
+        window.show();
         window.openArchive(app.arguments().at(1));
     }
     return app.exec();

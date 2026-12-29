@@ -58,6 +58,15 @@ void MainWindow::appendTranscript(const QString& message, const QString& path) {
     }
 }
 
+void MainWindow::cleanTranscripts() {
+    const int days = retentionDays();
+    if (days == 0) return;
+    const auto boundary = QDateTime::currentDateTime().addDays(-days);
+    for (const auto& log : QDir(logFolder()).entryInfoList({"*.log"}, QDir::Files | QDir::NoSymLinks)) {
+        if (log.lastModified() < boundary) QFile::remove(log.absoluteFilePath());
+    }
+}
+
 void MainWindow::showTranscript() {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);

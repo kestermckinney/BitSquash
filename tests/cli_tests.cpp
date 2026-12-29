@@ -105,6 +105,32 @@ private slots:
         QCOMPARE(run({"test", path("broken.zip")}).code, 1);
     }
 
+    void quickLookGroupsPackages() {
+#ifndef Q_OS_MACOS
+        QSKIP("The preview helper needs macOS");
+#endif
+        QVERIFY(write(path("bundle/Tool.app/Contents/tool"), "12345"));
+        QVERIFY(write(path("bundle/Tool.app/icon"), "123"));
+        QVERIFY(write(path("bundle/notes.txt"), "1"));
+        QCOMPARE(run({"compress", path("bundle"), "--out", path("bundle.zip")}).code, 0);
+        const auto preview = [this](const QString& open) {
+            QProcess process;
+            process.setStandardInputFile(path("bundle.zip"));
+            process.start(QDir(QCoreApplication::applicationDirPath()).filePath("bitsquash-preview"), {"zip", "0", "0", open});
+            process.waitForFinished();
+            QMap<QString, int> sizes;
+            const auto listing = QJsonDocument::fromJson(process.readAllStandardOutput()).object();
+            for (const auto& entry : listing.value("entries").toArray()) {
+                sizes.insert(entry.toObject().value("path").toString(), entry.toObject().value("size").toInt());
+            }
+            return sizes;
+        };
+        const auto grouped = preview("0");
+        QCOMPARE(grouped.keys(), (QStringList{"bundle", "bundle/Tool.app", "bundle/notes.txt"}));
+        QCOMPARE(grouped.value("bundle/Tool.app"), 8);
+        QVERIFY(preview("1").contains("bundle/Tool.app/Contents/tool"));
+    }
+
     void readsPasswordFromInput() {
         QCOMPARE(run({"compress", path("other.txt"), "--out", path("locked.zip"), "--password-stdin"}, "secret\n").code, 0);
         QCOMPARE(run({"test", path("locked.zip"), "--password-stdin"}, "wrong\n").code, 1);

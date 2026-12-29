@@ -224,21 +224,57 @@ void applyExtractFilter(const SavedFilter& filter, const QString& wildcard, Extr
     };
 }
 
-QString extraFolderName(int mode, const QString& archivePath, const std::vector<ArchiveEntry>& entries,
-                        const ExtractOptions& options) {
-    if (mode <= 0) return {};
-    QSet<QString> roots;
+QStringList extractionRoots(const std::vector<ArchiveEntry>& entries, const ExtractOptions& options, int limit) {
+    QStringList roots;
+    QSet<QString> seen;
     for (const auto& entry : entries) {
-        if (mode == 2 || roots.size() > 1) break;
+        if (limit > 0 && roots.size() >= limit) break;
         if (!options.onlyPaths.empty() && !std::ranges::any_of(options.onlyPaths, [&](const auto& path) {
             return entry.path == path || entry.path.starts_with(path + '/');
         })) continue;
         if (options.includeEntry && !options.includeEntry(entry)) continue;
         if (entry.isDirectory && !options.keepDirectoryStructure) continue;
         const auto path = QString::fromStdString(options.renameEntry ? options.renameEntry(entry.path) : entry.path);
-        roots.insert(options.keepDirectoryStructure ? path.section('/', 0, 0) : QFileInfo(path).fileName());
+        const auto root = options.keepDirectoryStructure ? path.section('/', 0, 0) : QFileInfo(path).fileName();
+        if (seen.contains(root)) continue;
+        seen.insert(root);
+        roots << root;
     }
-    if (mode == 1 && roots.size() <= 1) return {};
+    return roots;
+}
+
+QString suggestedArchiveName(const QString& input) {
+    const QFileInfo file(input);
+    // A folder has no extension, even when its name contains a dot.
+    auto name = !file.isDir() && preference("prefs-advanced", "drop-the-extension", true).toBool()
+        ? file.completeBaseName() : file.fileName();
+    if (preference("prefs-advanced", "drop-numbers-at-the-end-of-names", false).toBool()) {
+        static const QRegularExpression number(QStringLiteral(R"([\s_-]*(?:\(\d+\)|\d+)(?=(?:\.[^.\s]*)?$))"));
+        const auto shorter = QString(name).remove(number);
+        if (!shorter.isEmpty() && !shorter.startsWith('.')) name = shorter;
+    }
+    return name.isEmpty() ? file.fileName() : name;
+}
+
+bool opensAsArchive(const QString& path) {
+    static const QRegularExpression separators(QStringLiteral("[,;\\s]+"));
+    auto excluded = preference("prefs-archive-types", "never-treat-these-as-archives",
+                               "docx, xlsx, pptx, pages, numbers, key, pdf").toString().toLower().split(separators, Qt::SkipEmptyParts);
+    for (auto& extension : excluded) if (extension.startsWith('.')) extension.remove(0, 1);
+    return !excluded.contains(QFileInfo(path).suffix().toLower());
+}
+
+int zipTextEncoding(int chosen) {
+    if (chosen > 0) return chosen;
+    // The first choice is the ZIP standard, which is also what automatic detection falls back to.
+    const auto fallback = preference("prefs-advanced", "old-zip-text", 0).toInt();
+    return fallback == 1 || fallback == 2 ? fallback + 1 : 0;
+}
+
+QString extraFolderName(int mode, const QString& archivePath, const std::vector<ArchiveEntry>& entries,
+                        const ExtractOptions& options) {
+    if (mode <= 0) return {};
+    if (mode == 1 && extractionRoots(entries, options, 2).size() <= 1) return {};
     const QFileInfo archive(archivePath);
     const auto base = archive.completeBaseName();
     return base.isEmpty() || base == "." || base == ".." ? archive.fileName() + ".contents" : base;

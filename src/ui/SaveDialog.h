@@ -21,6 +21,7 @@ struct SaveRequest {
     bool rememberPassword = false;
     bool onePerItem = false;
     QString moveOriginalsTo;
+    bool trashOriginals = false;
     CompletionAction completion;
 };
 

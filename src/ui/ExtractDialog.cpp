@@ -277,6 +277,8 @@ std::optional<ExtractionRequest> chooseExtraction(
     form->addRow(flat);
     form->addRow(skip);
     form->addRow(reveal);
+    auto* openFiles = new QCheckBox(QDialog::tr("Open the results"), &dialog);
+    form->addRow(openFiles);
     auto* closeArchive = new QCheckBox(QDialog::tr("Close the archive tab when done"), &dialog);
     form->addRow(closeArchive);
     CompletionControl completion(form);
@@ -285,6 +287,7 @@ std::optional<ExtractionRequest> chooseExtraction(
     form->addRow(QDialog::tr("After Extracting"), sourceAction);
     const bool singleVolume = !QRegularExpression(QStringLiteral(R"(\.[0-9]{3}$)")).match(archivePath).hasMatch();
     sourceAction->setEnabled(singleVolume);
+    QString sourceActionFolder;
 
 
     QObject::connect(choosePreset, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
@@ -306,6 +309,8 @@ std::optional<ExtractionRequest> chooseExtraction(
         folderCollision->setCurrentIndex(std::clamp(folderRule, 0, 5));
         if (singleVolume) sourceAction->setCurrentIndex(std::clamp(value("move-archive-to").toInt(), 0, 2));
         reveal->setChecked(value("show-files-in-finder").toBool());
+        openFiles->setChecked(value("open-files").toBool());
+        sourceActionFolder = value("move-archive-to-folder").toString();
         wrap->setCurrentIndex(std::clamp(value("make-an-extra-folder").toInt(), 0, 2));
         closeArchive->setChecked(value("close-the-archive-window").toBool());
         encoding->setCurrentIndex(std::clamp(value("windows-zip-text", 0).toInt(), 0, 5));
@@ -336,7 +341,8 @@ std::optional<ExtractionRequest> chooseExtraction(
             {"pattern", exclude->text()}, {"extract-flat", flat->isChecked()},
             {"skip-empty-folders", skip->isChecked()}, {"files", collision->currentIndex()},
             {"folders", folderCollision->currentIndex()},
-            {"move-archive-to", sourceAction->currentIndex()},
+            {"move-archive-to", sourceAction->currentIndex()}, {"move-archive-to-folder", sourceActionFolder},
+            {"open-files", openFiles->isChecked()},
             {"filter-id", filter->currentData().toString()}, {"leave-out", filter->currentIndex()},
             {"completion-action", completion.action().type}, {"completion-argument", completion.action().argument},
             {"show-files-in-finder", reveal->isChecked()}, {"rename-items", rename->currentIndex()},
@@ -352,11 +358,12 @@ std::optional<ExtractionRequest> chooseExtraction(
     ExtractionRequest result;
     result.destination = destination->text().trimmed();
     result.showFiles = reveal->isChecked();
+    result.openFiles = openFiles->isChecked();
     result.closeWhenDone = closeArchive->isChecked();
     result.completion = completion.action();
     result.archiveDisposition = sourceAction->currentIndex();
     if (result.archiveDisposition == 2) {
-        result.archiveFolder = QFileDialog::getExistingDirectory(parent, QDialog::tr("Move Archive To"), sourceDirectory);
+        result.archiveFolder = QFileInfo(sourceActionFolder).isDir() ? sourceActionFolder : QFileDialog::getExistingDirectory(parent, QDialog::tr("Move Archive To"), sourceDirectory);
         if (result.archiveFolder.isEmpty()) return std::nullopt;
     }
 
@@ -371,7 +378,7 @@ std::optional<ExtractionRequest> chooseExtraction(
     const auto wildcard = exclude->text().trimmed();
     const auto filterIndex = filter->currentIndex();
     applyExtractFilter(filterIndex > 0 ? filters[filterIndex - 1] : SavedFilter{}, wildcard, options);
-    options.renameEntry = archivePathMapping(entries, encoding->currentIndex(),
+    options.renameEntry = archivePathMapping(entries, zipTextEncoding(encoding->currentIndex()),
                                              static_cast<ArchiveRename>(rename->currentIndex()));
     const auto extraFolder = extraFolderName(wrap->currentIndex(), archivePath, entries, options);
     if (!extraFolder.isEmpty()) {

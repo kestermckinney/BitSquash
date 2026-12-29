@@ -27,4 +27,9 @@ struct ArchiveEntry {
     bool isHidden() const;
 };
 
+// True for folders that Finder shows as one item, such as apps.
+bool isPackageName(const std::string& name);
+// The outermost package that contains the entry or is the entry itself, or an empty string.
+std::string enclosingPackage(const std::string& path);
+
 } // namespace bs

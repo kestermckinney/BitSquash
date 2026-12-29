@@ -392,8 +392,9 @@ int cmdExtract(const Args& args) {
     opts.overwrite = !args.noOverwrite;
     opts.skipEmptyDirectories |= args.skipEmpty;
     opts.keepDirectoryStructure = !args.flat;
-    if (args.zipEncoding || args.extractRename != ArchiveRename::Keep) {
-        opts.renameEntry = archivePathMapping(entries.value(), args.zipEncoding, args.extractRename);
+    const int encoding = archive.value().isZip() ? zipTextEncoding(args.zipEncoding) : 0;
+    if (encoding || args.extractRename != ArchiveRename::Keep) {
+        opts.renameEntry = archivePathMapping(entries.value(), encoding, args.extractRename);
     }
     auto destination = args.to;
     const auto source = QString::fromStdString(args.positionals[0]);

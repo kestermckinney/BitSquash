@@ -1,6 +1,7 @@
 #include "ArchiveScreen.h"
 #include "PreferencesDialog.h"
 #include "Preferences.h"
+#include "platform/DesktopServices.h"
 #include <QFile>
 #include <QWebChannel>
 
@@ -89,6 +90,8 @@ void ArchiveScreen::setArchive(const QJsonObject& archive) {
         {"hidden", settings.value("hidden", false).toBool()},
         {"flatFolders", settings.value("flat-folders", false).toBool()},
         {"pathBar", settings.value("path-bar", true).toBool()},
+        {"packages", preference("prefs-files", "open-packages-like-folders", false).toBool()},
+        {"quickClicks", preference("prefs-advanced", "one-click-runs-save-extract-and-view-hold-for-menu", false).toBool()},
         {"binarySizes", preference("prefs-advanced", "show-sizes-in-kib-mib-and-gib", false).toBool()}
     };
     renderArchive();
@@ -163,6 +166,14 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
         if (key == "prefs-general/quit-when-the-last-window-closes") {
             QApplication::setQuitOnLastWindowClosed(value.toBool());
         }
+        const auto apply = [&](const char* command) {
+            if (auto* browser = parent->findChild<ArchiveScreen*>()) {
+                browser->viewCommand(QLatin1String(command) + (value.toBool() ? "=true" : "=false"));
+            }
+        };
+        if (key == "prefs-files/open-packages-like-folders") apply("packages");
+        if (key == "prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu") apply("quick-clicks");
+        if (key.startsWith("prefs-finder/")) notifyFinderSettings();
         if (key == "prefs-advanced/show-sizes-in-kib-mib-and-gib") {
             if (auto* browser = parent->findChild<ArchiveScreen*>()) {
                 browser->viewCommand(value.toBool() ? "binary-sizes=true" : "binary-sizes=false");

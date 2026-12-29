@@ -1,5 +1,6 @@
 #include "engine/ArchiveReader.h"
 #include "core/ArchiveAccess.h"
+#include "core/ArchiveJob.h"
 #include "core/ArchiveNames.h"
 #include "core/PresetRules.h"
 #include "engine/ExtractionWriter.h"
@@ -7,6 +8,7 @@
 #include "ui/SaveDialog.h"
 #ifdef Q_OS_MACOS
 #include "platform/SharedSettings.h"
+#include <pthread/qos.h>
 #endif
 #include <zip.h>
 #include "core/EditableArchive.h"
@@ -86,6 +88,13 @@ private slots:
     void finderSelectionPrefillsNewArchive();
     void quitOnLastWindowSettingAppliesImmediately();
     void settingsPageShowsStoredValues();
+    void everySettingHasAnEffect();
+    void namingAndEncodingSettings();
+    void packagesStayClosed();
+    void clickRunsActionWhenChosen();
+    void documentsExtractAtOnceWhenChosen();
+    void speedSettingsReachTheJob();
+    void choosesFinderFolders();
     void settingsPageMatchesPresetDefaults_data();
     void settingsPageMatchesPresetDefaults();
     void dialogsFollowBuiltInPresets();
@@ -728,6 +737,215 @@ void UiTests::settingsPageShowsStoredValues() {
     settings.remove("prefs-quick-look");
 }
 
+// Each control in Settings must be listed here together with the code that reads it.
+// Hide a control in installBitSquashPreferences() until it does something.
+void UiTests::everySettingHasAnEffect() {
+    const QMap<QString, QStringList> handled{
+        {"prefs-general", {"open-an-empty-archive-window", "open-the-drop-bar", "quit-when-the-last-window-closes",
+            "show-icon-in-the-menu-bar", "always-use-direct-mode", "extract-at-once-when-opened-from-finder",
+            "mac-only-files-when-adding", "file-edited-in-another-app", "if-a-file-exists", "if-a-folder-exists",
+            "check-automatically", "include-early-versions", "update-feed"}},
+        {"prefs-save-presets", {"use-as-default", "name", "save-to", "format", "encryption", "remove-mac-only-files", "file-name",
+            "compression", "split-into-parts-of", "unit", "extra-parameters", "archive-comment", "completion-action",
+            "completion-argument", "filter", "rename-items", "move-originals-to", "date-the-archive-like-its-newest-file",
+            "close-the-window-when-done", "make-one-archive-per-item-in-the-queue", "leave-out-the-root-folder-if-there-is-only-one"}},
+        {"prefs-extract-presets", {"use-as-default", "name", "extract-to", "make-an-extra-folder", "leave-out", "rename-items",
+            "windows-zip-text", "skip-empty-folders", "extract-flat", "files", "folders", "move-archive-to", "completion-action",
+            "completion-argument", "show-files-in-finder", "open-files", "close-the-archive-window"}},
+        {"prefs-filtering", {}},
+        {"prefs-archive-types", {"never-treat-these-as-archives"}},
+        {"prefs-files", {"font", "wrap-long-lines", "open-packages-like-folders"}},
+        {"prefs-passwords", {"after", "minutes", "when-another-app-is-in-front", "use", "save-every-password-i-type", "style", "words-in-each"}},
+        {"prefs-places", {"offer-the-trash-in-the-move-menu"}},
+        {"prefs-quick-look", {"date-modified", "size", "packed-size", "ratio", "kind", "attributes", "open-packages-like-folders",
+            "show-hidden-files", "skip-tar-files-over", "size-in-mb"}},
+        {"prefs-finder", {"menu-when-i-right-click", "icon-beside-the-menu", "show-progress-on-files", "only-the-default-action",
+            "extra-actions-open-test-collect-checksums", "only-work-in-these-folders"}},
+        {"prefs-advanced", {"jobs-at-once", "threads-per-job", "run-at-low-priority", "log-detail", "delete-old-logs", "temporary-folder",
+            "old-zip-text", "one-click-runs-save-extract-and-view-hold-for-menu", "show-notifications", "open-the-queue-when-a-job-starts",
+            "say-today-and-yesterday", "show-sizes-in-kib-mib-and-gib", "drop-numbers-at-the-end-of-names", "drop-the-extension",
+            "start-the-save-dialog-with-the-default-preset", "do-not-quarantine-extracted-apps"}},
+    };
+    const QMap<QString, QStringList> buttons{
+        {"prefs-save-presets", {"+", "−"}}, {"prefs-extract-presets", {"+", "−"}}, {"prefs-filtering", {"+", "−", "Edit…"}},
+        {"prefs-archive-types", {"Choose Default Archive Types…"}}, {"prefs-files", {"Edit Double-click Rules…"}},
+        {"prefs-places", {"Edit Favorite Folders…", "Restore defaults"}}, {"prefs-finder", {"+", "−"}}, {"prefs-advanced", {"Choose…"}},
+    };
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-general");
+    QVERIFY(view);
+    QStringList problems;
+    for (auto page = handled.begin(); page != handled.end(); ++page) {
+        browserValue(view, QStringLiteral("location.hash = '%1'; true").arg(page.key()));
+        const auto shown = [&] {
+            return QJsonDocument::fromJson(browserValue(view, QStringLiteral(R"JS(JSON.stringify(location.hash !== '#%1' ? {} : {
+                ready: true,
+                keys: [...document.querySelectorAll('#stage [data-preference-key]')].filter(f => !f.disabled).map(f => f.dataset.preferenceKey.split('/').pop()),
+                buttons: [...document.querySelectorAll('#stage button.b')].map(b => b.textContent.trim()),
+                loose: [...document.querySelectorAll('#stage input, #stage select, #stage textarea')].filter(f => !f.dataset.preferenceKey
+                    && !/^(Password|Preset) actions$/.test(f.getAttribute('aria-label') || '')).length}))JS").arg(page.key())).toString().toUtf8()).object();
+        };
+        QTRY_VERIFY(shown().value("ready").toBool());
+        QTest::qWait(50);
+        const auto content = shown();
+        auto keys = content.value("keys").toVariant().toStringList();
+        auto expected = page.value();
+        keys.sort();
+        expected.sort();
+        if (keys != expected) problems << page.key() + "\nshown:    " + keys.join(", ") + "\nexpected: " + expected.join(", ");
+        if (content.value("loose").toInt()) problems << page.key() + " has a control without a key";
+        auto labels = content.value("buttons").toVariant().toStringList();
+        if (labels != buttons.value(page.key())) problems << page.key() + " buttons: " + labels.join(", ");
+    }
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+}
+
+void UiTests::namingAndEncodingSettings() {
+    QTemporaryDir temp;
+    QVERIFY(QDir(temp.path()).mkdir("site v1.2"));
+    QSettings settings;
+    settings.beginGroup("preferences/prefs-advanced");
+    QCOMPARE(bs::suggestedArchiveName("/x/photo 1.jpg"), "photo 1");
+    QCOMPARE(bs::suggestedArchiveName(temp.filePath("site v1.2")), "site v1.2");
+    settings.setValue("drop-numbers-at-the-end-of-names", true);
+    QCOMPARE(bs::suggestedArchiveName("/x/photo 1.jpg"), "photo");
+    QCOMPARE(bs::suggestedArchiveName("/x/report (12).pdf"), "report");
+    QCOMPARE(bs::suggestedArchiveName("/x/2026.txt"), "2026");
+    settings.setValue("drop-the-extension", false);
+    QCOMPARE(bs::suggestedArchiveName("/x/photo 1.jpg"), "photo.jpg");
+    settings.remove("");
+
+    QVERIFY(bs::opensAsArchive("/x/a.zip"));
+    QVERIFY(!bs::opensAsArchive("/x/a.DOCX"));
+    QSettings().setValue("preferences/prefs-archive-types/never-treat-these-as-archives", ".jar; epub");
+    QVERIFY(!bs::opensAsArchive("/x/a.jar"));
+    QVERIFY(!bs::opensAsArchive("/x/a.epub"));
+    QVERIFY(bs::opensAsArchive("/x/a.docx"));
+    QSettings().remove("preferences/prefs-archive-types");
+
+    // An old ZIP stores é as one byte, whose meaning depends on the encoding.
+    const auto path = temp.filePath("old.zip").toStdString();
+    auto* zip = zip_open(path.c_str(), ZIP_CREATE, nullptr);
+    QVERIFY(zip_file_add(zip, "caf\xe9.txt", zip_source_buffer(zip, "x", 1, 0), ZIP_FL_ENC_CP437) >= 0);
+    QCOMPARE(zip_close(zip), 0);
+    settings.setValue("old-zip-text", 1);
+    auto archive = bs::ArchiveAccess::open(path);
+    QVERIFY(archive);
+    const auto result = archive.value().extract(temp.filePath("out").toStdString(), {});
+    settings.remove("");
+    QVERIFY2(result, result.error.message.c_str());
+    QVERIFY(QFileInfo::exists(temp.filePath("out") + QString::fromUtf8("/caf\xc3\xa9.txt")));
+}
+
+void UiTests::packagesStayClosed() {
+    bs::ArchiveScreen screen;
+    screen.show();
+    QJsonArray rows;
+    for (const auto* path : {"Tool.app/Contents/Info.plist", "Tool.app/icon.png", "docs/a.txt"}) {
+        rows.append(QJsonObject{{"p", path}, {"k", "File"}, {"m", "Today, 10:00"}, {"s", 20}, {"c", 10}, {"r", 50}});
+    }
+    screen.setArchive({{"title", "Packages"}, {"entries", rows}});
+    const auto has = [&screen](const QString& selector) {
+        return browserValue(&screen, QStringLiteral("Boolean(document.querySelector('%1'))").arg(selector)).toBool();
+    };
+    QTRY_VERIFY(has("#list [data-act=\"sel:Tool.app\"]"));
+    QVERIFY(has("[data-act=\"tog:docs\"]"));
+    QVERIFY(!has("[data-act=\"tog:Tool.app\"]"));
+    // Searching must not reveal the contents either.
+    screen.viewCommand("packages=true");
+    QTRY_VERIFY(has("[data-act=\"tog:Tool.app\"]"));
+    browserValue(&screen, "document.querySelector('[data-act=\"tog:Tool.app\"]').click(); true");
+    QTRY_VERIFY(has("[data-act=\"sel:Tool.app/icon.png\"]"));
+    screen.viewCommand("packages=false");
+    QTRY_VERIFY(!has("[data-act=\"sel:Tool.app/icon.png\"]"));
+}
+
+void UiTests::clickRunsActionWhenChosen() {
+    bs::ArchiveScreen screen;
+    screen.show();
+    QSignalSpy actions(&screen, &bs::ArchiveScreen::archiveAction);
+    screen.setArchive({{"title", "Quick"}, {"entries", QJsonArray{QJsonObject{{"p", "a.txt"}, {"k", "File"}, {"m", ""}, {"s", 1}, {"c", 1}, {"r", 100}}}}});
+    const QString button = "document.querySelector('[data-act=\"menu:extract\"]')";
+    const QString menuOpen = "Boolean(document.querySelector('[data-act=\"command:extract-desktop\"]'))";
+    QTRY_VERIFY(browserValue(&screen, "Boolean(" + button + ")").toBool());
+    browserValue(&screen, button + ".click(); true");
+    QTRY_VERIFY(browserValue(&screen, menuOpen).toBool());
+    browserValue(&screen, button + ".click(); true");
+    QTRY_VERIFY(!browserValue(&screen, menuOpen).toBool());
+    QCOMPARE(actions.size(), 0);
+    screen.viewCommand("quick-clicks=true");
+    browserValue(&screen, button + ".click(); true");
+    QTRY_COMPARE(actions.size(), 1);
+    QCOMPARE(actions.takeFirst().at(0).toString(), "extract");
+    // Holding the button still opens the menu.
+    browserValue(&screen, button + ".dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); true");
+    QTRY_VERIFY(browserValue(&screen, menuOpen).toBool());
+    QCOMPARE(actions.size(), 0);
+}
+
+void UiTests::documentsExtractAtOnceWhenChosen() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("file.txt"), "data"));
+    const auto path = temp.filePath("photos.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("file.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    const QString key = "preferences/prefs-general/extract-at-once-when-opened-from-finder";
+    QSettings().setValue(key, true);
+    window.openWithAction("document", {path});
+    QSettings().remove(key);
+    QTRY_VERIFY(QFileInfo::exists(temp.filePath("photos.zip.contents/file.txt")));
+    QCOMPARE(window.windowTitle(), "BitSquash");
+    QTest::qWait(50);
+    window.openWithAction("document", {path});
+    QTRY_VERIFY(window.windowTitle().startsWith("photos.zip"));
+}
+
+void UiTests::speedSettingsReachTheJob() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("data.bin"), QByteArray(2 * 1024 * 1024, 'x')));
+    QSettings settings;
+    settings.beginGroup("preferences/prefs-advanced");
+    settings.setValue("threads-per-job", 2);
+    settings.setValue("run-at-low-priority", true);
+    for (const auto& [format, name] : {std::pair{bs::ArchiveFormat::SevenZip, "a.7z"}, {bs::ArchiveFormat::TarXz, "a.tar.xz"},
+                                       {bs::ArchiveFormat::TarZstd, "a.tar.zst"}, {bs::ArchiveFormat::Zip, "a.zip"}}) {
+        const auto path = temp.filePath(name).toStdString();
+        const auto created = bs::createArchive(path, {temp.filePath("data.bin").toStdString()}, format);
+        QVERIFY2(created, created.error.message.c_str());
+        auto archive = bs::ArchiveAccess::open(path);
+        QVERIFY(archive);
+        QVERIFY(archive.value().test(""));
+    }
+#ifdef Q_OS_MACOS
+    const auto priority = [] {
+        auto seen = std::make_shared<std::atomic<int>>(-1);
+        auto job = bs::runArchiveJob([seen](bs::ProgressCallback) { *seen = qos_class_self(); return bs::Status::ok(); });
+        job.waitForFinished();
+        return seen->load();
+    };
+    QCOMPARE(priority(), int(QOS_CLASS_BACKGROUND));
+    settings.remove("run-at-low-priority");
+    // A pool thread that ran a quiet job must recover.
+    for (int index = 0; index < 20; ++index) QVERIFY(priority() != int(QOS_CLASS_BACKGROUND));
+#endif
+    settings.remove("");
+}
+
+void UiTests::choosesFinderFolders() {
+    const QString key = "preferences/prefs-finder/folders";
+    QSettings().setValue(key, QStringList{"/one", "/two"});
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-finder");
+    QVERIFY(view);
+    const QString names = "[...document.querySelectorAll('[data-finder-folder]')].map(row => row.textContent).join()";
+    QTRY_COMPARE(browserValue(view, names).toString(), "/one,/two");
+    browserValue(view, "document.querySelectorAll('[data-finder-folder]')[1].click(); true");
+    browserValue(view, "[...document.querySelectorAll('#stage button.b')].find(b => b.textContent === '−').click(); true");
+    QTRY_COMPARE(browserValue(view, names).toString(), "/one");
+    QTRY_COMPARE(QSettings().value(key).toStringList(), QStringList{"/one"});
+    QSettings().remove("preferences/prefs-finder");
+}
+
 void UiTests::settingsPageMatchesPresetDefaults_data() {
     QTest::addColumn<QString>("kind");
     QTest::newRow("save") << "save";
@@ -753,8 +971,7 @@ void UiTests::settingsPageMatchesPresetDefaults() {
         const auto shown = QJsonDocument::fromJson(json.toUtf8()).object().toVariantMap();
         QVERIFY(shown.size() > 10);
         for (auto it = shown.begin(); it != shown.end(); ++it) {
-            // Opening the results is not implemented yet, so there is no behavior to match.
-            if (it.key() == "name" || it.key() == "use-as-default" || it.key() == "open-files") continue;
+            if (it.key() == "name" || it.key() == "use-as-default") continue;
             const auto expected = bs::presetDefault(kind, presets[index].templateIndex, it.key());
             // Keys without a stated default start out empty, off or at the first choice.
             const auto wanted = expected.isValid() ? expected.toInt() : 0;
@@ -803,7 +1020,7 @@ void UiTests::queueRunsFollowUpAfterSuccess() {
     QStringList finished;
     bs::OperationsQueue queue(nullptr, [](const QString&, const QString&) {});
     queue.add(bs::BatchOperation::Extract, {temp.filePath("good.zip"), temp.filePath("bad.zip")}, temp.path(), {},
-              [&finished](const QString& input) { finished << input; return QString(); });
+              [&finished](const QString& input, const QString&) { finished << input; return QString(); });
     QTRY_VERIFY(!queue.hasWork());
     QCOMPARE(finished, QStringList{temp.filePath("good.zip")});
 }

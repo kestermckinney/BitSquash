@@ -41,6 +41,16 @@ int presetFilterIndex(const QString& kind, const Preset& preset);
 void applySaveFilter(const SavedFilter& filter, AddOptions& options, ArchiveLayout& layout);
 void applyExtractFilter(const SavedFilter& filter, const QString& wildcard, ExtractOptions& options);
 
+// Names of the top-level items that an extraction creates. A limit above zero stops early.
+QStringList extractionRoots(const std::vector<ArchiveEntry>& entries, const ExtractOptions& options, int limit = 0);
+
+// Archive name suggested for one input, following the naming settings.
+QString suggestedArchiveName(const QString& input);
+// False for types that the settings say are never archives, such as docx.
+bool opensAsArchive(const QString& path);
+// Encoding for old ZIP names when the user did not choose one.
+int zipTextEncoding(int chosen);
+
 // Name of the additional folder for an extraction, or an empty string when none is needed.
 // mode: 0 never, 1 when there is more than one top-level item, 2 always.
 QString extraFolderName(int mode, const QString& archivePath, const std::vector<ArchiveEntry>& entries,
