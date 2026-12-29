@@ -331,9 +331,14 @@ public:
         auto folder = TemporaryFolder::create(fs::canonical(fs::temp_directory_path()));
         if (!folder) return folder.error();
         auto mount = std::unique_ptr<MountedImage>(new MountedImage(std::move(folder.value()), std::move(lock)));
-        const auto attached = diskImageCommand({"/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse",
-            "-noautoopen", "-mount", "required", "-mountpoint", mount->root().string(),
-            fs::absolute(source).string()});
+        const std::vector<std::string> attach{"/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse",
+            "-noautoopen", "-mount", "required", "-mountpoint", mount->root().string(), fs::absolute(source).string()};
+        auto attached = diskImageCommand(attach);
+        if (!attached) {
+            // macOS can refuse a valid image for a moment while it is busy with others.
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            attached = diskImageCommand(attach);
+        }
         struct statfs filesystem {};
         mount->mounted_ = statfs(mount->root().c_str(), &filesystem) == 0 &&
             mount->root() == fs::path(filesystem.f_mntonname);
