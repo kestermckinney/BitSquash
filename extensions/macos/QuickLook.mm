@@ -1,4 +1,5 @@
 #import "OpenInBitSquash.h"
+#import "../../src/platform/SharedSettings.h"
 
 #import <QuickLookUI/QuickLookUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -25,19 +26,19 @@ NSData* preview(NSURL* file, NSError** error) {
     }
     auto* process = [[NSTask alloc] init];
     process.executableURL = tool;
-    auto* settings = CFPreferencesCopyAppValue(CFSTR("preferences/prefs-quick-look"), CFSTR("org.bitsquash.BitSquash"));
-    NSDictionary* preferences = settings && CFGetTypeID(settings) == CFDictionaryGetTypeID()
-        ? (__bridge NSDictionary*)settings : @{};
+    auto setting = ^id(NSString* key) {
+        return CFBridgingRelease(bs::copySharedSetting(
+            (__bridge CFStringRef)[@"preferences/prefs-quick-look/" stringByAppendingString:key]));
+    };
     auto flag = ^BOOL(NSString* key, BOOL fallback) {
-        id value = preferences[key];
+        id value = setting(key);
         return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
     };
+    id limit = setting(@"size-in-mb");
     const auto tarLimit = flag(@"skip-tar-files-over", YES)
-        ? MAX(1, [preferences[@"size-in-mb"] respondsToSelector:@selector(unsignedLongLongValue)]
-            ? [preferences[@"size-in-mb"] unsignedLongLongValue] : 500) * 1024 * 1024 : 0;
+        ? MAX(1, [limit respondsToSelector:@selector(longLongValue)] ? [limit longLongValue] : 500) * 1024 * 1024 : 0;
     process.arguments = @[file.pathExtension, flag(@"show-hidden-files", NO) ? @"1" : @"0",
                           [NSString stringWithFormat:@"%llu", tarLimit]];
-    if (settings) CFRelease(settings);
     auto* output = [NSPipe pipe];
     process.standardOutput = output;
     process.standardError = NSFileHandle.fileHandleWithNullDevice;
@@ -84,16 +85,12 @@ NSData* preview(NSURL* file, NSError** error) {
     NSDictionary* payload = object;
     NSArray* entries = payload[@"entries"];
     if (![entries isKindOfClass:NSArray.class]) return nil;
-    auto enabled = ^BOOL(NSString* key, BOOL fallback) {
-        id value = preferences[key];
-        return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
-    };
-    const BOOL showDate = enabled(@"date-modified", YES);
-    const BOOL showSize = enabled(@"size", YES);
-    const BOOL showPacked = enabled(@"packed-size", NO);
-    const BOOL showRatio = enabled(@"ratio", NO);
-    const BOOL showKind = enabled(@"kind", NO);
-    const BOOL showAttributes = enabled(@"attributes", NO);
+    const BOOL showDate = flag(@"date-modified", YES);
+    const BOOL showSize = flag(@"size", YES);
+    const BOOL showPacked = flag(@"packed-size", NO);
+    const BOOL showRatio = flag(@"ratio", NO);
+    const BOOL showKind = flag(@"kind", NO);
+    const BOOL showAttributes = flag(@"attributes", NO);
     NSMutableString* styles = [NSMutableString stringWithString:
         @"body{font:14px -apple-system;margin:24px}table{width:100%;border-collapse:collapse}"
          "th{text-align:left}td,th{padding:7px 10px;border-bottom:1px solid #8885}"];
@@ -105,7 +102,6 @@ NSData* preview(NSURL* file, NSError** error) {
     if (!showAttributes) [styles appendString:@".attributes{display:none}"];
     auto* html = [NSMutableString stringWithFormat:
         @"<!doctype html><html><head><meta charset=utf-8><meta name=color-scheme content='light dark'><style>%@</style></head><body>", styles];
-    if (settings) CFRelease(settings);
     auto* sizes = [[NSByteCountFormatter alloc] init];
     auto* dates = [[NSDateFormatter alloc] init];
     dates.dateStyle = NSDateFormatterShortStyle;

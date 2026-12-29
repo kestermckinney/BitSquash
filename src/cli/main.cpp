@@ -1,7 +1,10 @@
 #include "core/ArchiveAccess.h"
-#include "core/Presets.h"
+#include "core/PresetRules.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
 
@@ -36,6 +39,10 @@ struct Args {
     std::string preset;
     std::string format;
     ArchiveLayout layout;
+    AddOptions add;
+    ExtractOptions extract;
+    int extraFolder = 0;
+    int archiveDisposition = 0;
     bool onePerFile = false;
     bool skipEmpty = false;
     bool passwordStdin = false;
@@ -191,8 +198,8 @@ int parseArgs(int argc, char** argv, Args& args) {
             auto v = needValue("--format");
             if (!v) return -2;
             args.format = *v;
-        } else if (t == "--to") {
-            auto v = needValue("--to");
+        } else if (t == "--to" || t == "--destination") {
+            auto v = needValue(t.c_str());
             if (!v) return -2;
             args.to = *v;
         } else if (t == "--out" || t == "-o") {
@@ -208,14 +215,18 @@ int parseArgs(int argc, char** argv, Args& args) {
         } else if (t == "--level") {
             auto v = needValue("--level");
             if (!v) return -2;
-            args.level = std::atoi(v->c_str());
-            if (args.level < 0 || args.level > 9) {
+            const auto end = v->data() + v->size();
+            const auto result = std::from_chars(v->data(), end, args.level);
+            if (result.ec != std::errc{} || result.ptr != end || args.level < 0 || args.level > 9) {
                 std::cerr << "--level must be between 0 and 9\n";
                 return -2;
             }
         } else if (t == "--files") {
             while (i + 1 < tokens.size() && tokens[i + 1].rfind("--", 0) != 0) {
-                args.files.push_back(tokens[++i]);
+                auto file = tokens[++i];
+                while (file.starts_with("./")) file.erase(0, 2);
+                while (file.size() > 1 && file.ends_with('/')) file.pop_back();
+                args.files.push_back(std::move(file));
             }
         } else if (t.rfind("--", 0) == 0) {
             std::cerr << "Unknown option: " << t << "\n";
@@ -362,27 +373,50 @@ int cmdExtract(const Args& args) {
         std::cerr << "Cannot open archive: " << archive.error().message << "\n";
         return 1;
     }
-    ExtractOptions opts;
+    const auto entries = archive.value().entries();
+    if (!entries) {
+        std::cerr << "Cannot read archive: " << entries.error().message << "\n";
+        return 1;
+    }
+    for (const auto& file : args.files) {
+        if (std::ranges::none_of(entries.value(), [&](const auto& entry) {
+            return entry.path == file || entry.path.starts_with(file + '/');
+        })) {
+            std::cerr << "Not in the archive: " << file << "\n";
+            return 1;
+        }
+    }
+    auto opts = args.extract;
     opts.onlyPaths = args.files;
     opts.password = args.password;
     opts.overwrite = !args.noOverwrite;
-    opts.skipEmptyDirectories = args.skipEmpty;
+    opts.skipEmptyDirectories |= args.skipEmpty;
     opts.keepDirectoryStructure = !args.flat;
     if (args.zipEncoding || args.extractRename != ArchiveRename::Keep) {
-        const auto entries = archive.value().entries();
-        if (!entries) {
-            std::cerr << entries.error().message << "\n";
-            return 1;
-        }
         opts.renameEntry = archivePathMapping(entries.value(), args.zipEncoding, args.extractRename);
     }
-    Status st = archive.value().extract(args.to, opts);
+    auto destination = args.to;
+    const auto source = QString::fromStdString(args.positionals[0]);
+    const auto folder = extraFolderName(args.extraFolder, source, entries.value(), opts);
+    if (!folder.isEmpty()) destination = (fs::path(destination) / folder.toStdString()).string();
+    Status st = archive.value().extract(destination, opts);
     if (!st) {
         std::cerr << "Extract failed: " << st.error.message << "\n";
         return 1;
     }
     if (!st.warning.empty()) std::cerr << "Warning: " << st.warning << "\n";
-    std::cout << "Extracted to " << args.to << "\n";
+    std::cout << "Extracted to " << destination << "\n";
+    if (args.archiveDisposition) {
+        const auto suffix = QFileInfo(source).suffix();
+        const bool part = suffix.size() == 3 && suffix.toInt() > 0;
+        // Only discard an archive whose contents were all extracted.
+        if (args.archiveDisposition != 1 || part || !st.warning.empty() || !args.files.empty()) {
+            std::cerr << "Warning: The archive was left in place\n";
+        } else if (QFile file(source); !file.moveToTrash()) {
+            std::cerr << "Cannot move the archive to the Trash: " << file.errorString().toStdString() << "\n";
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -426,10 +460,10 @@ int cmdCompress(const Args& args) {
         return 2;
     }
 
-    AddOptions add;
+    auto add = args.add;
     add.compressionLevel = args.level;
     add.extraParameters = args.extraParameters;
-    add.includeHidden = args.includeHidden;
+    add.includeHidden |= args.includeHidden;
     add.password = args.password;
     add.splitBytes = args.splitBytes;
     std::vector<fs::path> inputs;
@@ -526,16 +560,14 @@ bool applyPreset(Args& args) {
         return false;
     }
     const auto value = [&](const QString& key, const QVariant& fallback = {}) {
-        return presetPreference(kind, key, fallback, found->id);
+        return presetValue(kind, *found, key, fallback);
     };
     if (saving) {
         static const QStringList formats{"zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz",
             "tar.zst", "tar.br", "dmg", "iso", "xar"};
-        constexpr int initialFormat[]{0, 1, 0, 0, 6};
-        constexpr int initialEncryption[]{0, 3, 2, 0, 0};
-        const auto format = value("format", initialFormat[found->templateIndex]).toInt();
+        const auto format = value("format").toInt();
         if (args.format.empty() && format >= 0 && format < formats.size()) args.format = formats[format].toStdString();
-        const auto encryption = value("encryption", initialEncryption[found->templateIndex]).toInt();
+        const auto encryption = value("encryption").toInt();
         if (encryption != 0 && (args.password.empty() ||
             !((args.format == "zip" && encryption == 2) || (args.format == "7z" && encryption == 3)))) {
             std::cerr << "This encryption preset requires a supported format and --password\n";
@@ -551,9 +583,15 @@ bool applyPreset(Args& args) {
         args.layout.omitRoot = value("leave-out-the-root-folder-if-there-is-only-one", false).toBool();
         args.layout.respectGitIgnore = value("follow-gitignore-files", false).toBool();
         args.layout.dateFromNewestFile = value("date-the-archive-like-its-newest-file", false).toBool();
-        args.onePerFile |= value("make-one-archive-per-item-in-the-queue", found->templateIndex == 3).toBool();
+        args.add.includeHidden = value("include-hidden-files", false).toBool();
+        args.add.removeMacFiles = value("remove-mac-only-files").toBool();
+        if (args.format == "zip") args.add.archiveComment = value("archive-comment").toString().toStdString();
+        if (const auto index = presetFilterIndex(kind, *found)) {
+            applySaveFilter(archiveFilters()[index - 1], args.add, args.layout);
+        }
+        args.onePerFile |= value("make-one-archive-per-item-in-the-queue").toBool();
         if (!args.splitBytes) {
-            const auto count = value("split-into-parts-of", found->templateIndex == 2 ? 500 : 0).toULongLong();
+            const auto count = value("split-into-parts-of").toULongLong();
             const auto unit = std::clamp(value("unit", 1).toInt(), 0, 2);
             const auto multiplier = std::uint64_t{1024} << (10 * unit);
             if (count <= UINT64_MAX / multiplier) args.splitBytes = count * multiplier;
@@ -561,12 +599,15 @@ bool applyPreset(Args& args) {
     } else {
         args.zipEncoding = value("windows-zip-text", 0).toInt();
         args.extractRename = static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4));
-        args.flat |= value("extract-flat", found->templateIndex == 3).toBool();
+        args.flat |= value("extract-flat").toBool();
         args.noOverwrite |= value("files", 0).toInt() != 1;
+        const auto index = presetFilterIndex(kind, *found);
+        applyExtractFilter(index ? archiveFilters()[index - 1] : SavedFilter{}, value("pattern").toString().trimmed(), args.extract);
+        args.extraFolder = value("make-an-extra-folder").toInt();
+        args.archiveDisposition = value("move-archive-to").toInt();
         args.skipEmpty = value("skip-empty-folders", false).toBool();
         if (args.to.empty() && !args.positionals.empty()) {
-            constexpr int locations[]{0, 0, 2, 1};
-            const auto location = value("extract-to", locations[found->templateIndex]).toInt();
+            const auto location = value("extract-to").toInt();
             if (location == 0) args.to = fs::absolute(args.positionals.front()).parent_path().string();
             if (location == 1) args.to = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation).toStdString();
             if (location == 2) args.to = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation).toStdString();
@@ -582,6 +623,11 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     app.setOrganizationName("BitSquash");
     app.setApplicationName("BitSquash");
+    // Lets scripts and tests use presets from a separate folder.
+    if (const auto folder = qEnvironmentVariable("BITSQUASH_SETTINGS_DIR"); !folder.isEmpty()) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, folder);
+    }
     Args args;
     const int parseResult = parseArgs(argc, argv, args);
     if (parseResult == -1) {

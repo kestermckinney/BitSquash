@@ -291,31 +291,28 @@ std::optional<ExtractionRequest> chooseExtraction(
         if (index == 0) return;
         const auto& preset = available[index - 1];
         const auto value = [&](const QString& key, const QVariant& fallback = {}) {
-            return presetPreference("extract", key, fallback, preset.id);
+            return presetValue("extract", preset, key, fallback);
         };
-        constexpr int places[]{0, 0, 2, 1};
-        const auto location = value("extract-to", places[preset.templateIndex]).toInt();
+        const auto location = value("extract-to").toInt();
         const auto path = location == 0 ? sourceDirectory
             : location == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
             : location == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation)
             : location == 4 ? value("chosen-folder").toString() : QString();
         destination->setText(path);
-        flat->setChecked(value("extract-flat", preset.templateIndex == 3).toBool());
+        flat->setChecked(value("extract-flat").toBool());
         skip->setChecked(value("skip-empty-folders", false).toBool());
         collision->setCurrentIndex(std::clamp(value("files", 0).toInt(), 0, 4));
         const auto folderRule = value("folders", 0).toInt();
         folderCollision->setCurrentIndex(std::clamp(folderRule, 0, 5));
-        if (singleVolume) sourceAction->setCurrentIndex(std::clamp(value("move-archive-to", 0).toInt(), 0, 2));
-        reveal->setChecked(value("show-files-in-finder", true).toBool());
-        wrap->setCurrentIndex(std::clamp(value("make-an-extra-folder", 0).toInt(), 0, 2));
-        closeArchive->setChecked(value("close-the-archive-window", true).toBool());
+        if (singleVolume) sourceAction->setCurrentIndex(std::clamp(value("move-archive-to").toInt(), 0, 2));
+        reveal->setChecked(value("show-files-in-finder").toBool());
+        wrap->setCurrentIndex(std::clamp(value("make-an-extra-folder").toInt(), 0, 2));
+        closeArchive->setChecked(value("close-the-archive-window").toBool());
         encoding->setCurrentIndex(std::clamp(value("windows-zip-text", 0).toInt(), 0, 5));
         rename->setCurrentIndex(std::clamp(value("rename-items", 0).toInt(), 0, 4));
         exclude->setText(value("pattern").toString());
         completion.setAction(value("completion-action", 0).toInt(), value("completion-argument").toString());
-        const auto id = value("filter-id").toString();
-        const auto filterIndex = id.isEmpty() ? value("leave-out", 0).toInt() : filter->findData(id);
-        filter->setCurrentIndex(std::clamp(filterIndex, 0, filter->count() - 1));
+        filter->setCurrentIndex(std::clamp(presetFilterIndex("extract", preset), 0, filter->count() - 1));
     });
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -340,7 +337,7 @@ std::optional<ExtractionRequest> chooseExtraction(
             {"skip-empty-folders", skip->isChecked()}, {"files", collision->currentIndex()},
             {"folders", folderCollision->currentIndex()},
             {"move-archive-to", sourceAction->currentIndex()},
-            {"filter-id", filter->currentData().toString()},
+            {"filter-id", filter->currentData().toString()}, {"leave-out", filter->currentIndex()},
             {"completion-action", completion.action().type}, {"completion-argument", completion.action().argument},
             {"show-files-in-finder", reveal->isChecked()}, {"rename-items", rename->currentIndex()},
             {"windows-zip-text", encoding->currentIndex()},
@@ -373,50 +370,18 @@ std::optional<ExtractionRequest> chooseExtraction(
     }
     const auto wildcard = exclude->text().trimmed();
     const auto filterIndex = filter->currentIndex();
-    if (!wildcard.isEmpty() || filterIndex > 0) {
-        const auto pattern = QRegularExpression::fromWildcard(wildcard, Qt::CaseInsensitive,
-                                                              QRegularExpression::NonPathWildcardConversion);
-        const auto filter = filterIndex > 0 ? filters[filterIndex - 1] : SavedFilter{};
-        options.skipEmptyDirectories |= filter.removeEmpty;
-        options.includeEntry = [pattern, wildcard, filter](const ArchiveEntry& entry) {
-            if (!filter.expression.isEmpty() && filterMatchesPath(filter.expression, entry) != filter.keepOnly) {
-                return false;
-            }
-            if (!wildcard.isEmpty()) {
-                const auto path = QString::fromStdString(entry.path);
-                if (pattern.match(path).hasMatch()) return false;
-                for (const auto& component : path.split('/')) {
-                    if (pattern.match(component).hasMatch()) return false;
-                }
-            }
-            return true;
-        };
-    }
+    applyExtractFilter(filterIndex > 0 ? filters[filterIndex - 1] : SavedFilter{}, wildcard, options);
     options.renameEntry = archivePathMapping(entries, encoding->currentIndex(),
                                              static_cast<ArchiveRename>(rename->currentIndex()));
-    if (wrap->currentIndex() > 0) {
-        QSet<QString> roots;
-        for (const auto& entry : entries) {
-            if (selectedOnly && !std::ranges::any_of(options.onlyPaths, [&](const auto& path) {
-                return entry.path == path || entry.path.starts_with(path + '/');
-            })) continue;
-            if (options.includeEntry && !options.includeEntry(entry)) continue;
-            if (entry.isDirectory && !options.keepDirectoryStructure) continue;
-            const auto path = QString::fromStdString(options.renameEntry ? options.renameEntry(entry.path) : entry.path);
-            roots.insert(flat->isChecked() ? QFileInfo(path).fileName() : path.section('/', 0, 0));
-            if (roots.size() > 1) break;
+    const auto extraFolder = extraFolderName(wrap->currentIndex(), archivePath, entries, options);
+    if (!extraFolder.isEmpty()) {
+        const auto folder = QDir(result.destination).filePath(extraFolder);
+        if (QFileInfo(folder).isSymLink()) {
+            QMessageBox::warning(parent, QDialog::tr("Extract Archive"),
+                                 QDialog::tr("Choose a destination without a symbolic link at %1.").arg(folder));
+            return std::nullopt;
         }
-        if (wrap->currentIndex() == 2 || roots.size() > 1) {
-            const auto base = QFileInfo(archivePath).completeBaseName();
-            const auto name = base.isEmpty() || base == "." || base == ".." ? QFileInfo(archivePath).fileName() + ".contents" : base;
-            const auto folder = QDir(result.destination).filePath(name);
-            if (QFileInfo(folder).isSymLink()) {
-                QMessageBox::warning(parent, QDialog::tr("Extract Archive"),
-                                     QDialog::tr("Choose a destination without a symbolic link at %1.").arg(folder));
-                return std::nullopt;
-            }
-            result.destination = folder;
-        }
+        result.destination = folder;
     }
     if (!planFolderConflicts(parent, result.destination, folderCollision->currentIndex(), entries, options)) return std::nullopt;
     QList<Conflict> conflicts;

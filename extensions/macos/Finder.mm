@@ -1,11 +1,18 @@
 #import "OpenInBitSquash.h"
 #import "../../src/platform/FinderProgressProtocol.h"
+#import "../../src/platform/SharedSettings.h"
 
 #import <FinderSync/FinderSync.h>
 #import <CoreFoundation/CoreFoundation.h>
 
 #include <pwd.h>
 #include <unistd.h>
+
+static BOOL finderSetting(NSString* key, BOOL fallback) {
+    id value = CFBridgingRelease(bs::copySharedSetting(
+        (__bridge CFStringRef)[@"preferences/prefs-finder/" stringByAppendingString:key]));
+    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
+}
 
 @interface BSFinder : FIFinderSync
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSURL*>* visibleFiles;
@@ -26,7 +33,7 @@
             [directories addObject:[home URLByAppendingPathComponent:folder isDirectory:YES]];
         }
     }
-    auto* defaults = CFPreferencesCopyAppValue(CFSTR("favoriteFolderVisibility"), CFSTR("org.bitsquash.BitSquash"));
+    auto* defaults = bs::copySharedSetting(CFSTR("favoriteFolderVisibility"));
     if (defaults && CFGetTypeID(defaults) == CFDictionaryGetTypeID()) {
         auto* folders = (__bridge NSDictionary*)defaults;
         for (NSString* path in folders) {
@@ -166,19 +173,22 @@
     auto* selected = FIFinderSyncController.defaultController.selectedItemURLs;
     auto* menu = [[NSMenu alloc] initWithTitle:@"BitSquash"];
     if (selected.count == 0) return menu;
+    if (kind != FIMenuKindToolbarItemMenu && !finderSetting(@"menu-when-i-right-click", YES)) return menu;
+    const BOOL onlyDefault = finderSetting(@"only-the-default-action", NO);
+    const BOOL extras = !onlyDefault && finderSetting(@"extra-actions-open-test-collect-checksums", YES);
     auto* archives = [NSSet setWithArray:@[@"zip", @"7z", @"rar", @"tar", @"gz", @"tgz", @"bz2", @"xz",
         @"tbz", @"txz", @"zst", @"xar", @"iso", @"cbz", @"cbr", @"001"]];
     BOOL isArchive = YES;
     for (NSURL* url in selected) isArchive &= [archives containsObject:url.pathExtension.lowercaseString];
     if (isArchive) {
-        [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
+        if (extras) [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
         [self addAction:@"Extract…" selector:@selector(extractArchives:) toMenu:menu];
-        [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
+        if (extras) [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
     } else {
         [self addAction:@"Compress…" selector:@selector(compressFiles:) toMenu:menu];
-        [self addAction:@"Add to New Archive…" selector:@selector(addToNewArchive:) toMenu:menu];
+        if (!onlyDefault) [self addAction:@"Add to New Archive…" selector:@selector(addToNewArchive:) toMenu:menu];
     }
-    [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
+    if (extras) [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
     return menu;
 }
 

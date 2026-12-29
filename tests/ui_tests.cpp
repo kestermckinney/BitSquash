@@ -1,6 +1,12 @@
 #include "engine/ArchiveReader.h"
 #include "core/ArchiveAccess.h"
 #include "core/ArchiveNames.h"
+#include "core/PresetRules.h"
+#include "ui/ExtractDialog.h"
+#include "ui/SaveDialog.h"
+#ifdef Q_OS_MACOS
+#include "platform/SharedSettings.h"
+#endif
 #include <zip.h>
 #include "core/EditableArchive.h"
 #include "ui/ArchiveFilters.h"
@@ -38,7 +44,7 @@
 
 namespace {
 
-QVariant browserValue(bs::ArchiveScreen* screen, const QString& script) {
+QVariant browserValue(QWebEngineView* screen, const QString& script) {
     QEventLoop loop;
     auto result = std::make_shared<QVariant>();
     const QPointer<QEventLoop> lifetime(&loop);
@@ -75,6 +81,13 @@ private slots:
     void routesEmptyWorkspaceActions();
     void finderSelectionPrefillsNewArchive();
     void quitOnLastWindowSettingAppliesImmediately();
+    void settingsPageShowsStoredValues();
+    void settingsPageMatchesPresetDefaults_data();
+    void settingsPageMatchesPresetDefaults();
+    void dialogsFollowBuiltInPresets();
+    void queueRunsFollowUpAfterSuccess();
+    void viewChoicesAreRemembered();
+    void extensionsReadAppSettings();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -592,6 +605,15 @@ void UiTests::matchesExtendedFilterRules() {
     };
     QVERIFY(bs::filterMatches(modified("1 week"), file));
     QVERIFY(!bs::filterMatches(modified("2 days"), file));
+
+    // A rule for a folder also covers everything below it.
+    const QVariantMap build{{"field", 0}, {"op", 0}, {"value", "build"}};
+    file.path = "app/build/deep/object.o";
+    QVERIFY(bs::filterMatchesPath(build, file));
+    file.path = "app/source/deep/main.cpp";
+    QVERIFY(!bs::filterMatchesPath(build, file));
+    file.isDirectory = true;
+    QVERIFY(!bs::filterMatchesPath(build, file));
 }
 
 void UiTests::movesArchiveToFavoriteFolder() {
@@ -664,6 +686,161 @@ void UiTests::routesEmptyWorkspaceActions() {
     QTRY_COMPARE(actions.size(), 1);
     QCOMPARE(actions.takeFirst().at(0).toString(), QStringLiteral("add-files"));
     QCOMPARE(previews.size(), 0);
+}
+
+QWebEngineView* openSettings(QWidget& parent, const QString& page) {
+    bs::showPreferences(&parent, page);
+    auto* view = parent.findChild<QWebEngineView*>();
+    QElapsedTimer timer;
+    timer.start();
+    while (view && timer.elapsed() < 8000 &&
+           !browserValue(view, "Boolean(document.querySelector('[data-preference-key]'))").toBool()) QTest::qWait(50);
+    return view;
+}
+
+void UiTests::settingsPageShowsStoredValues() {
+    QSettings settings;
+    settings.beginGroup("preferences");
+    settings.setValue("prefs-quick-look/kind", true);
+    settings.setValue("prefs-quick-look/size", false);
+    settings.setValue("prefs-quick-look/size-in-mb", 42);
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-quick-look");
+    QVERIFY(view);
+    const auto field = [](const QString& key) {
+        return QStringLiteral("document.querySelector('[data-preference-key=\"prefs-quick-look/%1\"]')").arg(key);
+    };
+    QTRY_COMPARE(browserValue(view, field("kind") + ".checked"), QVariant(true));
+    QTRY_COMPARE(browserValue(view, field("size") + ".checked"), QVariant(false));
+    QTRY_COMPARE(browserValue(view, field("size-in-mb") + ".value").toString(), "42");
+    // Changing the control must write the key that the Quick Look extension reads.
+    browserValue(view, "(() => { const f = " + field("size-in-mb") + "; f.value = 77; f.dispatchEvent(new Event('input')); return 1; })()");
+    QTRY_COMPARE(QSettings().value("preferences/prefs-quick-look/size-in-mb").toInt(), 77);
+    settings.remove("prefs-quick-look");
+}
+
+void UiTests::settingsPageMatchesPresetDefaults_data() {
+    QTest::addColumn<QString>("kind");
+    QTest::newRow("save") << "save";
+    QTest::newRow("extract") << "extract";
+}
+
+void UiTests::settingsPageMatchesPresetDefaults() {
+    QFETCH(QString, kind);
+    QWidget parent;
+    auto* view = openSettings(parent, bs::presetTab(kind));
+    QVERIFY(view);
+    const auto presets = bs::presets(kind);
+    int compared = 0;
+    for (int index = 0; index < presets.size(); ++index) {
+        const auto json = browserValue(view, QStringLiteral(R"JS((() => {
+            document.querySelectorAll('#stage .lst button')[%1].click();
+            const shown = {};
+            for (const f of document.querySelectorAll('[data-preference-key]'))
+                shown[f.dataset.preferenceKey.split('/').pop()] = f.type === 'checkbox' ? f.checked
+                    : f.tagName === 'SELECT' ? f.selectedIndex : f.value;
+            return JSON.stringify(shown);
+        })())JS").arg(index)).toString();
+        const auto shown = QJsonDocument::fromJson(json.toUtf8()).object().toVariantMap();
+        QVERIFY(shown.size() > 10);
+        for (auto it = shown.begin(); it != shown.end(); ++it) {
+            // Opening the results is not implemented yet, so there is no behavior to match.
+            if (it.key() == "name" || it.key() == "use-as-default" || it.key() == "open-files") continue;
+            const auto expected = bs::presetDefault(kind, presets[index].templateIndex, it.key());
+            // Keys without a stated default start out empty, off or at the first choice.
+            const auto wanted = expected.isValid() ? expected.toInt() : 0;
+            QVERIFY2(it.value().toInt() == wanted, qPrintable(presets[index].name + ": " + it.key() + " shows " + it.value().toString()));
+            ++compared;
+        }
+    }
+    QVERIFY(compared > 40);
+}
+
+void UiTests::dialogsFollowBuiltInPresets() {
+    QTemporaryDir temp;
+    std::vector<bs::ArchiveEntry> entries(3);
+    entries[0].path = "one.txt";
+    entries[1].path = "two.txt";
+    entries[2].path = ".DS_Store";
+    const auto extract = [&](const QString& preset) {
+        QTimer::singleShot(0, qApp, [] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->accept();
+        });
+        return bs::chooseExtraction(nullptr, temp.filePath("photos.zip"), entries, {}, preset);
+    };
+    const auto tidy = extract("builtin-0");
+    QVERIFY(tidy);
+    QCOMPARE(tidy->destination, temp.filePath("photos"));
+    QCOMPARE(tidy->archiveDisposition, 0);
+    QVERIFY(tidy->options.includeEntry(entries[0]));
+    QVERIFY(!tidy->options.includeEntry(entries[2]));
+    const auto trash = extract("builtin-1");
+    QVERIFY(trash);
+    QCOMPARE(trash->archiveDisposition, 1);
+
+    // A stored preset without a filter keeps every file.
+    bs::storePreset("extract", "Everything", {{"filter-id", ""}, {"extract-to", 0}});
+    const auto stored = bs::presets("extract").constLast();
+    QCOMPARE(bs::presetFilterIndex("extract", stored), 0);
+    QSettings().remove("preferences/preset-library/prefs-extract-presets");
+    QSettings().remove("preferences/prefs-extract-presets");
+}
+
+void UiTests::queueRunsFollowUpAfterSuccess() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("file.txt"), "data"));
+    QVERIFY(bs::createArchive(temp.filePath("good.zip").toStdString(), {temp.filePath("file.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    QVERIFY(writeText(temp.filePath("bad.zip"), "not an archive"));
+    QStringList finished;
+    bs::OperationsQueue queue(nullptr, [](const QString&, const QString&) {});
+    queue.add(bs::BatchOperation::Extract, {temp.filePath("good.zip"), temp.filePath("bad.zip")}, temp.path(), {},
+              [&finished](const QString& input) { finished << input; return QString(); });
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(finished, QStringList{temp.filePath("good.zip")});
+}
+
+void UiTests::viewChoicesAreRemembered() {
+    bs::MainWindow window;
+    const auto toggle = [&window](const QString& title) {
+        const auto actions = window.findChildren<QAction*>();
+        const auto found = std::ranges::find(actions, title, &QAction::text);
+        if (found == actions.end()) return false;
+        (*found)->trigger();
+        return true;
+    };
+    QVERIFY(toggle("Hidden Files"));
+    QVERIFY(toggle("Path Bar"));
+    QCOMPARE(QSettings().value("hidden"), QVariant(true));
+    QCOMPARE(QSettings().value("path-bar"), QVariant(false));
+    QVERIFY(toggle("Hidden Files"));
+    QCOMPARE(QSettings().value("hidden"), QVariant(false));
+    QSettings().remove("hidden");
+    QSettings().remove("path-bar");
+}
+
+void UiTests::extensionsReadAppSettings() {
+#ifdef Q_OS_MACOS
+    // The domain must follow the app's organization and application names.
+    const QSettings app(QSettings::NativeFormat, QSettings::UserScope, "BitSquash", "BitSquash");
+    QCOMPARE(QFileInfo(app.fileName()).completeBaseName(), QString::fromCFString(bs::sharedSettingsDomain));
+
+    QSettings probe(QSettings::NativeFormat, QSettings::UserScope, "BitSquashSharedTest", "Probe");
+    const auto file = probe.fileName();
+    const auto domain = QFileInfo(file).completeBaseName().toCFString();
+    probe.setValue("preferences/prefs-quick-look/size-in-mb", 42);
+    probe.sync();
+    int number = 0;
+    const auto value = bs::copySharedSetting(CFSTR("preferences/prefs-quick-look/size-in-mb"), domain);
+    if (value && CFGetTypeID(value) == CFNumberGetTypeID()) {
+        CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberIntType, &number);
+    }
+    if (value) CFRelease(value);
+    CFRelease(domain);
+    probe.clear();
+    probe.sync();
+    QFile::remove(file);
+    QCOMPARE(number, 42);
+#endif
 }
 
 void UiTests::scrollsAndSearchesLargeListings() {

@@ -1125,8 +1125,14 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
         if (QDir().mkpath(path)) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         return;
     }
-    if (action == "sidebar" || action == "inspector" || action == "hidden" ||
-        action == "flat-folders" || action == "path-bar" || action == "search" ||
+    if (action == "hidden" || action == "flat-folders" || action == "path-bar") {
+        QSettings settings;
+        const bool shown = !settings.value(action, action == "path-bar").toBool();
+        settings.setValue(action, shown);
+        screen_->viewCommand(action + (shown ? "=true" : "=false"));
+        return;
+    }
+    if (action == "sidebar" || action == "inspector" || action == "search" ||
         action == "next-pane" || action == "previous-pane") {
         screen_->viewCommand(action);
         return;
@@ -1264,9 +1270,7 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
             return;
         }
         recentPaths_.removeAll(current);
-        if (preference("prefs-advanced", "index-archives-in-spotlight", false).toBool()) {
-            removeArchiveFromSearch(current);
-        }
+        removeArchiveFromSearch(current);
         loadArchive(destination, destination, true, TabChange::Keep, -1, archivePassword_);
     }
 }

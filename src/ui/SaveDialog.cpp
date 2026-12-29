@@ -221,13 +221,11 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         }
         const auto& preset = available[index - 1];
         const auto value = [&](const QString& key, const QVariant& fallback = {}) {
-            return presetPreference("save", key, fallback, preset.id);
+            return presetValue("save", preset, key, fallback);
         };
-        constexpr int defaultFormats[]{0, 1, 0, 0, 6};
-        constexpr int defaultEncryption[]{0, 3, 0, 0, 0};
-        format->setCurrentIndex(std::clamp(value("format", defaultFormats[preset.templateIndex]).toInt(),
+        format->setCurrentIndex(std::clamp(value("format").toInt(),
                                            0, format->count() - 1));
-        const int method = value("encryption", defaultEncryption[preset.templateIndex]).toInt();
+        const int method = value("encryption").toInt();
         unavailableEncryption = method == 0 || (method == 2 && format->currentIndex() == 0) ||
             (method == 3 && format->currentIndex() == 1 && sevenZipAvailable) ? 0 : method;
         encrypt->setChecked(method == 2 || method == 3 || encrypted);
@@ -241,16 +239,14 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         newestDate->setChecked(value("date-the-archive-like-its-newest-file", false).toBool());
         closeWhenDone->setChecked(value("close-the-window-when-done", false).toBool());
         comment->setPlainText(value("archive-comment").toString());
-        split->setValue(value("split-into-parts-of", preset.templateIndex == 2 ? 500 : 0).toInt());
+        split->setValue(value("split-into-parts-of").toInt());
         unit->setCurrentIndex(std::clamp(value("unit", 1).toInt(), 0, 2));
         completion.setAction(value("completion-action", 0).toInt(), value("completion-argument").toString());
-        const auto id = value("filter-id").toString();
-        const auto filterIndex = id.isEmpty() ? value("filter", 0).toInt() : filter->findData(id);
-        filter->setCurrentIndex(std::clamp(filterIndex, 0, filter->count() - 1));
+        filter->setCurrentIndex(std::clamp(presetFilterIndex("save", preset), 0, filter->count() - 1));
         const int location = value("save-to", 0).toInt();
         const auto folder = location == 2 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
             : location == 3 ? value("chosen-folder", sourceFolder).toString() : sourceFolder;
-        perItem->setChecked(value("make-one-archive-per-item-in-the-queue", preset.templateIndex == 3).toBool());
+        perItem->setChecked(value("make-one-archive-per-item-in-the-queue").toBool());
         auto filename = value("file-name", sourceName).toString().trimmed();
         const auto now = QDateTime::currentDateTime();
         filename.replace("[name]", sourceName).replace("[date]", now.date().toString(Qt::ISODate))
@@ -284,7 +280,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             {"chosen-folder", perItem->isChecked() ? destination->text() : QFileInfo(destination->text()).absolutePath()},
             {"make-one-archive-per-item-in-the-queue", perItem->isChecked()}, {"split-into-parts-of", split->value()},
             {"unit", unit->currentIndex()}, {"include-hidden-files", hidden->isChecked()},
-            {"filter-id", filter->currentData().toString()}, {"rename-items", rename->currentIndex()},
+            {"filter-id", filter->currentData().toString()}, {"filter", filter->currentIndex()}, {"rename-items", rename->currentIndex()},
             {"extra-parameters", extraParameters->isEnabled() ? extraParameters->text().trimmed() : QString()},
             {"leave-out-the-root-folder-if-there-is-only-one", omitRoot->isChecked()},
             {"follow-gitignore-files", gitIgnore->isChecked()},
@@ -341,18 +337,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     result.layout.omitRoot = omitRoot->isChecked();
     result.layout.respectGitIgnore = gitIgnore->isChecked();
     if (filter->currentIndex() > 0) {
-        const auto& saved = filters[filter->currentIndex() - 1];
-        result.layout.pruneEmptyFolders = saved.removeEmpty;
-        result.layout.respectGitIgnore |= saved.followIgnore;
-        if (saved.keepOnly) {
-            result.layout.keepEntry = [expression = saved.expression](const ArchiveEntry& item) {
-                return filterMatchesPath(expression, item);
-            };
-        } else {
-            result.options.includeEntry = [expression = saved.expression](const ArchiveEntry& item) {
-                return !filterMatches(expression, item);
-            };
-        }
+        applySaveFilter(filters[filter->currentIndex() - 1], result.options, result.layout);
     }
     if (extraParameters->isEnabled()) result.options.extraParameters = extraParameters->text().trimmed().toStdString();
     const auto multiplier = std::uint64_t{1024} << (10 * unit->currentIndex());

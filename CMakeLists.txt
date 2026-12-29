@@ -45,6 +45,7 @@ add_library(bitsquash-core STATIC
     src/core/ArchiveAccess.cpp
     src/core/ArchiveLayout.cpp
     src/core/ArchiveNames.cpp
+    src/core/PresetRules.cpp
     src/core/EditableArchive.cpp
     src/core/ArchiveJob.cpp
 )
@@ -210,8 +211,16 @@ if(APPLE)
     add_test(NAME disk-image-damage COMMAND bitsquash-engine-tests testsDiskImages)
 endif()
 
+add_executable(bitsquash-cli-tests tests/cli_tests.cpp)
+target_link_libraries(bitsquash-cli-tests PRIVATE bitsquash-core Qt6::Test)
+add_dependencies(bitsquash-cli-tests bitsquash-cli)
+add_test(NAME cli-tests COMMAND bitsquash-cli-tests)
+
 add_executable(bitsquash-ui-tests tests/ui_tests.cpp)
 target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui Qt6::Test)
+if(APPLE)
+    target_link_libraries(bitsquash-ui-tests PRIVATE "-framework CoreFoundation")
+endif()
 qt_add_resources(bitsquash-ui-tests bitsquash_test_assets
     PREFIX "/bitsquash"
     FILES bitsquash-mockup.html

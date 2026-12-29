@@ -22,7 +22,7 @@ public:
     explicit OperationsQueue(QWidget* parent, std::function<void(const QString&, const QString&)> log);
     ~OperationsQueue() override;
     void add(BatchOperation operation, const QStringList& paths, const QString& output,
-             const ExtractOptions& settings = {});
+             const ExtractOptions& settings = {}, std::function<QString(const QString& input)> whenComplete = {});
     bool hasWork() const;
     void observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future);
 

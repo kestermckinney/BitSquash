@@ -2,6 +2,7 @@
 
 #include "OperationsQueue.h"
 #include "Preferences.h"
+#include "core/PresetRules.h"
 #include "platform/DesktopServices.h"
 
 #include <QColorDialog>
@@ -146,10 +147,9 @@ void MainWindow::showDropBar() {
                     if (paths.isEmpty()) paths = QFileDialog::getOpenFileNames(dialog, tr("Choose Archives"));
                     if (paths.isEmpty()) return;
                     const auto value = [&](const QString& key, const QVariant& fallback = {}) {
-                        return presetPreference(kind, key, fallback, preset.id);
+                        return presetValue(kind, preset, key, fallback);
                     };
-                    constexpr int defaults[]{0, 0, 2, 1};
-                    const auto location = value("extract-to", defaults[preset.templateIndex]).toInt();
+                    const auto location = value("extract-to").toInt();
                     auto output = location == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
                         : location == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation)
                         : location == 4 ? value("chosen-folder").toString() : QString();
@@ -158,9 +158,21 @@ void MainWindow::showDropBar() {
                         if (output.isEmpty()) return;
                     }
                     ExtractOptions options;
-                    options.keepDirectoryStructure = !value("extract-flat", preset.templateIndex == 3).toBool();
+                    options.keepDirectoryStructure = !value("extract-flat").toBool();
                     options.skipEmptyDirectories = value("skip-empty-folders", false).toBool();
-                    operationsQueue()->add(BatchOperation::Extract, paths, output, options);
+                    options.renameEntry = archivePathMapping({}, 0,
+                        static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4)));
+                    const auto filter = presetFilterIndex(kind, preset);
+                    applyExtractFilter(filter ? archiveFilters()[filter - 1] : SavedFilter{},
+                                       value("pattern").toString().trimmed(), options);
+                    std::function<QString(const QString&)> whenComplete;
+                    if (value("move-archive-to").toInt() == 1) whenComplete = [](const QString& input) {
+                        const auto suffix = QFileInfo(input).suffix();
+                        if (suffix.size() == 3 && suffix.toInt() > 0) return tr("Split archives stay in place.");
+                        QFile file(input);
+                        return file.moveToTrash() ? QString() : tr("The archive could not be moved to the Trash.");
+                    };
+                    operationsQueue()->add(BatchOperation::Extract, paths, output, options, whenComplete);
                     showQueue();
                 }, dialog);
             const auto applyColor = [button](const QColor& color) {

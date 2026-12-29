@@ -126,6 +126,7 @@ struct OperationsQueue::Job {
     QString input;
     QString target;
     ExtractOptions extract;
+    std::function<QString(const QString&)> whenComplete;
     int row;
     State state = State::Waiting;
     QString message;
@@ -215,12 +216,13 @@ void OperationsQueue::choose(BatchOperation operation, QStringList paths) {
 }
 
 void OperationsQueue::add(BatchOperation operation, const QStringList& paths, const QString& output,
-                          const ExtractOptions& settings) {
+                          const ExtractOptions& settings, std::function<QString(const QString&)> whenComplete) {
     for (const auto& path : paths) {
         auto job = std::make_shared<Job>();
         job->operation = operation;
         job->input = path;
         job->extract = settings;
+        job->whenComplete = whenComplete;
         job->row = table_->rowCount();
         const auto name = QFileInfo(path).fileName();
         if (operation != BatchOperation::Test) {
@@ -331,7 +333,11 @@ void OperationsQueue::dispatch() {
                 job->state = State::Failed;
                 job->message = QString::fromStdString(result.error.message);
             }
-            if (job->state == State::Complete) job->message = QString::fromStdString(result.warning);
+            if (job->state == State::Complete) {
+                job->message = QString::fromStdString(result.warning);
+                // A warning means something was left out, so the original must stay.
+                if (job->whenComplete && result.warning.empty()) job->message = job->whenComplete(job->input);
+            }
             auto message = tr("%1 — %2").arg(QFileInfo(job->input).fileName(), stateName(job->state));
             if (!job->message.isEmpty()) message += QStringLiteral(". ") + job->message;
             log_(message, job->input);
