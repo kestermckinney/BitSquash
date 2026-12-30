@@ -1481,7 +1481,8 @@ void UiTests::vaultPasswordChangesAndResets() {
 
     bs::PasswordVault later;
     QVERIFY(!later.unlock("old", 0).isEmpty());
-    // Changing the password of a locked vault leaves it locked.
+    // Changing the password of a locked vault leaves it locked. A wrong try must not block the right one.
+    QVERIFY(!later.changePassword("wrong", "third").isEmpty());
     QCOMPARE(later.changePassword(QString::fromUtf8("n\xc3\xa9w"), "third"), QString());
     QVERIFY(!later.unlocked());
     QCOMPARE(later.unlock("third", 0), QString());

@@ -129,8 +129,14 @@ QString PasswordVault::changePassword(const QString& current, const QString& rep
     const bool wasUnlocked = unlocked();
     auto before = current.toUtf8();
     auto after = replacement.toUtf8();
-    const auto status = SecKeychainChangePassword(impl_->keychain, static_cast<UInt32>(before.size()), before.constData(),
-                                                  static_cast<UInt32>(after.size()), after.constData());
+    // After one wrong password, macOS 15 refuses to change a locked keychain even with the right one.
+    // Unlocking first avoids that and checks the current password.
+    SecKeychainLock(impl_->keychain);
+    auto status = SecKeychainUnlock(impl_->keychain, static_cast<UInt32>(before.size()), before.constData(), true);
+    if (status == errSecSuccess) {
+        status = SecKeychainChangePassword(impl_->keychain, static_cast<UInt32>(before.size()), before.constData(),
+                                           static_cast<UInt32>(after.size()), after.constData());
+    }
     before.fill('\0');
     after.fill('\0');
     if (!wasUnlocked) lock();
