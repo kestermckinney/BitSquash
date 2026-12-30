@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ArchiveEntry.h"
+#include "NativeFile.h"
 #include "Result.h"
 
 #include <cstdint>
@@ -54,7 +55,7 @@ struct AddOptions {
 };
 
 inline bool isMacMetadata(const std::filesystem::path& path) {
-    const auto name = path.filename().string();
+    const auto name = native::pathUtf8(path.filename());
     return name == "__MACOSX" || name == ".DS_Store" || name.starts_with("._");
 }
 

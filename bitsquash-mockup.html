@@ -9,7 +9,7 @@ Every drop-down holds its full list of choices. This is a picture of the app: no
 --><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BitSquash screen mock-up</title>
 <script>
-if (window.bitSquashArchiveView) {
+if (window.bitSquashArchiveView || window.bitSquashPreferencesDialog) {
     document.documentElement.style.visibility = 'hidden';
 }
 </script>
@@ -1730,6 +1730,14 @@ window.installBitSquashPreferences = () => {
         const folderKey = 'prefs-finder/folders';
         const finderFolders = () => [stored[folderKey] || []].flat();
         const prepare = stage => {
+            if (window.bitSquashWindows && ['prefs-quick-look', 'prefs-finder'].includes(cur.id)) {
+                const toggle = (key, title) => '<label class="ck"><input type="checkbox" checked data-preference-key="prefs-explorer/' +
+                    key + '"><span>' + title + '</span></label>';
+                stage.querySelector('.pb').innerHTML = Ft('File Explorer',
+                    toggle('show-presets', 'Show archive presets') +
+                    toggle('show-extra-actions', 'Show test and checksum commands')) +
+                    Ft('ZIP previews', '<span>Choose ZIP previews when you run the BitSquash installer.</span>');
+            }
             const absent = new Set(unavailable[cur.id] || []);
             for (const field of stage.querySelectorAll('input, select, textarea')) {
                 if (!absent.has(identify(field))) continue;
@@ -1951,12 +1959,12 @@ window.installBitSquashPreferences = () => {
                 draw();
                 return;
             }
-            const nativeAction = button.dataset.native ||
+            const nativeAction = button.dataset.native || (
                 cur.id === 'prefs-filtering' && ['Edit…', '+', '−'].includes(text) ? 'filters' :
                 cur.id === 'prefs-files' && ['+', '−'].includes(text) ? 'file-rules' :
                 cur.id === 'prefs-places' && ['+', '−'].includes(text) ? 'favorites' :
                 cur.id === 'prefs-passwords' && text === 'Lock vault' ? 'lock-vault' :
-                cur.id === 'prefs-passwords' && text === 'Change master password…' ? 'change-vault-password' : '';
+                cur.id === 'prefs-passwords' && text === 'Change master password…' ? 'change-vault-password' : '');
             if (nativeAction) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -2032,6 +2040,7 @@ window.installBitSquashPreferences = () => {
             restore();
             if (!allowed.has(location.hash.slice(1))) location.hash = 'prefs-general';
             go();
+            document.documentElement.style.visibility = '';
         };
         bridge.changed.connect((key, value) => {
             if (!key) { bridge.values(refresh); return; }

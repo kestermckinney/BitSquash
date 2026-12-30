@@ -8,7 +8,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <memory>
-#include <unistd.h>
+#include "NativeFile.h"
 
 namespace bs {
 namespace {
@@ -82,7 +82,7 @@ bool encode(Encoder& encoder, BrotliEncoderOperation operation,
         auto remaining = encoder.output.size() - available;
         const auto* data = encoder.output.data();
         while (remaining) {
-            const auto written = write(encoder.descriptor, data, remaining);
+            const auto written = native::writeFile(encoder.descriptor, data, remaining);
             if (written < 0 && errno == EINTR) continue;
             if (written <= 0) return false;
             data += written;
@@ -115,7 +115,11 @@ int freeBrotliWriter(archive*, void* context) {
 
 int openBrotliReader(archive* reader, const std::filesystem::path& path) {
     auto decoder = std::make_unique<Decoder>();
+#ifdef _WIN32
+    decoder->file.reset(_wfopen(path.c_str(), L"rb"));
+#else
     decoder->file.reset(std::fopen(path.c_str(), "rb"));
+#endif
     if (!decoder->file || !decoder->state) return streamError(reader, "Cannot open Brotli stream");
     return archive_read_open(reader, decoder.release(), nullptr, readBrotli, closeBrotliReader);
 }

@@ -5,11 +5,65 @@
 #include <QApplication>
 #include <QFileOpenEvent>
 #include <QFileInfo>
+#ifdef Q_OS_WIN
+#include <QDir>
+#include <QFile>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QStringDecoder>
+#endif
 #include <QTimer>
 #include <QIcon>
 #include <utility>
 
 namespace {
+
+#ifdef Q_OS_WIN
+std::optional<bs::AppLink> explorerLink(const QStringList& arguments) {
+    const auto command = arguments.value(1);
+    bs::AppLink link;
+    if (command == "--explorer-request" && arguments.size() == 3) {
+        const QFileInfo request(arguments.at(2));
+        static const QRegularExpression requestName(QStringLiteral(
+            R"(^BitSquash-Explorer-\{[0-9a-fA-F-]{36}\}\.request$)"));
+        if (request.isSymLink() || !requestName.match(request.fileName()).hasMatch() ||
+            request.dir().canonicalPath().compare(QDir(QDir::tempPath()).canonicalPath(), Qt::CaseInsensitive)) return {};
+        QFile file(request.absoluteFilePath());
+        if (!file.open(QIODevice::ReadOnly)) return {};
+        const auto data = file.read(4 * 1024 * 1024 + 1);
+        file.close();
+        if (data.size() > 4 * 1024 * 1024 || data.size() % 2 != 0) return {};
+        QStringDecoder decoder(QStringDecoder::Utf16LE);
+        const QString contents = decoder.decode(data);
+        if (decoder.hasError()) return {};
+        auto fields = contents.split(QChar(u'\0'));
+        if (fields.size() < 3) return {};
+        link.action = fields.takeFirst();
+        link.preset = fields.takeFirst();
+        link.files = std::move(fields);
+        file.remove();
+    } else if (command == "--explorer" && arguments.size() > 3) {
+        link.action = arguments.at(2);
+        qsizetype start = 3;
+        if (arguments.size() > 5 && arguments.at(start) == "--preset") {
+            link.preset = arguments.at(start + 1);
+            start += 2;
+        }
+        if (arguments.at(start) == "--") ++start;
+        link.files = arguments.mid(start);
+    } else {
+        return {};
+    }
+    if (link.action == "extract-here" || link.action == "extract-desktop") {
+        link.place = link.action == "extract-here" ? QStringLiteral("here") : QStringLiteral("desktop");
+        link.action = QStringLiteral("extract");
+    }
+    if (link.files.isEmpty() ||
+        (link.action != "open" && link.action != "compress" && link.action != "extract" &&
+         link.action != "test" && link.action != "checksums")) return {};
+    return link;
+}
+#endif
 
 class Application final : public QApplication {
 public:
@@ -77,7 +131,18 @@ int main(int argc, char* argv[]) {
     app.showWindow(window);
     if (app.arguments().size() > 1) {
         window.show();
+#ifdef Q_OS_WIN
+        const auto arguments = app.arguments();
+        const auto command = arguments.at(1);
+        if (command == "--explorer" || command == "--explorer-request") {
+            if (const auto request = explorerLink(arguments)) window.openLink(*request);
+            else QMessageBox::warning(&window, QObject::tr("BitSquash"), QObject::tr("Cannot open this File Explorer request."));
+        } else {
+            window.openArchive(command);
+        }
+#else
         window.openArchive(app.arguments().at(1));
+#endif
     }
     return app.exec();
 }

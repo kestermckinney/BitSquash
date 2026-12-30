@@ -36,8 +36,13 @@ void MainWindow::showWelcome() {
     welcome.resize(490, 270);
     auto* layout = new QVBoxLayout(&welcome);
     auto* title = new QLabel(tr("<h2>Welcome to BitSquash</h2>"), &welcome);
+#ifdef Q_OS_WIN
+    auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
+                               "File Explorer commands and ZIP previews are installer options."), &welcome);
+#else
     auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
                                "macOS may ask for access when you first open or save in a protected folder."), &welcome);
+#endif
     text->setWordWrap(true);
     layout->addWidget(title);
     layout->addWidget(text);
@@ -49,7 +54,11 @@ void MainWindow::showWelcome() {
     connect(extensions, &QPushButton::clicked, &welcome, [] { openExtensionSettings(); });
     layout->addWidget(extensions);
 #endif
+#ifdef Q_OS_WIN
+    auto* icon = new QCheckBox(tr("Show BitSquash in the notification area"), &welcome);
+#else
     auto* icon = new QCheckBox(tr("Show BitSquash in the menu bar"), &welcome);
+#endif
     icon->setChecked(QSettings().value("preferences/prefs-general/show-icon-in-the-menu-bar", true).toBool());
     layout->addWidget(icon);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &welcome);

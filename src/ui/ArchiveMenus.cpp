@@ -77,7 +77,8 @@ Status copyDocument(const QString& source, const QString& destination) {
     }
     if (!output.commit()) return Status::failure(1, output.errorString().toStdString());
     // Working copies and saved archives keep the mark of the archive they came from.
-    return writeQuarantine(destination.toStdString(), readQuarantine(source.toStdString()));
+    return writeQuarantine(std::filesystem::u8path(destination.toStdString()),
+                           readQuarantine(std::filesystem::u8path(source.toStdString())));
 }
 
 bool validName(const QString& name) {
@@ -116,6 +117,7 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     add(file, tr("Change Password…"), "change-password");
     add(file, tr("Close Archive"), "close-archive", QKeySequence("Ctrl+Alt+W"));
     add(file, tr("Close Window"), "close-window", QKeySequence::Close);
+    add(file, tr("Quit BitSquash"), "quit", QKeySequence::Quit)->setMenuRole(QAction::QuitRole);
     file->addSeparator();
     add(file, tr("Save"), "save", QKeySequence::Save);
     add(file, tr("Save As…"), "save-as", QKeySequence::SaveAs);
@@ -232,7 +234,6 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     auto* help = menuBar()->addMenu(tr("&Help"));
     add(help, tr("BitSquash Help"), "help", QKeySequence::HelpContents);
 #ifndef NDEBUG
-    add(help, tr("Screen Gallery"), "gallery"); // The design guide, for people who work on BitSquash
 #endif
     add(help, tr("Welcome…"), "welcome");
     add(help, tr("Default Archive Types…"), "archive-types");
@@ -1225,6 +1226,7 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
         return;
     }
     if (action == "close-window") { close(); return; }
+    if (action == "quit") { quitApplication(); return; }
     if (action == "close-archive") { closeArchive(); return; }
     if (action == "minimize") { showMinimized(); return; }
     if (action == "batch-extract" || action == "batch-compress") {
@@ -1236,7 +1238,6 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     if (action == "welcome") { showWelcome(); return; }
     if (action == "archive-types") { manageArchiveTypes(this); return; }
     if (action == "install-cli" || action == "remove-cli") { manageCli(action == "install-cli"); return; }
-    if (action == "gallery") { showScreenGallery(this); return; }
     if (action == "settings" || action == "save-presets" || action == "extract-presets") {
         showPreferences(this, action == "settings" ? QStringLiteral("prefs-general") : "prefs-" + action,
                         [this](const QString& command) { runMenuCommand(command); });

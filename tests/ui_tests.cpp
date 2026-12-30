@@ -12,6 +12,8 @@
 #include "platform/SharedSettings.h"
 #include <pthread/qos.h>
 #endif
+#include <archive.h>
+#include <archive_entry.h>
 #include <zip.h>
 #include "core/EditableArchive.h"
 #include "ui/ArchiveFilters.h"
@@ -68,7 +70,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <array>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -79,7 +84,7 @@ QVariant browserValue(QWebEngineView* screen, const QString& script) {
     QEventLoop loop;
     auto result = std::make_shared<QVariant>();
     const QPointer<QEventLoop> lifetime(&loop);
-    QTimer::singleShot(1000, &loop, &QEventLoop::quit);
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit); // Debug builds of the page engine are slow.
     screen->page()->runJavaScript(script, [lifetime, result](const QVariant& value) {
         *result = value;
         if (lifetime) lifetime->quit();
@@ -126,6 +131,7 @@ private slots:
     void checksFilenameEncryptedSevenZip();
     void editsNonSolidSevenZip();
     void sevenZipEntryNames();
+    void opensSevenZipWithLargeListing();
     void sevenZipLinksAndPermissions();
     void failedSevenZipExtractionKeepsExistingFile();
     void renamedLayoutKeepsLinks_data();
@@ -180,6 +186,7 @@ private slots:
     void archivePageActionsRouteCorrectly();
     void preferencesBridgeValidatesAndRoutes();
     void preferencesControlsWork();
+    void settingsButtonsOpenTheirWindow();
     void settingsChangesReachMainWindow();
     void mainWindowViewMenuReachesPage();
     void checksumsDialogActions();
@@ -366,10 +373,14 @@ void UiTests::sevenZipEntryNames() {
     namespace fs = std::filesystem;
     // std::filesystem keeps the exact bytes. QFile would decompose accented names on macOS.
     const std::vector<std::string> names{"caf\xc3\xa9.txt", "cafe\xcc\x81 2.txt", "\xe6\x97\xa5\xe6\x9c\xac.txt",
-        "@at.txt", "-dash.txt", "st*r.txt", "\"quoted\"", " spaces "};
+        "@at.txt", "-dash.txt", " leading.txt",
+#ifndef Q_OS_WIN
+        "st*r.txt", "\"quoted\"", " spaces ", // Windows does not allow these names.
+#endif
+    };
     const fs::path source = temp.filePath("names").toStdString();
     fs::create_directories(source);
-    for (const auto& name : names) std::ofstream(source / name) << "data " << name;
+    for (const auto& name : names) std::ofstream(source / fs::u8path(name)) << "data " << name;
     const auto path = temp.filePath("names.7z");
     const auto created = bs::createArchive(path.toStdString(), {source}, bs::ArchiveFormat::SevenZip);
     QVERIFY2(created, created.error.message.c_str());
@@ -388,7 +399,7 @@ void UiTests::sevenZipEntryNames() {
     const auto extracted = archive.value().extract(temp.filePath("out").toStdString(), {});
     QVERIFY2(extracted, extracted.error.message.c_str());
     for (const auto& name : names) {
-        std::ifstream file(fs::path(temp.filePath("out").toStdString()) / "names" / name);
+        std::ifstream file(fs::path(temp.filePath("out").toStdString()) / "names" / fs::u8path(name));
         QCOMPARE(std::string(std::istreambuf_iterator<char>(file), {}), "data " + name);
     }
 
@@ -409,6 +420,32 @@ void UiTests::sevenZipEntryNames() {
     QVERIFY(after.contains("names/\xc3\xbc.txt"));
 }
 
+void UiTests::opensSevenZipWithLargeListing() {
+    if (bs::sevenZipExecutable().isEmpty()) QSKIP("7-Zip console tool not bundled");
+    QTemporaryDir temp;
+    const auto path = temp.filePath("large.7z").toStdString();
+    // Long names make 7-Zip print more than 32 MB without needing many entries.
+    constexpr int count = 40'000;
+    const std::string folder(1'000, 'n');
+    std::unique_ptr<archive, decltype(&archive_write_free)> writer(archive_write_new(), archive_write_free);
+    QCOMPARE(archive_write_set_format_7zip(writer.get()), ARCHIVE_OK);
+    QCOMPARE(archive_write_open_filename(writer.get(), path.c_str()), ARCHIVE_OK);
+    std::unique_ptr<archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(), archive_entry_free);
+    for (int index = 0; index < count; ++index) {
+        archive_entry_clear(entry.get());
+        archive_entry_set_pathname(entry.get(), (folder + '/' + std::to_string(index)).c_str());
+        archive_entry_set_filetype(entry.get(), AE_IFREG);
+        archive_entry_set_perm(entry.get(), 0644);
+        archive_entry_set_size(entry.get(), 0);
+        if (archive_write_header(writer.get(), entry.get()) != ARCHIVE_OK) QFAIL(archive_error_string(writer.get()));
+    }
+    QCOMPARE(archive_write_close(writer.get()), ARCHIVE_OK);
+
+    const auto opened = bs::ArchiveAccess::open(path);
+    QVERIFY2(opened, opened ? "" : opened.error().message.c_str());
+    QCOMPARE(opened.value().stats().value().fileCount, count);
+}
+
 void UiTests::sevenZipLinksAndPermissions() {
     if (bs::sevenZipExecutable().isEmpty()) QSKIP("7-Zip console tool not bundled");
     namespace fs = std::filesystem;
@@ -418,7 +455,7 @@ void UiTests::sevenZipLinksAndPermissions() {
     QVERIFY(writeText(temp.filePath("input/plain.txt"), "plain"));
     fs::permissions(root / "input/bin/run.sh", fs::perms(0755));
     fs::create_symlink("bin/run.sh", root / "input/link");
-    fs::create_symlink("bin", root / "input/folder");
+    fs::create_directory_symlink("bin", root / "input/folder");
     fs::create_symlink("missing", root / "input/dangling");
     for (const std::string password : {"", "test passphrase"}) {
         bs::AddOptions options;
@@ -434,8 +471,12 @@ void UiTests::sevenZipLinksAndPermissions() {
         QCOMPARE(fs::read_symlink(output / "input/link"), fs::path("bin/run.sh"));
         QCOMPARE(fs::read_symlink(output / "input/folder"), fs::path("bin"));
         QCOMPARE(fs::read_symlink(output / "input/dangling"), fs::path("missing"));
+        QCOMPARE(readText(QString::fromStdString((output / "input/link").string())), QByteArray("#!/bin/sh\n"));
+        QVERIFY(fs::is_regular_file(output / "input/folder/run.sh"));
+#ifndef Q_OS_WIN // Windows has no execute permission.
         QVERIFY(QFileInfo(QString::fromStdString((output / "input/bin/run.sh").string())).isExecutable());
         QVERIFY(!QFileInfo(QString::fromStdString((output / "input/plain.txt").string())).isExecutable());
+#endif
     }
 }
 
@@ -577,6 +618,7 @@ void UiTests::savesFilteredLayout() {
     QVERIFY(source.exists("Nested Folder/Hello world.txt"));
     QVERIFY(source.exists("Nested Folder/drop.log"));
 
+    opened = bs::Error(1, "closed"); // Windows does not remove a file that is still open.
     QVERIFY(QFile::remove(QString::fromStdString(output)));
     bs::AddOptions splitOptions;
     splitOptions.splitBytes = 128;
@@ -778,13 +820,11 @@ void UiTests::routesEmptyWorkspaceActions() {
     bs::ArchiveScreen screen;
     screen.show();
     QSignalSpy actions(&screen, &bs::ArchiveScreen::archiveAction);
-    QSignalSpy previews(&screen, &bs::ArchiveScreen::previewRequested);
     QTRY_VERIFY(browserValue(&screen, "document.querySelector('#stage h3')?.textContent === 'Drop files here'").toBool());
-    QVERIFY(browserValue(&screen, "getComputedStyle(document.querySelector('#rail')).display === 'none'").toBool());
+    QVERIFY(browserValue(&screen, "!document.querySelector('#rail, #bitsquash-spec')").toBool());
     QVERIFY(browserValue(&screen, R"JS(document.querySelector('[data-act="command:add-files"]').click(); true)JS").toBool());
     QTRY_COMPARE(actions.size(), 1);
     QCOMPARE(actions.takeFirst().at(0).toString(), QStringLiteral("add-files"));
-    QCOMPARE(previews.size(), 0);
 }
 
 QWebEngineView* openSettings(QWidget& parent, const QString& page) {
@@ -800,6 +840,22 @@ QWebEngineView* openSettings(QWidget& parent, const QString& page) {
 void UiTests::settingsPageShowsStoredValues() {
     QSettings settings;
     settings.beginGroup("preferences");
+#ifdef Q_OS_WIN
+    // Windows shows the File Explorer options in place of Quick Look.
+    settings.setValue("prefs-explorer/show-presets", false);
+    settings.setValue("prefs-explorer/show-extra-actions", true);
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-quick-look");
+    QVERIFY(view);
+    const auto field = [](const QString& key) {
+        return QStringLiteral("document.querySelector('[data-preference-key=\"prefs-explorer/%1\"]')").arg(key);
+    };
+    QTRY_COMPARE(browserValue(view, field("show-presets") + ".checked"), QVariant(false));
+    QTRY_COMPARE(browserValue(view, field("show-extra-actions") + ".checked"), QVariant(true));
+    browserValue(view, field("show-presets") + ".click(); true");
+    QTRY_COMPARE(QSettings().value("preferences/prefs-explorer/show-presets").toBool(), true);
+    settings.remove("prefs-explorer");
+#else
     settings.setValue("prefs-quick-look/kind", true);
     settings.setValue("prefs-quick-look/size", false);
     settings.setValue("prefs-quick-look/size-in-mb", 42);
@@ -816,12 +872,13 @@ void UiTests::settingsPageShowsStoredValues() {
     browserValue(view, "(() => { const f = " + field("size-in-mb") + "; f.value = 77; f.dispatchEvent(new Event('input')); return 1; })()");
     QTRY_COMPARE(QSettings().value("preferences/prefs-quick-look/size-in-mb").toInt(), 77);
     settings.remove("prefs-quick-look");
+#endif
 }
 
 // Each control in Settings must be listed here together with the code that reads it.
 // Hide a control in installBitSquashPreferences() until it does something.
 void UiTests::everySettingHasAnEffect() {
-    const QMap<QString, QStringList> handled{
+    QMap<QString, QStringList> handled{
         {"prefs-general", {"open-an-empty-archive-window", "open-the-drop-bar", "quit-when-the-last-window-closes",
             "show-icon-in-the-menu-bar", "always-use-direct-mode", "extract-at-once-when-opened-from-finder",
             "mac-only-files-when-adding", "file-edited-in-another-app", "if-a-file-exists", "if-a-folder-exists",
@@ -847,12 +904,16 @@ void UiTests::everySettingHasAnEffect() {
             "say-today-and-yesterday", "show-sizes-in-kib-mib-and-gib", "drop-numbers-at-the-end-of-names", "drop-the-extension",
             "start-the-save-dialog-with-the-default-preset", "do-not-quarantine-extracted-apps"}},
     };
-    const QMap<QString, QStringList> buttons{
+    QMap<QString, QStringList> buttons{
         {"prefs-save-presets", {"+", "−"}}, {"prefs-extract-presets", {"+", "−"}}, {"prefs-filtering", {"+", "−", "Edit…"}},
         {"prefs-archive-types", {"Choose Default Archive Types…"}}, {"prefs-files", {"Edit Double-click Rules…"}},
         {"prefs-passwords", {"Change master password…"}},
         {"prefs-places", {"Edit Favorite Folders…", "Restore defaults"}}, {"prefs-finder", {"+", "−"}}, {"prefs-advanced", {"Choose…"}},
     };
+#ifdef Q_OS_WIN
+    handled["prefs-quick-look"] = handled["prefs-finder"] = {"show-presets", "show-extra-actions"};
+    buttons.remove("prefs-finder");
+#endif
     QWidget parent;
     auto* view = openSettings(parent, "prefs-general");
     QVERIFY(view);
@@ -1014,6 +1075,9 @@ void UiTests::speedSettingsReachTheJob() {
 }
 
 void UiTests::choosesFinderFolders() {
+#ifdef Q_OS_WIN
+    QSKIP("Finder folder selection is macOS-specific");
+#endif
     const QString key = "preferences/prefs-finder/folders";
     QSettings().setValue(key, QStringList{"/one", "/two"});
     QWidget parent;
@@ -1353,7 +1417,8 @@ void UiTests::parsesLinks() {
     QTemporaryDir temp;
     const auto file = temp.filePath("my photos & 100% a+b #1.zip");
     QVERIFY(writeText(file, "x"));
-    const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(file, "/"));
+    // A link writes C:/folder as /C:/folder.
+    const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(file.startsWith('/') ? file : '/' + file, "/"));
     const auto parse = [](const QString& text) { return bs::parseAppLink(QUrl(text)); };
 
     auto link = parse("bitsquash://open" + encoded);
@@ -1369,6 +1434,10 @@ void UiTests::parsesLinks() {
     QCOMPARE(link.action, "collect");
     QVERIFY(link.files.isEmpty() && !link.missing);
     QVERIFY(parse("bitsquash://extract/x?/no/such/file.zip").missing);
+#ifdef Q_OS_WIN
+    QVERIFY(parse("bitsquash://open?file=file://localhost/C$/Windows/win.ini").missing);
+    QVERIFY(parse("bitsquash://open?//localhost/C$/Windows/win.ini").missing);
+#endif
 
     // The form that the extensions send.
     const auto fileValue = QString::fromLatin1(QUrl::toPercentEncoding(QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded)));
@@ -1510,7 +1579,7 @@ void UiTests::queuedPresetMovesArchive() {
 }
 
 void UiTests::vaultPasswordChangesAndResets() {
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     // The vault of the test app lives in its own folder.
     const auto folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QVERIFY(folder.contains("BitSquashUiTest"));
@@ -1518,6 +1587,7 @@ void UiTests::vaultPasswordChangesAndResets() {
     QCOMPARE(vault.reset(), QString());
     QVERIFY(!vault.exists());
     QVERIFY(!vault.changePassword("old", "new").isEmpty());
+#ifdef Q_OS_MACOS
     // The idle limit must reach the keychain itself.
     const auto limits = [&folder] {
         QProcess tool;
@@ -1530,6 +1600,11 @@ void UiTests::vaultPasswordChangesAndResets() {
     QVERIFY2(limits().contains("lock-on-sleep") && limits().contains("timeout=660s"), qPrintable(limits()));
     QCOMPARE(vault.unlock("old", 0), QString());
     QVERIFY2(limits().contains("lock-on-sleep") && limits().contains("no-timeout"), qPrintable(limits()));
+#else
+    QCOMPARE(vault.unlock("old", 1), QString());
+    QTRY_VERIFY_WITH_TIMEOUT(!vault.unlocked(), 1500);
+    QCOMPARE(vault.unlock("old", 0), QString());
+#endif
     QCOMPARE(vault.save("/tmp/a.zip", "secret"), QString());
 
     QVERIFY(!vault.changePassword("wrong", "new").isEmpty());
@@ -1797,8 +1872,8 @@ void UiTests::helpButtonOpensItsTopic() {
     auto* view = window->findChild<QWebEngineView*>();
     const QString title = "document.querySelector('article:not([hidden]) h1')?.textContent";
     QTRY_COMPARE(browserValue(view, title).toString(), "Extract files");
-    QTRY_VERIFY(browserValue(view, "document.fonts.check('700 20px Gabarito') && "
-        "[...document.querySelectorAll('article:not([hidden]) img')].every(i => i.naturalWidth > 0)").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(browserValue(view, "document.fonts.check('700 20px Gabarito') && "
+        "[...document.querySelectorAll('article:not([hidden]) img')].every(i => i.naturalWidth > 0)").toBool(), 15000);
 
     // The same window shows the next topic.
     bs::showHelp(&dialog, bs::HelpTopic::Passwords);
@@ -2189,6 +2264,35 @@ void UiTests::preferencesBridgeValidatesAndRoutes() {
     bs::showPreferences(&parent, "prefs-places");
     QCOMPARE(parent.findChildren<QDialog*>("bitSquashPreferences").size(), 1);
     QTRY_COMPARE(view->url().fragment(), QStringLiteral("prefs-places"));
+}
+
+void UiTests::settingsButtonsOpenTheirWindow() {
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-general");
+    QVERIFY(view);
+    auto* bridge = parent.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+    QSignalSpy requested(bridge, &bs::PreferencesBridge::requested);
+    const std::vector<std::array<QString, 3>> buttons{
+        {"prefs-archive-types", "Choose Default Archive Types…", "archive-types"},
+        {"prefs-files", "Edit Double-click Rules…", "file-rules"},
+        {"prefs-places", "Edit Favorite Folders…", "favorites"},
+        {"prefs-filtering", "+", "filters"},
+        {"prefs-filtering", "−", "filters"},
+        {"prefs-filtering", "Edit…", "filters"},
+        {"prefs-passwords", "Lock vault", "lock-vault"},
+        {"prefs-passwords", "Change master password…", "change-vault-password"},
+    };
+    for (const auto& [page, text, action] : buttons) {
+        browserValue(view, QStringLiteral("location.hash = '%1'; true").arg(page));
+        // The macros can run their expression more than once, so the click stays outside them.
+        const auto button = QStringLiteral("(location.hash === '#%1' ? [...document.querySelectorAll('#stage button')] : [])"
+            ".find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === '%2')").arg(page, text);
+        QTRY_VERIFY2(browserValue(view, "Boolean(" + button + ")").toBool(), qPrintable(page + ": " + text));
+        browserValue(view, button + ".click(); true");
+        QTRY_COMPARE(requested.size(), 1);
+        QCOMPARE(requested.takeFirst().at(0).toString(), action);
+    }
 }
 
 void UiTests::preferencesControlsWork() {
@@ -3083,6 +3187,16 @@ void UiTests::benchmarkArchive() {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef Q_OS_WIN
+    // The offscreen platform has no fonts of its own, which gives every control a wrong size.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR")) {
+        qputenv("QT_QPA_FONTDIR", qgetenv("SystemRoot") + "/Fonts");
+    }
+#ifdef QT_DEBUG
+    // The Chromium sandbox stops the page process of debug Qt builds. Release builds keep it on.
+    qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
+#endif
+#endif
     QApplication app(argc, argv);
     QTemporaryDir settings;
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -3095,7 +3209,15 @@ int main(int argc, char** argv) {
     QSettings().setValue("preferences/prefs-advanced/log-detail", 1);
     QSettings().setValue("preferences/prefs-advanced/index-archives-in-spotlight", false);
     UiTests suite;
-    return QTest::qExec(&suite, argc, argv);
+    const int result = QTest::qExec(&suite, argc, argv);
+#if defined(Q_OS_WIN) && defined(QT_DEBUG)
+    // Debug Qt builds can stop in a Chromium check while the page engine shuts down, after the last test.
+    settings.remove();
+    std::fflush(nullptr);
+    std::_Exit(result);
+#else
+    return result;
+#endif
 }
 
 #include "ui_tests.moc"

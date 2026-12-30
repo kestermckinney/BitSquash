@@ -3,7 +3,15 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QHash>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <limits>
+#else
 #include <iconv.h>
+#endif
 
 namespace bs {
 
@@ -11,12 +19,33 @@ std::function<std::string(const std::string&)> archivePathMapping(
     const std::vector<ArchiveEntry>& entries, int encoding, ArchiveRename mode) {
     if (encoding == 0 && mode == ArchiveRename::Keep) return {};
     QHash<QString, QString> decoded;
+#ifdef Q_OS_WIN
+    constexpr unsigned codePages[]{0, 437, 1252, 10000, 932, 866};
+#else
     constexpr const char* codePages[]{nullptr, "CP437", "CP1252", "MACINTOSH", "CP932", "CP866"};
+#endif
     if (encoding > 0 && encoding < int(std::size(codePages))) {
+#ifndef Q_OS_WIN
         auto converter = iconv_open("UTF-8", codePages[encoding]);
-        if (converter != reinterpret_cast<iconv_t>(-1)) {
+        const bool canDecode = converter != reinterpret_cast<iconv_t>(-1);
+#else
+        const bool canDecode = IsValidCodePage(codePages[encoding]);
+#endif
+        if (canDecode) {
             for (const auto& entry : entries) {
                 if (entry.legacyNameBytes.empty()) continue;
+#ifdef Q_OS_WIN
+                const auto& input = entry.legacyNameBytes;
+                if (input.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) continue;
+                const auto size = static_cast<int>(input.size());
+                const int length = MultiByteToWideChar(codePages[encoding], MB_ERR_INVALID_CHARS,
+                                                       input.data(), size, nullptr, 0);
+                if (!length) continue;
+                std::wstring wide(length, L'\0');
+                if (!MultiByteToWideChar(codePages[encoding], MB_ERR_INVALID_CHARS,
+                                         input.data(), size, wide.data(), length)) continue;
+                auto replacement = QString::fromStdWString(wide);
+#else
                 auto input = entry.legacyNameBytes;
                 char* from = input.data();
                 auto remaining = input.size();
@@ -25,8 +54,9 @@ std::function<std::string(const std::string&)> archivePathMapping(
                 auto capacity = static_cast<std::size_t>(bytes.size());
                 iconv(converter, nullptr, nullptr, nullptr, nullptr);
                 if (iconv(converter, &from, &remaining, &to, &capacity) == static_cast<std::size_t>(-1)) continue;
-                auto name = QString::fromStdString(entry.path);
                 auto replacement = QString::fromUtf8(bytes.constData(), to - bytes.data());
+#endif
+                auto name = QString::fromStdString(entry.path);
                 replacement.replace('\\', '/');
                 while (replacement.startsWith("./")) replacement.remove(0, 2);
                 while (replacement.startsWith('/')) replacement.remove(0, 1);
@@ -39,7 +69,9 @@ std::function<std::string(const std::string&)> archivePathMapping(
                     if (!decoded.contains(name)) decoded.insert(name, replacement);
                 }
             }
+#ifndef Q_OS_WIN
             iconv_close(converter);
+#endif
         }
     }
     return [decoded = std::move(decoded), mode](const std::string& path) {

@@ -16,7 +16,7 @@ if(CMAKE_OSX_DEPLOYMENT_TARGET)
     set(BITSQUASH_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
 
-if(NOT APPLE)
+if(NOT APPLE AND NOT WIN32)
     message(WARNING "BitSquash is currently developed for macOS first; other platforms are untested.")
 endif()
 
@@ -24,6 +24,10 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Test WebEngineWidget
 block(SCOPE_FOR VARIABLES)
     include(cmake/ArchiveDependencies.cmake)
 endblock()
+
+if(MSVC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
+endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     add_compile_options(-Wall -Wextra -Wpedantic)
@@ -60,8 +64,12 @@ add_library(bitsquash-core STATIC
     src/core/ArchiveJob.cpp
 )
 target_include_directories(bitsquash-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-find_package(Iconv REQUIRED)
-target_link_libraries(bitsquash-core PUBLIC bitsquash-engine Qt6::Core Qt6::Concurrent PRIVATE Iconv::Iconv)
+target_link_libraries(bitsquash-core PUBLIC bitsquash-engine Qt6::Core Qt6::Concurrent)
+if(NOT WIN32)
+    find_package(Iconv REQUIRED)
+    target_link_libraries(bitsquash-core PRIVATE Iconv::Iconv)
+endif()
+
 
 # ---------------------------------------------------------------------------
 # UI library (Qt Widgets).
@@ -99,7 +107,13 @@ if(APPLE)
     target_link_libraries(bitsquash-ui PRIVATE "-framework AppKit" "-framework Security" "-framework UniformTypeIdentifiers" "-framework CoreSpotlight")
     set_source_files_properties(src/platform/PasswordVaultMac.mm PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
 else()
-    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServices.cpp src/platform/PasswordVault.cpp)
+    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServices.cpp)
+    if(WIN32)
+        target_sources(bitsquash-ui PRIVATE src/platform/PasswordVaultWindows.cpp)
+        target_link_libraries(bitsquash-ui PRIVATE crypt32 ole32 shell32)
+    else()
+        target_sources(bitsquash-ui PRIVATE src/platform/PasswordVault.cpp)
+    endif()
 endif()
 set(BITSQUASH_RELEASE_FEED "" CACHE STRING "HTTPS release feed for update notices")
 if(BITSQUASH_RELEASE_FEED)
@@ -121,11 +135,14 @@ file(GLOB help_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
 add_executable(BitSquash MACOSX_BUNDLE
     src/app/main.cpp
 )
+if(WIN32)
+    set_target_properties(BitSquash PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-engine Qt6::Widgets)
 target_compile_definitions(BitSquash PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 qt_add_resources(BitSquash bitsquash_assets
     PREFIX "/bitsquash"
-    FILES bitsquash-mockup.html assets/BitSquash.png ${help_files}
+    FILES src/ui/runtime.html assets/BitSquash.png ${help_files}
 )
 if(APPLE)
     target_sources(BitSquash PRIVATE assets/BitSquash.icns src/app/BitSquash.sdef)
@@ -145,7 +162,11 @@ set_target_properties(BitSquash PROPERTIES
 # CLI and shared preset settings.
 # ---------------------------------------------------------------------------
 add_executable(bitsquash-cli src/cli/main.cpp)
-set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash")
+if(WIN32)
+    set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash-cli")
+else()
+    set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash")
+endif()
 target_link_libraries(bitsquash-cli PRIVATE bitsquash-core Qt6::Core)
 target_compile_definitions(bitsquash-cli PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 if(APPLE)
@@ -266,13 +287,13 @@ if(APPLE)
 endif()
 
 add_executable(bitsquash-ui-tests tests/ui_tests.cpp)
-target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui Qt6::Test)
+target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui archive_static Qt6::Test)
 if(APPLE)
     target_link_libraries(bitsquash-ui-tests PRIVATE "-framework CoreFoundation")
 endif()
 qt_add_resources(bitsquash-ui-tests bitsquash_test_assets
     PREFIX "/bitsquash"
-    FILES bitsquash-mockup.html ${help_files}
+    FILES src/ui/runtime.html ${help_files}
 )
 add_test(NAME ui-tests COMMAND bitsquash-ui-tests)
 set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")
@@ -287,8 +308,96 @@ if(APPLE AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
     target_compile_definitions(bitsquash-help-pictures PRIVATE BITSQUASH_SETTINGS_DOMAIN="org.bitsquash.HelpPictures")
     target_link_libraries(bitsquash-help-pictures PRIVATE bitsquash-ui
         "-framework AppKit" "-framework QuickLookUI" "-framework UniformTypeIdentifiers")
-    qt_add_resources(bitsquash-help-pictures bitsquash_help_picture_assets PREFIX "/bitsquash" FILES bitsquash-mockup.html)
+    qt_add_resources(bitsquash-help-pictures bitsquash_help_runtime_assets PREFIX "/bitsquash" FILES src/ui/runtime.html)
     add_custom_target(help-pictures
         COMMAND bitsquash-help-pictures "${CMAKE_CURRENT_SOURCE_DIR}/help/images"
         USES_TERMINAL)
+endif()
+if(WIN32)
+    enable_language(RC)
+    configure_file(src/app/BitSquash.rc.in "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.rc" @ONLY)
+    target_sources(BitSquash PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.rc")
+    target_sources(bitsquash-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.rc")
+    add_subdirectory(extensions/windows)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/installer-version.nsh"
+        "!define BITSQUASH_VERSION \"${PROJECT_VERSION}\"\n")
+    get_target_property(bitsquash_qmake Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(bitsquash_qt_bin "${bitsquash_qmake}" DIRECTORY)
+    set_tests_properties(engine-tests cli-tests ui-tests PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${bitsquash_qt_bin}")
+    find_program(BITSQUASH_WINDEPLOYQT windeployqt HINTS "${bitsquash_qt_bin}" REQUIRED)
+    set(bitsquash_deploy_dir "${CMAKE_CURRENT_BINARY_DIR}/deploy/$<CONFIG>")
+    get_filename_component(bitsquash_msvc_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(GLOB bitsquash_crt_dirs
+        "${bitsquash_msvc_bin}/../../../../../../Redist/MSVC/*/x64/Microsoft.VC*.CRT")
+    list(SORT bitsquash_crt_dirs COMPARE NATURAL ORDER DESCENDING)
+    if(bitsquash_crt_dirs)
+        list(GET bitsquash_crt_dirs 0 bitsquash_crt_dir)
+        file(GLOB bitsquash_crt_files "${bitsquash_crt_dir}/*.dll")
+    endif()
+    set(bitsquash_windows_helper_commands)
+    if(BITSQUASH_7ZZ_EXECUTABLE)
+        get_filename_component(bitsquash_sevenzip_dir "${BITSQUASH_7ZZ_EXECUTABLE}" DIRECTORY)
+        list(APPEND bitsquash_windows_helper_commands
+            COMMAND ${CMAKE_COMMAND} -E copy "${BITSQUASH_7ZZ_EXECUTABLE}" "${bitsquash_deploy_dir}/7z.exe")
+        add_custom_command(TARGET bitsquash-cli POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BITSQUASH_7ZZ_EXECUTABLE}" "$<TARGET_FILE_DIR:bitsquash-cli>/7z.exe")
+        add_dependencies(BitSquash bitsquash-cli)
+        foreach(helper_file 7z.dll License.txt)
+            if(EXISTS "${bitsquash_sevenzip_dir}/${helper_file}")
+                add_custom_command(TARGET bitsquash-cli POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bitsquash_sevenzip_dir}/${helper_file}" "$<TARGET_FILE_DIR:bitsquash-cli>")
+                list(APPEND bitsquash_windows_helper_commands
+                    COMMAND ${CMAKE_COMMAND} -E copy "${bitsquash_sevenzip_dir}/${helper_file}" "${bitsquash_deploy_dir}")
+            endif()
+        endforeach()
+    endif()
+    set(BITSQUASH_WINDOWS_PUBLISHER "" CACHE STRING "Subject of the Windows package signing certificate")
+    if(BITSQUASH_WINDOWS_PUBLISHER)
+        configure_file(extensions/windows/AppxManifest.xml.in
+            "${CMAKE_CURRENT_BINARY_DIR}/explorer-package/AppxManifest.xml" @ONLY)
+        set(bitsquash_identity_element
+            "<msix xmlns=\"urn:schemas-microsoft-com:msix.v1\" publisher=\"${BITSQUASH_WINDOWS_PUBLISHER}\" packageName=\"BitSquash.Explorer\" applicationId=\"BitSquash\"/>")
+    endif()
+    configure_file(extensions/windows/BitSquash.manifest.in
+        "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.manifest" @ONLY)
+    target_sources(BitSquash PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.manifest")
+    unset(bitsquash_identity_element)
+    configure_file(extensions/windows/BitSquash.manifest.in
+        "${CMAKE_CURRENT_BINARY_DIR}/bitsquash-cli.manifest" @ONLY)
+    target_sources(bitsquash-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/bitsquash-cli.manifest")
+    if(BITSQUASH_WINDOWS_PUBLISHER)
+        configure_file(assets/BitSquash.png "${CMAKE_CURRENT_BINARY_DIR}/explorer-package/BitSquash.png" COPYONLY)
+    endif()
+    set(bitsquash_deploy_licenses "${bitsquash_deploy_dir}/Licenses")
+    set(bitsquash_license_sources LICENSE BitSquash.txt THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md
+        third_party/libzip/LICENSE libzip.txt third_party/libarchive/COPYING libarchive.txt
+        third_party/brotli/LICENSE Brotli.txt third_party/xz/COPYING XZ.txt third_party/zstd/LICENSE Zstandard.txt)
+    set(bitsquash_license_commands)
+    while(bitsquash_license_sources)
+        list(POP_FRONT bitsquash_license_sources source name)
+        list(APPEND bitsquash_license_commands
+            COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/${source}" "${bitsquash_deploy_licenses}/${name}")
+    endwhile()
+    foreach(dependency bzip2 libxml2 zlib)
+        set(source "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${dependency}/copyright")
+        if(EXISTS "${source}")
+            list(APPEND bitsquash_license_commands
+                COMMAND ${CMAKE_COMMAND} -E copy "${source}" "${bitsquash_deploy_licenses}/${dependency}.txt")
+        endif()
+    endforeach()
+    add_custom_target(deploy
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${bitsquash_deploy_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:BitSquash>" "$<TARGET_FILE:bitsquash-cli>" "$<TARGET_FILE:bitsquash-explorer>" "$<TARGET_FILE:bitsquash-explorer-preview>"
+            "${bitsquash_deploy_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/ExplorerPackage.ps1"
+            "${bitsquash_deploy_dir}"
+        COMMAND "${BITSQUASH_WINDEPLOYQT}" --no-compiler-runtime
+            "${bitsquash_deploy_dir}/BitSquash.exe"
+        COMMAND ${CMAKE_COMMAND} -E copy ${bitsquash_crt_files} "${bitsquash_deploy_dir}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${bitsquash_deploy_licenses}"
+        ${bitsquash_license_commands}
+        ${bitsquash_windows_helper_commands}
+        DEPENDS BitSquash bitsquash-cli bitsquash-explorer bitsquash-explorer-preview
+        VERBATIM)
 endif()

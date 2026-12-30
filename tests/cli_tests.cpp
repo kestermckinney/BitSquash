@@ -29,7 +29,12 @@ class CliTests : public QObject {
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("BITSQUASH_SETTINGS_DIR", path("settings"));
         process.setProcessEnvironment(environment);
-        process.start(QDir(QCoreApplication::applicationDirPath()).filePath("bitsquash"), arguments);
+#ifdef Q_OS_WIN
+        const auto executable = QStringLiteral("bitsquash-cli.exe");
+#else
+        const auto executable = QStringLiteral("bitsquash");
+#endif
+        process.start(QDir(QCoreApplication::applicationDirPath()).filePath(executable), arguments);
         process.write(input);
         process.closeWriteChannel();
         if (!process.waitForFinished(30000)) return {-1, {}, process.errorString()};
@@ -129,6 +134,18 @@ private slots:
         QCOMPARE(grouped.keys(), (QStringList{"bundle", "bundle/Tool.app", "bundle/notes.txt"}));
         QCOMPARE(grouped.value("bundle/Tool.app"), 8);
         QVERIFY(preview("1").contains("bundle/Tool.app/Contents/tool"));
+    }
+
+    void unicodePathsRoundTrip() {
+        const auto input = path(QStringLiteral("\u65e5\u672c\u8a9e/\u00e9.txt"));
+        const auto archive = path(QStringLiteral("\u3042\u308a\u304c\u3068\u3046.zip"));
+        const auto destination = path(QStringLiteral("\u03b4\u03bf\u03ba\u03b9\u03bc\u03ae"));
+        QVERIFY(write(input, "unicode content"));
+        const auto saved = run({"compress", input, "--out", archive});
+        QVERIFY2(saved.code == 0, qPrintable(saved.errors));
+        const auto extracted = run({"extract", archive, "--to", destination});
+        QVERIFY2(extracted.code == 0, qPrintable(extracted.errors));
+        QVERIFY(QFile::exists(destination + QStringLiteral("/\u00e9.txt")));
     }
 
     void readsPasswordFromInput() {

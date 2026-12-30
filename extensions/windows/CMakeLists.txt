@@ -1,0 +1,11 @@
+add_library(bitsquash-explorer SHARED ExplorerCommand.cpp ExplorerCommand.def)
+target_compile_definitions(bitsquash-explorer PRIVATE UNICODE _UNICODE NOMINMAX)
+target_compile_options(bitsquash-explorer PRIVATE /utf-8)
+target_link_libraries(bitsquash-explorer PRIVATE ole32 shlwapi runtimeobject advapi32)
+set_target_properties(bitsquash-explorer PROPERTIES OUTPUT_NAME "BitSquashExplorer")
+
+add_library(bitsquash-explorer-preview SHARED ArchivePreview.cpp ExplorerCommand.def)
+target_compile_definitions(bitsquash-explorer-preview PRIVATE UNICODE _UNICODE NOMINMAX)
+target_compile_options(bitsquash-explorer-preview PRIVATE /utf-8)
+target_link_libraries(bitsquash-explorer-preview PRIVATE archive_static ole32 runtimeobject user32 gdi32 comctl32)
+set_target_properties(bitsquash-explorer-preview PROPERTIES OUTPUT_NAME "BitSquashExplorerPreview")

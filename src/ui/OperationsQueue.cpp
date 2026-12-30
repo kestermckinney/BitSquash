@@ -109,7 +109,7 @@ Status perform(BatchOperation operation, const QString& input, const QString& ta
     } else {
         AddOptions settings;
         settings.shouldCancel = cancel;
-        result = createArchiveFile(staged.toStdString(), {input.toStdString()}, ArchiveFormat::Zip, settings, checkpoint);
+        result = createArchiveFile(std::filesystem::u8path(staged.toStdString()), {std::filesystem::u8path(input.toStdString())}, ArchiveFormat::Zip, settings, checkpoint);
     }
     if (!result) return result;
     std::unique_lock lock(control.mutex);

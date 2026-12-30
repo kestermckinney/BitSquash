@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     }
     input.close();
     if (!std::cin.eof() || !input) return 2;
-    auto archive = bs::ArchiveReader::open(source.string());
+    auto archive = bs::ArchiveReader::open(bs::native::pathUtf8(source));
     if (!archive) return 1;
     auto listed = archive.value().entries();
     if (!listed) return 1;

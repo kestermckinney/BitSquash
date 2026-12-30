@@ -111,6 +111,8 @@ void MainWindow::updateMenuBarIcon() {
     add(tr("Open Archive…"), "open");
     add(tr("Collect from Clipboard"), "collect");
     add(tr("Operations Queue"), "queue");
+    menu->addSeparator();
+    menu->addAction(tr("Quit BitSquash"), this, &MainWindow::quitApplication)->setStatusTip(helpText("quit"));
     tray_->setContextMenu(menu);
     connect(tray_, &QSystemTrayIcon::messageClicked, this, &MainWindow::showQueue);
     tray_->show();

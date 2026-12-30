@@ -1,3 +1,4 @@
+#include "engine/NativeFile.h"
 #include "ArchiveScreen.h"
 #include "Preferences.h"
 #include "MainWindow.h"
@@ -131,6 +132,9 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     setAcceptDrops(true);
 
     helpLine_ = new HelpLine(statusBar(), [this] { return busy_; }, this);
+#ifdef Q_OS_MACOS
+    menuBar()->setNativeMenuBar(true);
+#endif
     auto* file = menuBar()->addMenu(tr("&File"));
     create_ = file->addAction(tr("&New Archive…"), QKeySequence::New, this,
                               [this] { createArchive(); });
@@ -191,9 +195,6 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     screen_->setArchive({{"recent", initialRecents}});
     updateFavorites();
     connect(screen_, &ArchiveScreen::helpRequested, this, [this](const QString& text) { helpLine_->show(text); });
-    connect(screen_, &ArchiveScreen::previewRequested, this, [this](const QString& id) {
-        showScreenGallery(this, id);
-    });
     connect(screen_, &ArchiveScreen::archiveAction, this,
             [this](const QString& action, const QString& path) {
         if (busy_) return;
@@ -633,12 +634,12 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
     if (!request) return;
     const auto destination = request->path;
     std::vector<std::filesystem::path> sources;
-    for (const auto& input : std::as_const(inputs)) sources.emplace_back(QDir::cleanPath(input).toStdString());
+    for (const auto& input : std::as_const(inputs)) sources.push_back(std::filesystem::u8path(QDir::cleanPath(input).toStdString()));
     if (request->onePerItem) {
         QStringList targets;
         QSet<QString> seen;
         for (const auto& source : sources) {
-            const auto name = QString::fromStdString(source.filename().string()) + '.' + request->suffix;
+            const auto name = QString::fromStdString(native::pathUtf8(source.filename())) + '.' + request->suffix;
             const auto target = QDir(destination).filePath(name);
             if (seen.contains(target) || QFileInfo::exists(target) || QFileInfo::exists(target + ".001")) {
                 QMessageBox::warning(this, tr("Create Archives"), tr("An output already exists at %1.").arg(target));
@@ -652,7 +653,7 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
             settings.shouldCancel = cancel;
             settings.requireNew = true;
             for (qsizetype index = 0; index < targets.size(); ++index) {
-                const auto result = bs::createArchive(targets[index].toStdString(), {sources[index]}, request.format,
+                const auto result = bs::createArchive(std::filesystem::u8path(targets[index].toStdString()), {sources[index]}, request.format,
                                                       settings, {}, request.layout);
                 if (!result) return result;
                 progress(index + 1, targets.size());
@@ -674,7 +675,7 @@ void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypte
     }
     startJob(tr("Creating archive"), [sources, request = *request, cancel = cancellableJob()](ProgressCallback progress) mutable {
         request.options.shouldCancel = cancel;
-        return bs::createArchive(request.path.toStdString(), sources, request.format,
+        return bs::createArchive(std::filesystem::u8path(request.path.toStdString()), sources, request.format,
                                  request.options, std::move(progress), request.layout);
     }, [this, destination, saved = inputs, format = request->format, split = request->options.splitBytes > 0,
         completion = request->completion, moveTo = request->moveOriginalsTo, trash = request->trashOriginals, closeWhenDone = request->closeWhenDone,
@@ -776,6 +777,12 @@ bool MainWindow::event(QEvent* event) {
 void MainWindow::showEvent(QShowEvent* event) {
     setDockIconVisible(true);
     QMainWindow::showEvent(event);
+}
+
+void MainWindow::quitApplication() {
+    if (!close()) return;
+    if (tray_) tray_->hide();
+    QApplication::quit();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

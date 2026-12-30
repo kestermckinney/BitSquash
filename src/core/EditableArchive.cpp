@@ -31,11 +31,11 @@ Status stageInput(const fs::path& file, const fs::path& stage, const fs::path& r
     const auto dest = stage / relative;
     fs::create_directories(dest.parent_path());
     if (link == SourceLink::Keep) {
-        fs::copy_symlink(file, dest);
+        native::copyLinkForSevenZip(file, dest);
     } else if (fs::is_directory(type)) {
         fs::create_directory(dest);
         for (const auto& child : fs::directory_iterator(file)) {
-            if (!options.includeHidden && child.path().filename().string().starts_with('.')) continue;
+            if (!options.includeHidden && native::pathUtf8(child.path().filename()).starts_with('.')) continue;
             auto result = stageInput(child.path(), stage, relative / child.path().filename(), options, linkRoot);
             if (!result) return result;
         }
@@ -59,7 +59,7 @@ Status unsupported() {
 Result<EditableArchive> EditableArchive::open(const QString& path, bool sevenZip) {
     EditableArchive archive;
     archive.path_ = path;
-    archive.quarantine_ = readQuarantine(path.toStdString());
+    archive.quarantine_ = readQuarantine(fs::u8path(path.toStdString()));
     if (sevenZip) {
         auto probe = ArchiveAccess::open(path.toStdString());
         if (!probe) return probe.error();
@@ -92,8 +92,8 @@ Status EditableArchive::addPath(const std::string& source, const std::string& ta
     if (!safe(name) || !options.password.empty()) return Status::failure(1, "Unsupported 7z entry path or password.");
     QTemporaryDir stage;
     if (!stage.isValid()) return Status::failure(1, stage.errorString().toStdString());
-    auto copied = stageInput(source, stage.path().toStdString(), target, options,
-                             options.linkRoot.empty() ? fs::path(source) : options.linkRoot);
+    auto copied = stageInput(fs::u8path(source), fs::u8path(stage.path().toStdString()), fs::u8path(target), options,
+                             options.linkRoot.empty() ? fs::u8path(source) : options.linkRoot);
     if (!copied || !QFileInfo::exists(stage.filePath(name))) return copied;
     auto removed = flushRemovals();
     if (!removed) return removed;
@@ -140,7 +140,7 @@ Result<bool> EditableArchive::testEntry(const std::string& path, const std::stri
 Status EditableArchive::save() {
     const auto saved = commit();
     // Both libraries replace the file, which drops its download mark.
-    return saved ? writeQuarantine(path_.toStdString(), quarantine_) : saved;
+    return saved ? writeQuarantine(fs::u8path(path_.toStdString()), quarantine_) : saved;
 }
 
 Status EditableArchive::commit() {

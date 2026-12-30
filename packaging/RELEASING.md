@@ -80,3 +80,20 @@ in `~/Qt` with **Qt WebEngine** and **Qt PDF**, which the Qt Maintenance Tool
 lists under Extensions. Homebrew's Qt does not work here because it supports
 only one processor type. Notarizing uses the keychain profile
 `ProjectNotes-Notarize`. Set `NOTARIZE_KEYCHAIN_PROFILE` to use another one.
+
+## Windows installer
+
+Windows uses the Project Notes packaging convention. Build from the Windows
+CMake preset, then run `packaging\windows\build_installer.bat`. The batch file
+calls the CMake `deploy` target and NSIS. The resulting
+`BitSquash-<version>-Windows-x64-Setup.exe` installs for the current user under
+`%LOCALAPPDATA%\Programs\BitSquash`.
+
+Set `BITSQUASH_WINDOWS_PUBLISHER` at CMake configure time to the signing
+certificate subject and set `BITSQUASH_SIGNING_THUMBPRINT` in the packaging
+environment for signed builds. The signing certificate must be available to
+SignTool and trusted on the test system. The signed build includes the Windows 11
+Explorer identity package. An unsigned development installer uses classic menu
+verbs. ZIP previews are a separate installer option. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
+`BITSQUASH_7ZZ_EXECUTABLE` to a Windows x64 console executable and place its
+companion `7z.dll` and license next to it as applicable.

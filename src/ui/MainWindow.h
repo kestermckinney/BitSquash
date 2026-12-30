@@ -102,6 +102,7 @@ private:
     void showQueue();
     void showDropBar();
     void updateMenuBarIcon();
+    void quitApplication();
     void toggleCollectMode();
     void startCollecting(const QStringList& paths);
     void collectClipboard();

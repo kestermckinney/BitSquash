@@ -1,0 +1,222 @@
+Unicode true
+RequestExecutionLevel user
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+
+!ifndef BITSQUASH_BUILD
+    !error "Pass the configured CMake build folder as BITSQUASH_BUILD."
+!endif
+!include "${BITSQUASH_BUILD}\installer-version.nsh"
+!define PREVIEW_CLSID "{5B18E27E-BAC7-4D1C-BEA3-EBD3918593AD}"
+!define ZIP_PREVIEW "Software\Classes\.zip\shellex\{8895B1C6-B41F-4C1C-A562-0D564250836F}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BitSquash"
+
+Name "BitSquash"
+OutFile "BitSquash-${BITSQUASH_VERSION}-Windows-x64-Setup.exe"
+InstallDir "$LOCALAPPDATA\Programs\BitSquash"
+InstallDirRegKey HKCU "Software\BitSquash\Install" "Path"
+ShowInstDetails show
+
+!define MUI_ICON "..\..\assets\BitSquash.ico"
+!define MUI_UNICON "..\..\assets\BitSquash.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "installer-sidebar.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "installer-sidebar.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "installer-header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "installer-header.bmp"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\app\BitSquash.exe"
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+    SetRegView 64
+FunctionEnd
+
+Function un.onInit
+    SetRegView 64
+FunctionEnd
+
+Section "BitSquash"
+    SectionIn RO
+    SetShellVarContext current
+    SetRegView 64
+    ${IfNot} ${FileExists} "$INSTDIR\app\BitSquash.exe"
+    ${AndIf} ${FileExists} "$INSTDIR\app.previous\BitSquash.exe"
+        ClearErrors
+        Rename "$INSTDIR\app.previous" "$INSTDIR\app"
+        ${If} ${Errors}
+            SetErrorLevel 1
+            Abort "Could not recover the previous BitSquash installation."
+        ${EndIf}
+    ${EndIf}
+    RMDir /r "$INSTDIR\app.next"
+    RMDir /r "$INSTDIR\app.previous"
+    SetOutPath "$INSTDIR\app.next"
+    ClearErrors
+    File /r "${BITSQUASH_BUILD}\deploy\Release\*"
+    ${If} ${Errors}
+        SetOutPath "$INSTDIR"
+        RMDir /r "$INSTDIR\app.next"
+        SetErrorLevel 1
+        Abort "Could not stage the BitSquash application files."
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+    ${If} ${FileExists} "$INSTDIR\app\BitSquash.exe"
+        ClearErrors
+        Rename "$INSTDIR\app" "$INSTDIR\app.previous"
+        ${If} ${Errors}
+            RMDir /r "$INSTDIR\app.next"
+            SetErrorLevel 1
+            Abort "Close BitSquash and its Explorer preview, then run setup again."
+        ${EndIf}
+    ${EndIf}
+    ClearErrors
+    Rename "$INSTDIR\app.next" "$INSTDIR\app"
+    ${If} ${Errors}
+        Rename "$INSTDIR\app.previous" "$INSTDIR\app"
+        SetErrorLevel 1
+        Abort "Could not replace the BitSquash application files."
+    ${EndIf}
+    RMDir /r "$INSTDIR\app.previous"
+    CreateDirectory "$SMPROGRAMS\BitSquash"
+    CreateShortCut "$SMPROGRAMS\BitSquash\BitSquash.lnk" "$INSTDIR\app\BitSquash.exe"
+    CreateShortCut "$DESKTOP\BitSquash.lnk" "$INSTDIR\app\BitSquash.exe"
+    WriteRegStr HKCU "Software\Classes\Applications\BitSquash.exe" "FriendlyAppName" "BitSquash"
+    WriteRegStr HKCU "Software\Classes\Applications\BitSquash.exe\SupportedTypes" ".zip" ""
+    WriteRegStr HKCU "Software\Classes\Applications\BitSquash.exe\SupportedTypes" ".7z" ""
+    WriteRegStr HKCU "Software\Classes\Applications\BitSquash.exe\SupportedTypes" ".tar" ""
+    WriteRegStr HKCU "Software\Classes\Applications\BitSquash.exe\shell\open\command" "" '$\"$INSTDIR\app\BitSquash.exe$\" $\"%1$\"'
+    WriteUninstaller "$INSTDIR\uninst.exe"
+    CreateShortCut "$SMPROGRAMS\BitSquash\Uninstall.lnk" "$INSTDIR\uninst.exe"
+    WriteRegStr HKCU "Software\BitSquash\Install" "Path" "$INSTDIR"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "BitSquash"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${BITSQUASH_VERSION}"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\app\BitSquash.exe"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '$\"$INSTDIR\uninst.exe$\"'
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '$\"$INSTDIR\uninst.exe$\" /S'
+SectionEnd
+
+!macro ExplorerVerb target verb label
+    WriteRegStr HKCU "Software\Classes\${target}\shell\BitSquash.${verb}" "" "${label}"
+    WriteRegStr HKCU "Software\Classes\${target}\shell\BitSquash.${verb}" "MultiSelectModel" "Single"
+    WriteRegStr HKCU "Software\Classes\${target}\shell\BitSquash.${verb}\command" "" \
+        '$\"$INSTDIR\app\BitSquash.exe$\" --explorer ${verb} $\"%1$\"'
+!macroend
+
+!macro ClassicArchiveVerbs mode extension
+    !if "${mode}" == "install"
+        !insertmacro ExplorerVerb "SystemFileAssociations\${extension}" "open" "Open in BitSquash"
+        !insertmacro ExplorerVerb "SystemFileAssociations\${extension}" "extract" "Extract with BitSquash..."
+        !insertmacro ExplorerVerb "SystemFileAssociations\${extension}" "extract-here" "Extract here with BitSquash"
+        !insertmacro ExplorerVerb "SystemFileAssociations\${extension}" "extract-desktop" "Extract to Desktop with BitSquash"
+        !insertmacro ExplorerVerb "SystemFileAssociations\${extension}" "test" "Test with BitSquash"
+    !else
+        DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\${extension}\shell\BitSquash.open"
+        DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\${extension}\shell\BitSquash.extract"
+        DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\${extension}\shell\BitSquash.extract-here"
+        DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\${extension}\shell\BitSquash.extract-desktop"
+        DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\${extension}\shell\BitSquash.test"
+    !endif
+!macroend
+
+!macro ClassicArchiveTypes mode
+    !insertmacro ClassicArchiveVerbs "${mode}" ".zip"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".7z"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".tar"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".gz"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".bz2"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".xz"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".zst"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".br"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".rar"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".cab"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".iso"
+    !insertmacro ClassicArchiveVerbs "${mode}" ".tgz"
+!macroend
+
+!macro RemoveClassicVerbs
+    DeleteRegKey HKCU "Software\Classes\*\shell\BitSquash.compress"
+    DeleteRegKey HKCU "Software\Classes\*\shell\BitSquash.checksums"
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\BitSquash.compress"
+    !insertmacro ClassicArchiveTypes "remove"
+!macroend
+
+Section "File Explorer integration"
+    SetRegView 64
+!ifdef BITSQUASH_SIGNED_MSIX
+    SetOutPath "$INSTDIR\app"
+    File "${BITSQUASH_BUILD}\BitSquashExplorer.msix"
+    ExecWait '$\"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe$\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $\"$INSTDIR\app\ExplorerPackage.ps1$\" -Mode Install' $0
+    ${If} $0 == 0
+        !insertmacro RemoveClassicVerbs
+        Goto explorerDone
+    ${EndIf}
+    DetailPrint "Modern Explorer registration failed. Installing classic Explorer commands."
+!endif
+    !insertmacro ExplorerVerb "*" "compress" "Compress with BitSquash..."
+    !insertmacro ExplorerVerb "Directory" "compress" "Compress with BitSquash..."
+    !insertmacro ExplorerVerb "*" "checksums" "Calculate checksums with BitSquash..."
+    !insertmacro ClassicArchiveTypes "install"
+!ifdef BITSQUASH_SIGNED_MSIX
+explorerDone:
+!endif
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+SectionEnd
+
+Section /o "ZIP previews in File Explorer"
+    SetRegView 64
+    ReadRegStr $0 HKCU "${ZIP_PREVIEW}" ""
+    ${If} $0 != "${PREVIEW_CLSID}"
+        WriteRegStr HKCU "Software\BitSquash\Install" "PreviousZipPreview" "$0"
+    ${EndIf}
+    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "" "BitSquash ZIP Preview"
+    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "AppID" "{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}"
+    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}\InprocServer32" "" "$INSTDIR\app\BitSquashExplorerPreview.dll"
+    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers" "${PREVIEW_CLSID}" "BitSquash ZIP Preview"
+    WriteRegStr HKCU "${ZIP_PREVIEW}" "" "${PREVIEW_CLSID}"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+SectionEnd
+
+Section "Uninstall"
+    SetShellVarContext current
+    SetRegView 64
+    ${If} ${FileExists} "$INSTDIR\app\ExplorerPackage.ps1"
+    ExecWait '$\"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe$\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $\"$INSTDIR\app\ExplorerPackage.ps1$\" -Mode Uninstall' $0
+        ${If} $0 != 0
+            SetErrorLevel 1
+            Abort "Could not unregister the BitSquash Explorer package."
+        ${EndIf}
+    ${EndIf}
+    Delete "$DESKTOP\BitSquash.lnk"
+    Delete "$SMPROGRAMS\BitSquash\BitSquash.lnk"
+    Delete "$SMPROGRAMS\BitSquash\Uninstall.lnk"
+    RMDir "$SMPROGRAMS\BitSquash"
+    !insertmacro RemoveClassicVerbs
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+    DeleteRegKey HKCU "Software\Classes\Applications\BitSquash.exe"
+    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+    ReadRegStr $0 HKCU "${ZIP_PREVIEW}" ""
+    ${If} $0 == "${PREVIEW_CLSID}"
+        ReadRegStr $0 HKCU "Software\BitSquash\Install" "PreviousZipPreview"
+        ${If} $0 == ""
+            DeleteRegValue HKCU "${ZIP_PREVIEW}" ""
+            DeleteRegKey /ifempty HKCU "${ZIP_PREVIEW}"
+        ${Else}
+            WriteRegStr HKCU "${ZIP_PREVIEW}" "" "$0"
+        ${EndIf}
+    ${EndIf}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers" "${PREVIEW_CLSID}"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}"
+    DeleteRegKey HKCU "Software\BitSquash\Install"
+    RMDir /r "$INSTDIR\app"
+    Delete "$INSTDIR\uninst.exe"
+    RMDir "$INSTDIR"
+SectionEnd

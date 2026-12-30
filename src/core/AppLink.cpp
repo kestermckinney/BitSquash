@@ -21,8 +21,16 @@ AppLink parseAppLink(const QUrl& url) {
     link.action = url.host();
     // Documents from Finder can extract at once, so links must not pass as one.
     if (link.action == "document") link.action = "open";
-    const auto addFile = [&link](const QString& path) {
-        if (path.startsWith('/') && QFileInfo::exists(path)) link.files << path;
+    const auto addFile = [&link](QString path) {
+#ifdef Q_OS_WIN
+        // Links write C:/folder as /C:/folder. Network paths are refused, because only looking
+        // at one can send the user's sign-in to the server that a web page chose.
+        if (path.startsWith('/')) path.remove(0, 1);
+        const bool absolute = path.size() > 2 && path[0].isLetter() && path[1] == ':' && path[2] == '/';
+#else
+        const bool absolute = path.startsWith('/');
+#endif
+        if (absolute && QFileInfo::exists(path)) link.files << path;
         else link.missing = true;
     };
     const auto path = url.path(QUrl::FullyDecoded);

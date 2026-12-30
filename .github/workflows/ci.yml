@@ -51,3 +51,32 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build/ci -j 3 --output-on-failure
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtwebengine qtpdf qtwebchannel qtpositioning
+          cache: true
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $env:BITSQUASH_QT_ROOT = $env:QT_ROOT_DIR
+          if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT }
+          cmake --preset windows-x64
+
+      - name: Build
+        run: cmake --build --preset windows-debug --parallel
+
+      - name: Test
+        run: ctest --preset windows-debug

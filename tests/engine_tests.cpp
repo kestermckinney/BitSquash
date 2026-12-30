@@ -74,7 +74,7 @@ void writeTar(const fs::path& path, const std::vector<TarItem>& items) {
 }
 
 void writeZipLinks(const fs::path& path, const std::vector<TarItem>& items) {
-    zip_t* zip = zip_open(path.c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
+    zip_t* zip = zip_open(path.string().c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
     for (const auto& item : items) {
         const auto index = zip_file_add(zip, item.name.c_str(),
             zip_source_buffer(zip, item.content.data(), item.content.size(), 0), ZIP_FL_ENC_UTF_8);
@@ -87,7 +87,7 @@ void writeZipLinks(const fs::path& path, const std::vector<TarItem>& items) {
 std::vector<std::string> filesIn(const fs::path& folder) {
     std::vector<std::string> names;
     for (const auto& item : fs::recursive_directory_iterator(folder)) {
-        names.push_back(item.path().lexically_relative(folder).string());
+        names.push_back(item.path().lexically_relative(folder).generic_string());
     }
     std::sort(names.begin(), names.end());
     return names;
@@ -131,6 +131,7 @@ private slots:
     void testsDiskImages();
     void extractsIsoTwice();
     void unusualZipNames();
+    void rejectsWindowsDevicePaths();
     void entryParents();
 };
 
@@ -140,7 +141,7 @@ void EngineTests::createAddExtractRoundTrip() {
     const fs::path root = tmp.path().toStdString();
 
     writeFile(root / "source" / "a.txt", "hello world\n");
-    writeFile(root / "source" / "sub" / "b.bin", std::string("\0\1\2\3binary\0", 13));
+    writeFile(root / "source" / "sub" / "b.bin", std::string("\0\1\2\3binary\0", 11));
     writeFile(root / "source" / ".hidden", "secret");
     fs::create_directories(root / "source" / "empty");
     const auto lastMonth = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
@@ -198,7 +199,7 @@ void EngineTests::createAddExtractRoundTrip() {
     QVERIFY2(ex, ex.error.message.c_str());
     QCOMPARE(readFile(extractDir / "Folder" / "a.txt"), std::string("hello world\n"));
     QCOMPARE(readFile(extractDir / "Folder" / "sub" / "b.bin"),
-             std::string("\0\1\2\3binary\0", 13));
+             std::string("\0\1\2\3binary\0", 11));
     QVERIFY(fs::is_directory(extractDir / "Folder" / "empty"));
 
     // Extract only selected entries.
@@ -645,10 +646,10 @@ void EngineTests::linksAndPermissionsRoundTrip() {
     fs::create_directories(root / "outside-folder");
     fs::create_symlink("real.txt", input / "file-link");
     fs::create_symlink("../real.txt", input / "bin" / "parent-link");
-    fs::create_symlink("bin", input / "folder-link");
+    fs::create_directory_symlink("bin", input / "folder-link");
     fs::create_symlink("missing", input / "dangling-link");
     fs::create_symlink(root / "outside.txt", input / "outside-link");
-    fs::create_symlink(root / "outside-folder", input / "outside-folder-link");
+    fs::create_directory_symlink(root / "outside-folder", input / "outside-folder-link");
 
     const auto archive = root / name.toStdString();
     const auto created = createArchiveFile(archive, {input}, ArchiveFormat(format));
@@ -675,9 +676,11 @@ void EngineTests::linksAndPermissionsRoundTrip() {
     QVERIFY(!fs::is_symlink(output / "outside-link"));
     QCOMPARE(readFile(output / "outside-link"), std::string("outside"));
     QVERIFY(!fs::exists(fs::symlink_status(output / "outside-folder-link")));
+#ifndef Q_OS_WIN
     QCOMPARE(permissions(output / "bin" / "run.sh") & 0111, permissions(input / "bin" / "run.sh") & 0111);
     // ISO images are read-only by design and mark every file executable.
     if (ArchiveFormat(format) != ArchiveFormat::Iso) QCOMPARE(permissions(output / "real.txt") & 0111, 0u);
+#endif
 }
 
 void EngineTests::escapingLinksAreSkipped_data() {
@@ -908,6 +911,20 @@ void EngineTests::unusualZipNames() {
     QVERIFY(opened.value().test(""));
     const auto read = opened.value().readEntry("folder/file.txt", 100);
     QVERIFY(read);
+}
+
+void EngineTests::rejectsWindowsDevicePaths() {
+#ifndef Q_OS_WIN
+    QSKIP("Windows path rules only");
+#endif
+    QTemporaryDir tmp;
+    const auto root = fs::u8path(tmp.path().toStdString());
+    for (const auto* entry : {"CON.txt", "folder/AUX", "trailing.", "stream:payload"}) {
+        writeZipLinks(root / "unsafe.zip", {{entry, '0', "data"}});
+        auto archive = ArchiveReader::open((root / "unsafe.zip").string());
+        QVERIFY(archive);
+        QVERIFY(!archive.value().extract((root / "output").string(), {}));
+    }
 }
 
 void EngineTests::entryParents() {

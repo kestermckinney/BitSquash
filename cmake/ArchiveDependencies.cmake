@@ -29,6 +29,10 @@ if(APPLE)
     set(ENABLE_OPENSSL OFF)
 endif()
 add_subdirectory(third_party/libzip EXCLUDE_FROM_ALL)
+if(WIN32)
+    # The Windows backend fills WIN32_FIND_DATA through the wide API.
+    target_compile_definitions(zip PRIVATE UNICODE _UNICODE)
+endif()
 
 set(ENABLE_TAR OFF)
 set(ENABLE_CPIO OFF)
@@ -51,3 +55,7 @@ if(APPLE)
     set(LIBXML2_LIBRARY "${bitsquash_sdk}/usr/lib/libxml2.tbd")
 endif()
 add_subdirectory(third_party/libarchive EXCLUDE_FROM_ALL)
+
+if(WIN32)
+    target_compile_definitions(archive_static INTERFACE LIBARCHIVE_STATIC)
+endif()

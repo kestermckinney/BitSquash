@@ -20,7 +20,6 @@ public:
 
 signals:
     void archiveAction(const QString& action, const QString& path);
-    void previewRequested(const QString& screen);
     void helpRequested(const QString& text);
 
 private:
@@ -33,6 +32,5 @@ private:
 
 void showPreferences(QWidget* parent, const QString& screen,
                      std::function<void(const QString&)> action = {});
-void showScreenGallery(QWidget* parent, const QString& screen = {});
 
 } // namespace bs

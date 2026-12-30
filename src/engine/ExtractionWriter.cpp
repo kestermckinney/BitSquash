@@ -7,7 +7,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
-#include <unistd.h>
+#include "NativeFile.h"
 #include <utility>
 #ifdef __APPLE__
 #include <sys/xattr.h>
@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 fs::path temporaryName(const fs::path& target) {
     static std::atomic<unsigned> sequence{0};
     return target.parent_path() /
-        (".bitsquash-" + std::to_string(getpid()) + '-' + std::to_string(++sequence));
+        (".bitsquash-" + std::to_string(native::processId()) + '-' + std::to_string(++sequence));
 }
 
 Status systemFailure(const std::string& context) {
@@ -48,7 +48,7 @@ StagedFile::StagedFile(StagedFile&& other) noexcept
       descriptor_(std::exchange(other.descriptor_, -1)) {}
 
 StagedFile::~StagedFile() {
-    if (descriptor_ >= 0) close(descriptor_);
+    if (descriptor_ >= 0) native::closeFile(descriptor_);
     std::error_code ignored;
     if (!temporary_.empty()) fs::remove(temporary_, ignored);
 }
@@ -91,7 +91,7 @@ std::string inheritedQuarantine(const std::string& archiveValue) {
 std::string quarantineFor(const ExtractOptions& options, const fs::path& root, const fs::path& output) {
     if (options.quarantineApps) return options.quarantine;
     for (const auto& part : output.lexically_relative(root)) {
-        auto extension = part.extension().string();
+        auto extension = native::pathUtf8(part.extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
         if (extension == ".app") return {};
     }
@@ -105,7 +105,7 @@ Status createFolders(const fs::path& root, const fs::path& folder, const Extract
         missing.push_back(path);
     }
     fs::create_directories(folder, error);
-    if (error) return Status::failure(1, "Cannot create folder: " + folder.string());
+    if (error) return Status::failure(1, "Cannot create folder: " + native::pathUtf8(folder));
     for (const auto& path : missing) {
         const auto marked = writeQuarantine(path, quarantineFor(options, root, path));
         if (!marked) return marked;
@@ -117,7 +117,7 @@ Result<StagedFile> StagedFile::create(const fs::path& target, unsigned mode, con
     mode &= 0777;
     for (int attempt = 0; attempt < 100; ++attempt) {
         auto temporary = temporaryName(target);
-        const int descriptor = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode ? mode : 0666);
+        const int descriptor = native::exclusiveFile(temporary, mode ? mode : 0666);
         if (descriptor >= 0) {
             StagedFile file(target, std::move(temporary), descriptor);
 #ifdef __APPLE__
@@ -134,15 +134,15 @@ Result<StagedFile> StagedFile::create(const fs::path& target, unsigned mode, con
         }
         if (errno != EEXIST) break;
     }
-    return systemFailure("Cannot write file: " + target.string()).error;
+    return systemFailure("Cannot write file: " + native::pathUtf8(target)).error;
 }
 
 Status StagedFile::write(const void* data, std::size_t size) {
     const auto* bytes = static_cast<const char*>(data);
     while (size > 0) {
-        const auto count = ::write(descriptor_, bytes, size);
+        const auto count = native::writeFile(descriptor_, bytes, size);
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) return systemFailure("Write failed: " + target_.string());
+        if (count <= 0) return systemFailure("Write failed: " + native::pathUtf8(target_));
         bytes += count;
         size -= static_cast<std::size_t>(count);
     }
@@ -150,26 +150,26 @@ Status StagedFile::write(const void* data, std::size_t size) {
 }
 
 Status StagedFile::resize(std::uint64_t size) {
-    return ftruncate(descriptor_, static_cast<off_t>(size)) == 0 ? Status::ok()
-        : systemFailure("Write failed: " + target_.string());
+    return native::resizeFile(descriptor_, size) == 0 ? Status::ok()
+        : systemFailure("Write failed: " + native::pathUtf8(target_));
 }
 
 Status StagedFile::commit(std::int64_t modified) {
-    if (close(std::exchange(descriptor_, -1)) != 0) return systemFailure("Write failed: " + target_.string());
+    if (native::closeFile(std::exchange(descriptor_, -1)) != 0) return systemFailure("Write failed: " + native::pathUtf8(target_));
     std::error_code error;
     if (modified > 0) {
-        fs::last_write_time(temporary_, fs::file_time_type::clock::from_sys(
+        fs::last_write_time(temporary_, native::fileTime(
             std::chrono::sys_seconds(std::chrono::seconds(modified))), error);
     }
     fs::rename(temporary_, target_, error);
-    if (error) return Status::failure(1, "Cannot write file: " + target_.string() + ": " + error.message());
+    if (error) return Status::failure(1, "Cannot write file: " + native::pathUtf8(target_) + ": " + error.message());
     temporary_.clear();
     return Status::ok();
 }
 
 bool isContainedLink(const fs::path& link, const std::string& target) {
-    const fs::path destination(target);
-    if (target.empty() || target.find('\0') != std::string::npos || destination.is_absolute()) return false;
+    const auto destination = fs::u8path(target);
+    if (target.empty() || target.find('\0') != std::string::npos || destination.has_root_path()) return false;
     auto depth = std::distance(link.begin(), link.end()) - 1;
     bool descended = false;
     for (const auto& part : destination) {
@@ -197,14 +197,14 @@ Status LinkWriter::finish(const fs::path& root, const fs::path& archive, const E
         fs::path published = relative;
         auto target = original;
         if (rename) {
-            published = rename(entry.path);
-            const fs::path source(entry.path);
-            auto resolved = (source.parent_path() / original).lexically_normal();
+            published = fs::u8path(rename(entry.path));
+            const auto source = fs::u8path(entry.path);
+            auto resolved = (source.parent_path() / fs::u8path(original)).lexically_normal();
             if (!resolved.has_filename()) resolved = resolved.parent_path();
             if (isContainedLink(source, original) && !resolved.empty() && resolved != ".") {
                 const auto mapped = rename(resolved.generic_string());
                 if (mapped != resolved.generic_string() || published != source) {
-                    target = fs::path(mapped).lexically_relative(published.parent_path()).generic_string();
+                    target = native::pathUtf8(fs::u8path(mapped).lexically_relative(published.parent_path()));
                 }
             }
         }
@@ -223,9 +223,29 @@ Status LinkWriter::finish(const fs::path& root, const fs::path& archive, const E
         if (!folder) return folder;
         const auto temporary = temporaryName(path);
         error.clear();
-        if (!error) fs::create_symlink(target, temporary, error);
+        const auto destination = fs::u8path(target);
+        native::createLink(destination, temporary, error);
         if (!error) {
+#ifdef _WIN32
+            std::error_code lookup;
+            const DWORD attributes = GetFileAttributesW(path.c_str());
+            const bool directoryLink = attributes != INVALID_FILE_ATTRIBUTES &&
+                (attributes & FILE_ATTRIBUTE_DIRECTORY) && fs::is_symlink(fs::symlink_status(path, lookup));
+            if (directoryLink) {
+                const auto backup = temporaryName(path);
+                fs::rename(path, backup, error);
+                if (!error) {
+                    fs::rename(temporary, path, error);
+                    std::error_code cleanup;
+                    if (error) fs::rename(backup, path, cleanup);
+                    else fs::remove(backup, cleanup);
+                }
+            } else {
+                fs::rename(temporary, path, error);
+            }
+#else
             fs::rename(temporary, path, error);
+#endif
             std::error_code ignored;
             if (error) fs::remove(temporary, ignored);
         }

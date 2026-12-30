@@ -23,9 +23,9 @@
 namespace bs {
 namespace {
 
-const QUrl mockup(QStringLiteral("qrc:/bitsquash/bitsquash-mockup.html"));
+const QUrl runtimePage(QStringLiteral("qrc:/bitsquash/src/ui/runtime.html"));
 
-class MockupPage final : public LocalWebPage {
+class RuntimePage final : public LocalWebPage {
 public:
     using LocalWebPage::LocalWebPage;
 
@@ -46,14 +46,14 @@ private:
             QTimer::singleShot(0, this, [this, url] { action(url); });
             return false;
         }
-        return url.adjusted(QUrl::RemoveFragment) == mockup || (!mainFrame && url == QUrl("about:srcdoc"));
+        return url.adjusted(QUrl::RemoveFragment) == runtimePage || (!mainFrame && url == QUrl("about:srcdoc"));
     }
 };
 
 } // namespace
 
 ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
-    auto* localPage = new MockupPage(this);
+    auto* localPage = new RuntimePage(this);
     setPage(localPage);
     QWebEngineScript mode;
     mode.setName(QStringLiteral("BitSquash Archive View"));
@@ -65,8 +65,7 @@ ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
         const QUrlQuery query(url);
         const auto action = query.queryItemValue("name");
         const auto path = query.queryItemValue("path", QUrl::FullyDecoded);
-        if (action == "preview") emit previewRequested(path);
-        else emit archiveAction(action, path);
+        emit archiveAction(action, path);
     };
     localPage->help = [this](const QString& key) { emit helpRequested(helpText(key)); };
     setAcceptDrops(false);
@@ -76,7 +75,7 @@ ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
         loaded_ = true;
         renderArchive();
     });
-    load(mockup);
+    load(runtimePage);
 }
 
 void ArchiveScreen::setArchive(const QJsonObject& archive) {
@@ -124,7 +123,7 @@ void ArchiveScreen::renderArchive() {
 
 void showPreferences(QWidget* parent, const QString& screen, std::function<void(const QString&)> action) {
     const auto dialogName = QStringLiteral("bitSquashPreferences");
-    auto address = mockup;
+    auto address = runtimePage;
     address.setFragment(screen);
 
     if (auto* existing = parent->findChild<QDialog*>(dialogName, Qt::FindDirectChildrenOnly)) {
@@ -144,13 +143,17 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     auto* view = new QWebEngineView(dialog);
-    auto* page = new MockupPage(view);
+    auto* page = new RuntimePage(view);
     view->setPage(page);
     QWebEngineScript mode;
     mode.setName(QStringLiteral("BitSquash Preferences Dialog"));
     mode.setInjectionPoint(QWebEngineScript::DocumentCreation);
     mode.setWorldId(QWebEngineScript::MainWorld);
+#ifdef Q_OS_WIN
+    mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashWindows = true;"));
+#else
     mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true;"));
+#endif
     page->scripts().insert(mode);
     auto* channel = new QWebChannel(page);
     auto* bridge = new PreferencesBridge(dialog);
@@ -186,22 +189,6 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     });
     layout->addWidget(view);
     page->help = [line = addHelpLabel(dialog)](const QString& key) { line->setText(helpText(key)); };
-    view->load(address);
-    dialog->show();
-}
-
-void showScreenGallery(QWidget* parent, const QString& screen) {
-    auto* dialog = new QDialog(parent);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QObject::tr("BitSquash Screen Gallery"));
-    dialog->resize(1400, 900);
-    auto* layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto* view = new QWebEngineView(dialog);
-    view->setPage(new MockupPage(view));
-    layout->addWidget(view);
-    auto address = mockup;
-    address.setFragment(screen.isEmpty() ? QStringLiteral("main-window") : screen);
     view->load(address);
     dialog->show();
 }
