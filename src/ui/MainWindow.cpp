@@ -1,6 +1,7 @@
 #include "ArchiveScreen.h"
 #include "Preferences.h"
 #include "MainWindow.h"
+#include "HelpLine.h"
 #include "OperationsQueue.h"
 #include "ExtractDialog.h"
 #include "SaveDialog.h"
@@ -41,6 +42,7 @@
 #include <QSet>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStatusTipEvent>
 #include <QTimer>
 #include <QSystemTrayIcon>
 #include <QTabBar>
@@ -128,6 +130,7 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     resize(1000, 620);
     setAcceptDrops(true);
 
+    helpLine_ = new HelpLine(statusBar(), [this] { return busy_; }, this);
     auto* file = menuBar()->addMenu(tr("&File"));
     create_ = file->addAction(tr("&New Archive…"), QKeySequence::New, this,
                               [this] { createArchive(); });
@@ -136,11 +139,16 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
         if (!path.isEmpty()) openArchive(path);
     });
     recent_ = file->addMenu(tr("Open Recent"));
+    create_->setStatusTip(helpText("new"));
+    open_->setStatusTip(helpText("open"));
+    recent_->menuAction()->setStatusTip(helpText("open-recent"));
     recentPaths_ = QSettings().value("recentArchives").toStringList();
     addRecent({});
     file->addSeparator();
     extract_ = file->addAction(tr("&Extract…"), this, [this] { extractArchive(); });
     test_ = file->addAction(tr("&Test Archive…"), this, &MainWindow::testArchive);
+    extract_->setStatusTip(helpText("extract"));
+    test_->setStatusTip(helpText("test"));
 
     auto* viewMenu = menuBar()->addMenu(tr("&View"));
     int viewShortcut = 1;
@@ -154,8 +162,11 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
             screen_->setUrl(url);
         });
         action->setShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(viewShortcut++)));
+        const auto view = QString::fromLatin1(item.first).section('-', 0, 0);
+        action->setStatusTip(helpText("view:" + (view == "main" ? "outline" : view == "column" ? "columns" : view == "icon" ? "icons" : view)));
     }
     buildMenus(file, viewMenu);
+    for (auto* menu : menuBar()->findChildren<QMenu*>()) helpLine_->watch(menu);
 
     auto* workspace = new QWidget(this);
     auto* workspaceLayout = new QVBoxLayout(workspace);
@@ -165,6 +176,7 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     tabBar_->setDocumentMode(true);
     tabBar_->setTabsClosable(true);
     tabBar_->setExpanding(false);
+    tabBar_->setStatusTip(helpText("tabs"));
     tabBar_->hide();
     workspaceLayout->addWidget(tabBar_);
     connect(tabBar_, &QTabBar::currentChanged, this, &MainWindow::activateTab);
@@ -178,6 +190,7 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     for (const auto& path : recentPaths_) initialRecents.append(path);
     screen_->setArchive({{"recent", initialRecents}});
     updateFavorites();
+    connect(screen_, &ArchiveScreen::helpRequested, this, [this](const QString& text) { helpLine_->show(text); });
     connect(screen_, &ArchiveScreen::previewRequested, this, [this](const QString& id) {
         showScreenGallery(this, id);
     });
@@ -224,6 +237,7 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     statusBar()->addPermanentWidget(progress_);
     cancelJob_ = new QPushButton(tr("Cancel"), this);
     cancelJob_->setObjectName("cancelJob");
+    cancelJob_->setStatusTip(helpText("cancel-job"));
     cancelJob_->hide();
     connect(cancelJob_, &QPushButton::clicked, this, &MainWindow::cancelJob);
     statusBar()->addPermanentWidget(cancelJob_);
@@ -259,6 +273,7 @@ void MainWindow::addRecent(const QString& path) {
     for (const auto& recentPath : std::as_const(recentPaths_)) {
         auto* item = recent_->addAction(QFileInfo(recentPath).fileName());
         item->setToolTip(recentPath);
+        item->setStatusTip(helpText("recent:" + recentPath));
         connect(item, &QAction::triggered, this, [this, recentPath] {
             openArchive(recentPath);
         });
@@ -748,6 +763,14 @@ void MainWindow::testArchive() {
         rememberPassword(archivePath_, secret);
         QMessageBox::information(this, tr("Test Archive"), tr("The archive passed its integrity check."));
     });
+}
+
+bool MainWindow::event(QEvent* event) {
+    if (event->type() == QEvent::StatusTip && helpLine_) {
+        helpLine_->show(static_cast<QStatusTipEvent*>(event)->tip());
+        return true;
+    }
+    return QMainWindow::event(event);
 }
 
 void MainWindow::showEvent(QShowEvent* event) {

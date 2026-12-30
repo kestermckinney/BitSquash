@@ -4,7 +4,7 @@ function(add_bitsquash_extension name point principal frameworks attributes)
     set(EXTENSION_CLASS "${principal}")
     set(EXTENSION_ATTRIBUTES "${attributes}")
     configure_file(ExtensionInfo.plist.in "${CMAKE_CURRENT_BINARY_DIR}/${target}.plist.in" @ONLY)
-    add_executable(${target} MACOSX_BUNDLE "${name}.mm")
+    add_executable(${target} MACOSX_BUNDLE "${name}.mm" Preset.mm)
     set_target_properties(${target} PROPERTIES
         BUNDLE_EXTENSION appex
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/${target}.plist.in"
@@ -22,7 +22,7 @@ endfunction()
 
 add_bitsquash_extension(QuickLook "com.apple.quicklook.preview" "BSQuickLook"
     "-framework QuickLookUI;-framework UniformTypeIdentifiers"
-    [=[<key>QLIsDataBasedPreview</key><true/>
+    [=[<key>QLIsDataBasedPreview</key><false/>
        <key>QLSupportsSearchableItems</key><false/>
        <key>QLSupportedContentTypes</key><array>
          <string>public.zip-archive</string><string>public.tar-archive</string>

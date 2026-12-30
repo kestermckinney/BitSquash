@@ -61,6 +61,7 @@ void PreferencesBridge::addFolder(const QString& key) {
 
 void PreferencesBridge::runAction(const QString& action) {
     if (action == "archive-types" || action == "vault" || action == "lock-vault" ||
+        action == "change-vault-password" || action == "reset-vault" ||
         action == "filters" || action == "extensions" || action == "favorites" || action == "file-rules") emit requested(action);
 }
 

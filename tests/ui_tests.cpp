@@ -3,6 +3,8 @@
 #include "core/ArchiveJob.h"
 #include "core/ArchiveNames.h"
 #include "core/PresetRules.h"
+#include "core/AppLink.h"
+#include "platform/PasswordVault.h"
 #include "engine/ExtractionWriter.h"
 #include "ui/ExtractDialog.h"
 #include "ui/SaveDialog.h"
@@ -14,22 +16,29 @@
 #include "core/EditableArchive.h"
 #include "ui/ArchiveFilters.h"
 #include "ui/ChecksumsDialog.h"
+#include "ui/HelpLine.h"
 #include "ui/ArchiveScreen.h"
 #include "ui/MainWindow.h"
 #include "ui/OperationsQueue.h"
 #include "ui/PreferencesDialog.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QEventLoop>
 #include <QTimer>
 #include <QPointer>
+#include <QProcess>
 #include <QWebEnginePage>
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QEnterEvent>
+#include <QStatusBar>
+#include <QMenuBar>
+#include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QJsonArray>
@@ -106,6 +115,18 @@ private slots:
     void savedArchiveKeepsQuarantine();
     void selectsSeveralEntries();
     void cancelsMainWindowExtraction();
+    void parsesLinks();
+    void linksExtractWithPresets();
+    void linksAskBeforeExtracting();
+    void linksCollectFiles();
+    void publishesPresetsForExtensions();
+    void queuedPresetMovesArchive();
+    void vaultPasswordChangesAndResets();
+    void everyMenuItemHasHelp();
+    void everyArchiveButtonHasHelp();
+    void everySettingsButtonHasHelp();
+    void everyDialogButtonHasHelp();
+    void helpKeepsOtherMessages();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -760,7 +781,7 @@ void UiTests::everySettingHasAnEffect() {
         {"prefs-quick-look", {"date-modified", "size", "packed-size", "ratio", "kind", "attributes", "open-packages-like-folders",
             "show-hidden-files", "skip-tar-files-over", "size-in-mb"}},
         {"prefs-finder", {"menu-when-i-right-click", "icon-beside-the-menu", "show-progress-on-files", "only-the-default-action",
-            "extra-actions-open-test-collect-checksums", "only-work-in-these-folders"}},
+            "extra-actions-open-test-collect-checksums", "always-list-both-kinds-of-preset", "only-work-in-these-folders"}},
         {"prefs-advanced", {"jobs-at-once", "threads-per-job", "run-at-low-priority", "log-detail", "delete-old-logs", "temporary-folder",
             "old-zip-text", "one-click-runs-save-extract-and-view-hold-for-menu", "show-notifications", "open-the-queue-when-a-job-starts",
             "say-today-and-yesterday", "show-sizes-in-kib-mib-and-gib", "drop-numbers-at-the-end-of-names", "drop-the-extension",
@@ -769,6 +790,7 @@ void UiTests::everySettingHasAnEffect() {
     const QMap<QString, QStringList> buttons{
         {"prefs-save-presets", {"+", "−"}}, {"prefs-extract-presets", {"+", "−"}}, {"prefs-filtering", {"+", "−", "Edit…"}},
         {"prefs-archive-types", {"Choose Default Archive Types…"}}, {"prefs-files", {"Edit Double-click Rules…"}},
+        {"prefs-passwords", {"Change master password…"}},
         {"prefs-places", {"Edit Favorite Folders…", "Restore defaults"}}, {"prefs-finder", {"+", "−"}}, {"prefs-advanced", {"Choose…"}},
     };
     QWidget parent;
@@ -1265,6 +1287,396 @@ void UiTests::cancelsMainWindowExtraction() {
     QTRY_VERIFY(QFileInfo::exists(temp.filePath("Output/big.bin")));
     QTRY_VERIFY(!cancel->isVisible());
     settings.setValue("favoriteFolders", QStringList{});
+}
+
+void UiTests::parsesLinks() {
+    QTemporaryDir temp;
+    const auto file = temp.filePath("my photos & 100% a+b #1.zip");
+    QVERIFY(writeText(file, "x"));
+    const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(file, "/"));
+    const auto parse = [](const QString& text) { return bs::parseAppLink(QUrl(text)); };
+
+    auto link = parse("bitsquash://open" + encoded);
+    QCOMPARE(link.action, "open");
+    QCOMPARE(link.files, QStringList{file});
+    link = parse("bitsquash://extract/Unpack%20and%20tidy?" + encoded);
+    QCOMPARE(link.preset, "Unpack and tidy");
+    QCOMPARE(link.files, QStringList{file});
+    QVERIFY(!link.trusted);
+    link = parse("bitsquash://compress/Encrypted%207z?" + encoded);
+    QCOMPARE(link.preset, "Encrypted 7z");
+    link = parse("bitsquash://collect");
+    QCOMPARE(link.action, "collect");
+    QVERIFY(link.files.isEmpty() && !link.missing);
+    QVERIFY(parse("bitsquash://extract/x?/no/such/file.zip").missing);
+
+    // The form that the extensions send.
+    const auto fileValue = QString::fromLatin1(QUrl::toPercentEncoding(QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded)));
+    const auto form = "bitsquash://extract?file=" + fileValue + "&preset=builtin-0&item=docs/&item=a%26b.txt&key=";
+    link = parse(form + bs::appLinkKey());
+    QCOMPARE(link.files, QStringList{file});
+    QCOMPARE(link.items, (QStringList{"docs", "a&b.txt"}));
+    QVERIFY(link.trusted);
+    QVERIFY(!parse(form + "guess").trusted);
+    QVERIFY(!parse(form).trusted);
+    // A link must not count as a document that Finder opened.
+    QCOMPARE(parse("bitsquash://document?file=" + fileValue).action, "open");
+
+    QCOMPARE(bs::findPreset("extract", "unpack AND tidy")->id, "builtin-0");
+    QCOMPARE(bs::findPreset("save", "builtin-1")->name, "Encrypted 7z");
+    QVERIFY(!bs::findPreset("save", "none"));
+}
+
+void UiTests::linksExtractWithPresets() {
+    QTemporaryDir temp;
+    QVERIFY(QDir(temp.path()).mkdir("docs"));
+    QVERIFY(writeText(temp.filePath("docs/a.txt"), "a"));
+    QVERIFY(writeText(temp.filePath("b.txt"), "b"));
+    const auto path = temp.filePath("photos.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("docs").toStdString(), temp.filePath("b.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    // Selected items can be taken twice without a clash.
+    const bs::AppLink link{.action = "extract", .files = {path}, .items = {"docs"}, .preset = "builtin-0", .trusted = true};
+    window.openLink(link);
+    window.openLink(link);
+    QTRY_VERIFY(QFileInfo::exists(temp.filePath("photos.zip.contents/docs/a.txt")));
+    QTRY_VERIFY(QFileInfo::exists(temp.filePath("photos.zip 2.contents/docs/a.txt")));
+    QVERIFY(!QFileInfo::exists(temp.filePath("photos.zip.contents/b.txt")));
+    // An unknown preset must not fall back to another one.
+    QString text;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { text = box->text(); box->reject(); }
+    });
+    window.openLink({.action = "extract", .files = {path}, .preset = "Nope", .trusted = true});
+    QVERIFY(text.contains("Nope"));
+}
+
+void UiTests::linksAskBeforeExtracting() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("b.txt"), "b"));
+    const auto path = temp.filePath("web.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("b.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    int questions = 0;
+    const auto answer = [&](const QString& choice, bool always) {
+        QTimer::singleShot(0, &window, [&questions, choice, always] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            ++questions;
+            box->checkBox()->setChecked(always);
+            for (auto* button : box->buttons()) if (button->text().remove('&') == choice) { button->click(); return; }
+            box->reject();
+        });
+    };
+    const bs::AppLink link{.action = "extract", .files = {path}, .place = "here"};
+    answer("Cancel", true);
+    window.openLink(link);
+    QCOMPARE(questions, 1);
+    QTest::qWait(100);
+    QVERIFY(!QFileInfo::exists(path + ".contents"));
+    QVERIFY(!QSettings().contains("links/allow"));
+    answer("Extract", true);
+    window.openLink(link);
+    QCOMPARE(questions, 2);
+    QTRY_VERIFY(QFileInfo::exists(path + ".contents/b.txt"));
+    QVERIFY(QDir(path + ".contents").removeRecursively());
+    QVERIFY(QSettings().value("links/allow").toBool());
+    QSettings().remove("links/allow");
+}
+
+void UiTests::linksCollectFiles() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("b.txt"), "b"));
+    bs::MainWindow window;
+    int questions = 0;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { ++questions; box->button(QMessageBox::Yes)->click(); }
+    });
+    window.openLink({.action = "collect", .files = {temp.filePath("b.txt")}});
+    QCOMPARE(questions, 1);
+    // A second link adds to the collection instead of ending it.
+    window.openLink({.action = "collect", .files = {temp.filePath("b.txt"), temp.path()}});
+    QStringList listed;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        if (const auto* files = dialog->findChild<QListWidget*>()) {
+            for (int row = 0; row < files->count(); ++row) listed << files->item(row)->text();
+        }
+        dialog->reject();
+    });
+    for (auto* item : window.findChildren<QAction*>()) {
+        if (item->shortcut() == QKeySequence(QKeySequence::New)) { item->trigger(); break; }
+    }
+    QCOMPARE(listed, (QStringList{temp.filePath("b.txt"), temp.path()}));
+}
+
+void UiTests::publishesPresetsForExtensions() {
+    const auto stored = [](const QString& kind) { return QSettings().value("extensions/" + kind + "-presets").toStringList(); };
+    bs::publishPresets();
+    QCOMPARE(stored("save").size(), 5);
+    QCOMPARE(stored("extract").constFirst(), "builtin-0|Unpack and tidy");
+    // A new name in Settings reaches the extensions at once.
+    QWidget parent;
+    bs::showPreferences(&parent, "prefs-extract-presets");
+    auto* bridge = parent.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+    bridge->setValue("prefs-extract-presets/builtin-0/name", "Mine");
+    QCOMPARE(stored("extract").constFirst(), "builtin-0|Mine");
+    bridge->setValue("prefs-extract-presets/builtin-0/name", {});
+    QCOMPARE(stored("extract").constFirst(), "builtin-0|Unpack and tidy");
+}
+
+void UiTests::queuedPresetMovesArchive() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("b.txt"), "b"));
+    QVERIFY(QDir(temp.path()).mkdir("done"));
+    const auto path = temp.filePath("a.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("b.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    const QString prefix = "preferences/prefs-extract-presets/builtin-0/";
+    QSettings().setValue(prefix + "move-archive-to", 2);
+    QSettings().setValue(prefix + "move-archive-to-folder", temp.filePath("done"));
+    QSettings().setValue(prefix + "completion-action", int(bs::CompletionAction::CopyPath));
+    bs::MainWindow window;
+    window.openLink({.action = "extract", .files = {path}, .items = {"b.txt"}, .preset = "builtin-0", .trusted = true});
+    QTRY_COMPARE(QApplication::clipboard()->text(), path + ".contents");
+    QVERIFY(QFileInfo::exists(path)); // Only some items were extracted.
+    QVERIFY(QDir(path + ".contents").removeRecursively());
+    window.openLink({.action = "extract", .files = {path}, .preset = "builtin-0", .trusted = true});
+    QTRY_VERIFY(QFileInfo::exists(temp.filePath("done/a.zip")));
+    QSettings().remove("preferences/prefs-extract-presets");
+    QVERIFY(!QFileInfo::exists(path));
+    QVERIFY(QFileInfo::exists(path + ".contents/b.txt"));
+}
+
+void UiTests::vaultPasswordChangesAndResets() {
+#ifdef Q_OS_MACOS
+    // The vault of the test app lives in its own folder.
+    const auto folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QVERIFY(folder.contains("BitSquashUiTest"));
+    bs::PasswordVault vault;
+    QCOMPARE(vault.reset(), QString());
+    QVERIFY(!vault.exists());
+    QVERIFY(!vault.changePassword("old", "new").isEmpty());
+    // The idle limit must reach the keychain itself.
+    const auto limits = [&folder] {
+        QProcess tool;
+        tool.setProcessChannelMode(QProcess::MergedChannels);
+        tool.start("/usr/bin/security", {"show-keychain-info", folder + "/Archive Passwords.keychain-db"});
+        tool.waitForFinished();
+        return QString::fromUtf8(tool.readAll());
+    };
+    QCOMPARE(vault.unlock("old", 660), QString());
+    QVERIFY2(limits().contains("lock-on-sleep") && limits().contains("timeout=660s"), qPrintable(limits()));
+    QCOMPARE(vault.unlock("old", 0), QString());
+    QVERIFY2(limits().contains("lock-on-sleep") && limits().contains("no-timeout"), qPrintable(limits()));
+    QCOMPARE(vault.save("/tmp/a.zip", "secret"), QString());
+
+    QVERIFY(!vault.changePassword("wrong", "new").isEmpty());
+    QVERIFY(!vault.changePassword("old", "").isEmpty());
+    QCOMPARE(vault.unlock("old", 0), QString());
+    QCOMPARE(vault.changePassword("old", QString::fromUtf8("n\xc3\xa9w")), QString());
+    QVERIFY(vault.unlocked());
+    QCOMPARE(vault.password("/tmp/a.zip"), "secret");
+
+    bs::PasswordVault later;
+    QVERIFY(!later.unlock("old", 0).isEmpty());
+    // Changing the password of a locked vault leaves it locked.
+    QCOMPARE(later.changePassword(QString::fromUtf8("n\xc3\xa9w"), "third"), QString());
+    QVERIFY(!later.unlocked());
+    QCOMPARE(later.unlock("third", 0), QString());
+    QCOMPARE(later.password("/tmp/a.zip"), "secret");
+    QCOMPARE(later.reset(), QString());
+    QVERIFY(!later.exists());
+    QCOMPARE(later.unlock("fresh", 0), QString());
+    QVERIFY(later.archives().isEmpty());
+    QCOMPARE(later.reset(), QString());
+#endif
+}
+
+void UiTests::everyMenuItemHasHelp() {
+    QSettings().setValue("recentArchives", QStringList{"/tmp/old.zip"});
+    bs::MainWindow window;
+    QSettings().remove("recentArchives");
+    QStringList missing;
+    int items = 0;
+    std::function<void(QMenu*)> visit = [&](QMenu* menu) {
+        emit menu->aboutToShow(); // Fills the menus that list presets and folders.
+        for (auto* action : menu->actions()) {
+            if (action->isSeparator()) continue;
+            ++items;
+            if (action->statusTip().isEmpty()) missing << menu->title() + " > " + action->text();
+            action->hover();
+            if (window.statusBar()->currentMessage() != action->statusTip()) missing << "not shown: " + action->text();
+            if (action->menu()) visit(action->menu());
+        }
+        emit menu->aboutToHide();
+        if (!window.statusBar()->currentMessage().isEmpty()) missing << "stays after closing " + menu->title();
+    };
+    for (auto* top : window.menuBar()->actions()) if (top->menu()) visit(top->menu());
+    QVERIFY(items > 80);
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
+}
+
+// Labels of the controls that have no description.
+QStringList withoutHelp(QWebEngineView* view, const QString& root, int* count = nullptr) {
+    const auto found = QJsonDocument::fromJson(browserValue(view, QStringLiteral(R"JS(JSON.stringify(
+        [...document.querySelectorAll('%1')].filter(b => b.offsetParent).map(b => [window.bitSquashHelpKey(b),
+            (b.getAttribute('aria-label') || b.textContent).trim().slice(0, 40)])))JS").arg(root)).toString().toUtf8()).array();
+    QStringList missing;
+    for (const auto& item : found) {
+        if (bs::helpText(item[0].toString()).isEmpty()) missing << item[1].toString() + " (" + item[0].toString() + ")";
+    }
+    if (count) *count += static_cast<int>(found.size());
+    return missing;
+}
+
+void UiTests::everyArchiveButtonHasHelp() {
+    bs::MainWindow window;
+    window.show();
+    auto* screen = window.findChild<bs::ArchiveScreen*>();
+    QVERIFY(screen);
+    QTRY_VERIFY(browserValue(screen, "Boolean(window.bitSquashHelpKey && document.querySelector('#stage h3'))").toBool());
+    int count = 0;
+    const QString all = "#stage button, #stage input[type=search]";
+    auto missing = withoutHelp(screen, all, &count);
+    screen->setFavorites({QJsonObject{{"name", "Shelf"}, {"count", 1}, {"files", QJsonArray{"/tmp/shelf.zip"}}}});
+    screen->setArchive({{"title", "Help"}, {"recent", QJsonArray{"/tmp/old.zip"}}, {"entries", QJsonArray{
+        QJsonObject{{"p", "docs/a.txt"}, {"k", "File"}, {"m", ""}, {"s", 1}, {"c", 1}, {"r", 100}}}}});
+    QTRY_VERIFY(browserValue(screen, "Boolean(document.querySelector('[data-act=\"tog:docs\"]'))").toBool());
+    browserValue(screen, "document.querySelector('[data-favorite-folder]').click(); true");
+    for (const auto* id : {"flat-list", "main-window", "column-view", "icon-view"}) {
+        browserValue(screen, QStringLiteral("location.hash = '%1'; true").arg(id));
+        QTest::qWait(50);
+        missing << withoutHelp(screen, all, &count);
+    }
+    browserValue(screen, "location.hash = 'main-window'; true");
+    QTest::qWait(50);
+    for (const auto* menu : {"save", "extract", "move", "view", "del"}) {
+        browserValue(screen, QStringLiteral("document.querySelector('[data-act=\"menu:%1\"]').click(); true").arg(menu));
+        QTRY_VERIFY(browserValue(screen, "Boolean(document.querySelector('#stage .menu.pop'))").toBool());
+        missing << withoutHelp(screen, "#stage .menu.pop button", &count);
+        browserValue(screen, QStringLiteral("document.querySelector('[data-act=\"menu:%1\"]').click(); true").arg(menu));
+    }
+    browserValue(screen, "document.querySelector('#list th').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true})); true");
+    missing << withoutHelp(screen, "#columns-menu button", &count);
+    missing.removeDuplicates();
+    QVERIFY(count > 100);
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
+
+    // The text really reaches the status bar, and leaves it again.
+    const auto hover = [&](const QString& selector) {
+        browserValue(screen, QStringLiteral("document.querySelector('%1').dispatchEvent(new MouseEvent('mouseover', {bubbles: true})); true").arg(selector));
+    };
+    hover("[aria-label=\"Test\"] svg");
+    QTRY_COMPARE(window.statusBar()->currentMessage(), bs::helpText("test"));
+    hover("[data-recent]");
+    QTRY_COMPARE(window.statusBar()->currentMessage(), "Open /tmp/old.zip");
+    hover("#stage .ttl");
+    QTRY_VERIFY(window.statusBar()->currentMessage().isEmpty());
+}
+
+void UiTests::everySettingsButtonHasHelp() {
+    QSettings().setValue("preferences/prefs-finder/folders", QStringList{"/tmp"});
+    QSettings().setValue("preferences/prefs-extract-presets/builtin-0/extract-to", 4);
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-general");
+    QVERIFY(view);
+    QStringList missing;
+    int count = 0;
+    for (const auto* page : {"prefs-general", "prefs-save-presets", "prefs-extract-presets", "prefs-filtering", "prefs-archive-types",
+                             "prefs-files", "prefs-passwords", "prefs-places", "prefs-quick-look", "prefs-finder", "prefs-advanced"}) {
+        browserValue(view, QStringLiteral("location.hash = '%1'; true").arg(page));
+        QTest::qWait(60);
+        QCOMPARE(browserValue(view, "location.hash").toString(), QStringLiteral("#") + page);
+        for (const auto& text : withoutHelp(view, "#stage button, #stage a, #stage select[aria-label$=\" actions\"]", &count)) missing << page + (": " + text);
+    }
+    QSettings().remove("preferences/prefs-finder/folders");
+    QSettings().remove("preferences/prefs-extract-presets");
+    QVERIFY(count > 100);
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
+    auto* line = parent.findChild<QLabel*>("helpLine");
+    QVERIFY(line);
+    browserValue(view, "document.querySelector('.ptab a').dispatchEvent(new MouseEvent('mouseover', {bubbles: true})); true");
+    QTRY_COMPARE(line->text(), bs::helpText("settings/tab"));
+}
+
+void UiTests::everyDialogButtonHasHelp() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("a.txt"), "a"));
+    const auto path = temp.filePath("a.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("a.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    window.openArchive(path);
+    QTRY_VERIFY(window.windowTitle().startsWith("a.zip"));
+    QStringList missing;
+    QSet<QString> seen;
+    const auto inspect = [&](QDialog* dialog) {
+        seen.insert(dialog->windowTitle());
+        auto* line = dialog->findChild<QLabel*>("helpLine", Qt::FindDirectChildrenOnly);
+        if (!line) missing << dialog->windowTitle() + " has no help line";
+        for (auto* button : dialog->findChildren<QPushButton*>()) {
+            QEnterEvent enter(QPointF(2, 2), QPointF(2, 2), QPointF(2, 2));
+            QApplication::sendEvent(button, &enter);
+            if (!line || line->text().isEmpty()) missing << dialog->windowTitle() + " > " + button->text();
+            QEvent leave(QEvent::Leave);
+            QApplication::sendEvent(button, &leave);
+            if (line && !line->text().isEmpty()) missing << dialog->windowTitle() + " keeps the help of " + button->text();
+        }
+    };
+    const auto run = [&](const QString& title) {
+        QAction* action = nullptr;
+        for (auto* item : window.menuBar()->findChildren<QAction*>()) if (item->text().remove('&') == title && !item->menu()) action = item;
+        for (auto* menu : window.menuBar()->findChildren<QMenu*>()) {
+            for (auto* item : menu->actions()) if (item->text().remove('&') == title && !item->menu()) action = item;
+        }
+        if (!action) { missing << "no menu item " + title; return; }
+        bool modal = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            modal = true;
+            inspect(dialog);
+            dialog->reject();
+        });
+        action->trigger();
+        QTest::qWait(20);
+        if (modal) return;
+        for (auto* dialog : window.findChildren<QDialog*>()) {
+            if (!dialog->isVisible()) continue;
+            inspect(dialog);
+            dialog->close();
+        }
+        QTest::qWait(1);
+    };
+    for (const auto* title : {"New Archive…", "Extract…", "ZIP for Anyone…", "Manage Archive Filters…", "Favorite Folders…", "Checksums…",
+                              "Drop Bar", "Operations Queue", "Transcript", "Welcome…"}) run(QString::fromUtf8(title));
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
+    QVERIFY2(seen.size() >= 9, qPrintable(QStringList(seen.begin(), seen.end()).join(", ")));
+}
+
+void UiTests::helpKeepsOtherMessages() {
+    QStatusBar bar;
+    bool busy = true;
+    bs::HelpLine help(&bar, [&busy] { return busy; }, nullptr);
+    bar.showMessage("Extracting archive");
+    help.show("One");
+    help.show("Two");
+    QCOMPARE(bar.currentMessage(), "Two");
+    help.show({});
+    QCOMPARE(bar.currentMessage(), "Extracting archive");
+    // A message that arrives meanwhile stays when the pointer leaves.
+    help.show("One");
+    bar.showMessage("Archive saved");
+    help.show({});
+    QCOMPARE(bar.currentMessage(), "Archive saved");
+    // A finished job must not come back.
+    bar.showMessage("Extracting archive");
+    help.show("One");
+    bar.clearMessage();
+    busy = false;
+    help.show({});
+    QCOMPARE(bar.currentMessage(), QString());
 }
 
 void UiTests::scrollsAndSearchesLargeListings() {

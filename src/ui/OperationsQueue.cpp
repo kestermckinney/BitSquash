@@ -227,10 +227,20 @@ void OperationsQueue::add(BatchOperation operation, const QStringList& paths, co
         job->row = table_->rowCount();
         const auto name = QFileInfo(path).fileName();
         if (operation != BatchOperation::Test) {
-            job->target = QDir(output.isEmpty() ? QFileInfo(path).absolutePath() : output).filePath(name + (operation == BatchOperation::Extract ? ".contents" : ".zip"));
-            if (QFileInfo::exists(job->target) || std::ranges::any_of(jobs_, [&](const auto& other) {
-                return other->target == job->target && other->state != State::Failed && other->state != State::Cancelled;
-            })) {
+            const QDir folder(output.isEmpty() ? QFileInfo(path).absolutePath() : output);
+            const auto extension = operation == BatchOperation::Extract ? QStringLiteral(".contents") : QStringLiteral(".zip");
+            const auto taken = [this](const QString& target) {
+                return QFileInfo::exists(target) || std::ranges::any_of(jobs_, [&](const auto& other) {
+                    return other->target == target && other->state != State::Failed && other->state != State::Cancelled &&
+                           other->state != State::Complete;
+                });
+            };
+            job->target = folder.filePath(name + extension);
+            // People often take several items from one archive, one after another.
+            for (int number = 2; !settings.onlyPaths.empty() && taken(job->target); ++number) {
+                job->target = folder.filePath(QStringLiteral("%1 %2%3").arg(name).arg(number).arg(extension));
+            }
+            if (taken(job->target)) {
                 job->state = State::Failed;
                 job->message = tr("An output already exists or is queued at %1.").arg(job->target);
                 log_(job->message, job->input);

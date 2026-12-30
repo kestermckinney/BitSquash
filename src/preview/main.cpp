@@ -80,14 +80,13 @@ int main(int argc, char** argv) {
         total += item.size;
         ++visibleCount;
     }
-    constexpr std::size_t maxRows = 500;
+    constexpr std::size_t maxRows = 5000;
     std::cout << "{\"totalCount\":" << visibleCount << ",\"totalSize\":" << total << ",\"entries\":[";
-    bool first = true;
-    for (std::size_t index = 0; index < entries.size() && index < maxRows; ++index) {
-        const auto& item = entries[index];
+    std::size_t rows = 0;
+    for (const auto& item : entries) {
+        if (rows == maxRows) break;
         if (!includeHidden && item.isHidden()) continue;
-        if (!first) std::cout << ',';
-        first = false;
+        if (rows++ > 0) std::cout << ',';
         std::cout << "{\"path\":";
         writeString(std::cout, item.path);
         std::cout << ",\"size\":" << item.size << ",\"packedSize\":" << item.compressedSize

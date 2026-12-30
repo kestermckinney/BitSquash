@@ -1168,6 +1168,21 @@ $('#pick').addEventListener('change',e=>{location.hash=e.target.value})
 addEventListener('keydown',e=>{if(e.target.closest('input,select,textarea'))return;if(cur.id=='slideshow'&&/^Arrow(Left|Right)$/.test(e.key)&&$('#stage')){A.slide(e.key=='ArrowRight'?'next':'prev');draw()}if(e.key=='Escape'&&S.menu){S.menu='';draw()}})
 addEventListener('hashchange',go);if (!window.bitSquashArchiveView) go()
 
+// Tells the app which control is under the pointer. The app shows its description in the status bar.
+const reportHelp = keyOf => {
+    let last = '';
+    const report = key => {
+        if (key === last) return;
+        last = key;
+        console.info('bitsquash-help:' + key);
+    };
+    document.addEventListener('mouseover', event => {
+        const control = event.target.closest?.('button, a[href], select, input[type=search], [data-act]');
+        report(control ? keyOf(control) : '');
+    });
+    document.documentElement.addEventListener('mouseleave', () => report(''));
+};
+
 window.installBitSquashView = () => {
     const action = (name, path = '') => {
         location.href = 'qrc:/bitsquash/action?name=' + name + '&path=' + encodeURIComponent(path);
@@ -1449,6 +1464,27 @@ window.installBitSquashView = () => {
         // Shift-click would otherwise select the text between the rows.
         if (event.shiftKey && event.target.closest('#list')) event.preventDefault();
     });
+    const labelCommands = {
+        'Open Archive': 'open', 'New Archive': 'new', 'Test': 'test',
+        'Add files': 'add-files', 'New folder': 'new-folder', 'Direct Mode': 'direct',
+        'Collect Mode': 'collect-mode', 'Share': 'share',
+    };
+    window.bitSquashHelpKey = control => {
+        const {act = '', recent, favoriteFolder, favoriteFile} = control.dataset;
+        if (recent !== undefined) return 'recent:' + archive.recent[Number(recent)];
+        if (favoriteFolder !== undefined) return 'favorite-folder';
+        if (favoriteFile !== undefined) {
+            const [folder, file] = favoriteFile.split(':').map(Number);
+            return 'recent:' + archive.favorites[folder].files[file];
+        }
+        if (control.id === 'q') return 'search';
+        if (act.startsWith('command:')) return act.slice(8);
+        // File names do not matter for the description.
+        if (/^(sel|tog|sort|column):/.test(act)) return act.split(':')[0];
+        return {'menu:save': 'save', 'menu:extract': 'extract-to', 'menu:move': 'move', 'menu:view': 'view-menu', 'menu:del': 'delete-menu',
+            side: 'sidebar', insp: 'inspector'}[act] || act || labelCommands[control.getAttribute('aria-label')] || '';
+    };
+    reportHelp(window.bitSquashHelpKey);
     // With quick clicks on, a click runs the usual action and holding the button opens its menu.
     const quickActions = {save: 'save', extract: 'extract', view: 'preview-item'};
     const quickButton = event => S.quickClicks && !S.menu && event.target.closest('[data-act^="menu:"]');
@@ -1526,12 +1562,7 @@ window.installBitSquashView = () => {
             action('recent', archive.recent[Number(button.dataset.recent)]);
             return;
         }
-        const label = button.getAttribute('aria-label');
-        const click = {
-            'Open Archive': 'open', 'New Archive': 'new', 'Test': 'test',
-            'Add files': 'add-files', 'New folder': 'new-folder', 'Direct Mode': 'direct',
-            'Collect Mode': 'collect-mode', 'Share': 'share',
-        }[label] || (button.dataset.act?.startsWith('command:') ? button.dataset.act.slice(8) : '');
+        const click = labelCommands[button.getAttribute('aria-label')] || (button.dataset.act?.startsWith('command:') ? button.dataset.act.slice(8) : '');
         const preview = button.dataset.go;
         if (!click && !preview) return;
         event.preventDefault();
@@ -1684,9 +1715,9 @@ window.installBitSquashPreferences = () => {
             'prefs-save-presets': ['Set…', 'Edit…'],
             'prefs-filtering': ['Restore defaults'],
             'prefs-files': ['+', '−'],
-            'prefs-passwords': ['Change master password…', 'word-list', '+', '−'],
+            'prefs-passwords': ['word-list', '+', '−'],
             'prefs-places': ['+', '−'],
-            'prefs-finder': ['button-in-finder-windows', 'always-list-both-kinds-of-preset'],
+            'prefs-finder': ['button-in-finder-windows'],
             'prefs-advanced': ['detect-encoding-from', 'Reset', 'list-all-shortcuts-in-script-menus', 'show-hidden-files-in-dialogs',
                 'save-button-always-uses-the-default-preset', 'show-real-password-length-in-presets'],
         };
@@ -1728,7 +1759,7 @@ window.installBitSquashPreferences = () => {
                     field.checked = field.disabled = true;
                 }
                 const actions = stage.querySelector('[aria-label="Password actions"]');
-                actions?.replaceChildren(new Option('Actions'), new Option('Manage saved passwords…'));
+                actions?.replaceChildren(new Option('Actions'), new Option('Manage saved passwords…'), new Option('Reset vault…'));
             }
             for (const option of stage.querySelectorAll('[aria-label="Preset actions"] option')) {
                 if (option.text.startsWith('Add to')) option.remove();
@@ -1796,7 +1827,7 @@ window.installBitSquashPreferences = () => {
                 }
                 field.addEventListener('change', () => {
                     if (cur.id === 'prefs-passwords' && field.getAttribute('aria-label') === 'Password actions') {
-                        if (field.selectedIndex > 0) bridge.runAction('vault');
+                        if (field.selectedIndex > 0) bridge.runAction(['', 'vault', 'reset-vault'][field.selectedIndex]);
                         field.selectedIndex = 0;
                         return;
                     }
@@ -1832,6 +1863,7 @@ window.installBitSquashPreferences = () => {
                 if (locationField?.value === 'Choose folder…') {
                     const folder = document.createElement('button');
                     folder.type = 'button';
+                    folder.dataset.chooseFolder = '';
                     folder.textContent = stored[pageKey + 'chosen-folder'] || 'Choose folder…';
                     folder.addEventListener('click', event => {
                         event.stopPropagation();
@@ -1869,6 +1901,17 @@ window.installBitSquashPreferences = () => {
             saveRows(group);
             draw();
         };
+        window.bitSquashHelpKey = control => {
+            const text = control.getAttribute('aria-label') || control.textContent.trim();
+            if (control.dataset.native) return control.dataset.native;
+            if (control.dataset.finderFolder !== undefined) return 'settings/folder';
+            if (control.dataset.chooseFolder !== undefined) return 'settings/choose-folder';
+            if (control.dataset.act?.startsWith('preset:')) return 'settings/preset';
+            if (control.tagName === 'A') return 'settings/tab';
+            if (cur.id === 'prefs-filtering' && ['+', '−', 'Edit…'].includes(text)) return 'filters';
+            return 'settings/' + (['+', '−'].includes(text) ? cur.id + '/' : '') + text;
+        };
+        reportHelp(window.bitSquashHelpKey);
         const stage = $('#m');
         stage.addEventListener('change', event => {
             const field = event.target;
@@ -1909,7 +1952,8 @@ window.installBitSquashPreferences = () => {
                 cur.id === 'prefs-filtering' && ['Edit…', '+', '−'].includes(text) ? 'filters' :
                 cur.id === 'prefs-files' && ['+', '−'].includes(text) ? 'file-rules' :
                 cur.id === 'prefs-places' && ['+', '−'].includes(text) ? 'favorites' :
-                cur.id === 'prefs-passwords' && text === 'Lock vault' ? 'lock-vault' : '';
+                cur.id === 'prefs-passwords' && text === 'Lock vault' ? 'lock-vault' :
+                cur.id === 'prefs-passwords' && text === 'Change master password…' ? 'change-vault-password' : '';
             if (nativeAction) {
                 event.preventDefault();
                 event.stopImmediatePropagation();

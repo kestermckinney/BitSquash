@@ -1,8 +1,10 @@
 #include "MainWindow.h"
+#include "core/AppLink.h"
 #include "core/EditableArchive.h"
 
 #include "ArchiveScreen.h"
 #include "ArchiveFilters.h"
+#include "HelpLine.h"
 #include "ChecksumsDialog.h"
 #include "OperationsQueue.h"
 #include "Slideshow.h"
@@ -98,7 +100,13 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
                       const QKeySequence& shortcut = {}) {
         auto* action = menu->addAction(title, this, [this, command] { runMenuCommand(command); });
         action->setShortcut(shortcut);
+        action->setStatusTip(helpText(command));
         return action;
+    };
+    const auto addMenu = [](QMenu* parent, const QString& title, const QString& key) {
+        auto* menu = parent->addMenu(title);
+        menu->menuAction()->setStatusTip(helpText(key));
+        return menu;
     };
 
     add(file, tr("Open and Extract in Queue…"), "batch-extract", QKeySequence("Ctrl+Alt+O"));
@@ -110,20 +118,20 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     file->addSeparator();
     add(file, tr("Save"), "save", QKeySequence::Save);
     add(file, tr("Save As…"), "save-as", QKeySequence::SaveAs);
-    auto* savePreset = file->addMenu(tr("Save with Preset"));
+    auto* savePreset = addMenu(file, tr("Save with Preset"), "save-with-preset");
     add(savePreset, tr("ZIP for Anyone…"), "new-zip");
     add(savePreset, tr("Encrypted ZIP…"), "new-encrypted-zip");
     add(savePreset, tr("Edit Save Preset…"), "save-presets");
-    auto* namedPresets = savePreset->addMenu(tr("Named Presets"));
+    auto* namedPresets = addMenu(savePreset, tr("Named Presets"), "named-save-presets");
     connect(namedPresets, &QMenu::aboutToShow, this, [this, namedPresets] {
         namedPresets->clear();
         for (const auto& preset : presets("save")) {
             namedPresets->addAction(preset.name, this, [this, id = preset.id] {
                 if (!busy_) createArchive({}, true, false, id);
-            });
+            })->setStatusTip(helpText("save-preset:" + preset.name));
         }
     });
-    auto* extract = file->addMenu(tr("Extract To"));
+    auto* extract = addMenu(file, tr("Extract To"), "extract-to");
     add(extract, tr("Next to Archive"), "extract-next");
     add(extract, tr("Desktop"), "extract-desktop");
     add(extract, tr("Downloads"), "extract-downloads");
@@ -131,14 +139,14 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     extract->addSeparator();
     add(extract, tr("Unpack and Tidy…"), "extract-preset");
     add(extract, tr("Edit Extract Preset…"), "extract-presets");
-    auto* namedExtract = extract->addMenu(tr("Named Presets"));
-    auto* favoriteExtract = extract->addMenu(tr("Favorite Folders"));
+    auto* namedExtract = addMenu(extract, tr("Named Presets"), "named-extract-presets");
+    auto* favoriteExtract = addMenu(extract, tr("Favorite Folders"), "extract-favorites");
     connect(namedExtract, &QMenu::aboutToShow, this, [this, namedExtract] {
         namedExtract->clear();
         for (const auto& preset : presets("extract")) {
             namedExtract->addAction(preset.name, this, [this, id = preset.id] {
                 if (!busy_ && !archivePath_.isEmpty()) extractArchive(id);
-            });
+            })->setStatusTip(helpText("extract-preset:" + preset.name));
         }
     });
     connect(favoriteExtract, &QMenu::aboutToShow, this, [this, favoriteExtract] {
@@ -146,14 +154,14 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
         for (const auto& folder : favoriteFolders(Place::ExtractMenu)) {
             favoriteExtract->addAction(QFileInfo(folder).fileName(), this, [this, folder] {
                 if (!busy_ && !archivePath_.isEmpty()) extractPreset(folder);
-            });
+            })->setStatusTip(helpText("extract-folder:" + folder));
         }
     });
 
-    auto* move = file->addMenu(tr("Move Archive"));
+    auto* move = addMenu(file, tr("Move Archive"), "move");
     add(move, tr("Desktop"), "move-desktop");
     add(move, tr("Choose Folder…"), "move-folder");
-    auto* favoriteMove = move->addMenu(tr("Favorite Folders"));
+    auto* favoriteMove = addMenu(move, tr("Favorite Folders"), "move-favorites");
     auto* trash = add(move, tr("Trash…"), "trash");
     connect(move, &QMenu::aboutToShow, this, [this, favoriteMove, trash] {
         favoriteMove->clear();
@@ -163,6 +171,7 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
                 runMenuCommand("move-folder", folder);
             });
             item->setToolTip(folder);
+            item->setStatusTip(helpText("move-to-folder:" + folder));
         }
         favoriteMove->setEnabled(!favoriteMove->isEmpty());
         trash->setVisible(preference("prefs-places", "offer-the-trash-in-the-move-menu", true).toBool());
@@ -1111,6 +1120,72 @@ void MainWindow::openWithAction(const QString& action, const QStringList& paths)
     }
 }
 
+void MainWindow::openLink(const AppLink& link) {
+    if (link.action == "collect") {
+        startCollecting(link.files);
+        return;
+    }
+    if (link.files.isEmpty()) {
+        if (link.missing) QMessageBox::warning(this, tr("BitSquash Link"), tr("The file in the link does not exist."));
+        return;
+    }
+    if (link.action == "compress" && !link.preset.isEmpty()) {
+        const auto preset = findPreset("save", link.preset);
+        if (!preset) QMessageBox::warning(this, tr("BitSquash Link"), tr("There is no save preset named “%1”.").arg(link.preset));
+        else if (busy_) statusBar()->showMessage(tr("Wait for the current job, then try again."), 5000);
+        else createArchive(link.files, true, false, preset->id);
+        return;
+    }
+    if (link.action != "extract" || (link.preset.isEmpty() && link.place.isEmpty() && link.items.isEmpty())) {
+        openWithAction(link.action, link.files);
+        return;
+    }
+    const auto preset = findPreset("extract", link.preset);
+    if (!preset && !link.preset.isEmpty()) {
+        QMessageBox::warning(this, tr("BitSquash Link"), tr("There is no extract preset named “%1”.").arg(link.preset));
+        return;
+    }
+    // Any web page can call a link, and a preset can open or move files.
+    const auto allowed = QStringLiteral("links/allow");
+    if (!link.trusted && !QSettings().value(allowed, false).toBool()) {
+        QMessageBox question(QMessageBox::Question, tr("BitSquash Link"),
+            preset ? tr("A link from another app or web page asks to extract with “%1”:").arg(preset->name)
+                   : tr("A link from another app or web page asks to extract:"),
+            QMessageBox::Cancel, this);
+        question.setInformativeText(link.files.mid(0, 5).join('\n') +
+            (link.files.size() > 5 ? tr("\nand %n more", nullptr, link.files.size() - 5) : QString()));
+        auto* extract = question.addButton(tr("Extract"), QMessageBox::AcceptRole);
+        auto* always = new QCheckBox(tr("Allow all links from now on"), &question);
+        question.setCheckBox(always);
+        question.setDefaultButton(QMessageBox::Cancel);
+        question.exec();
+        if (question.clickedButton() != extract) return;
+        if (always->isChecked()) QSettings().setValue(allowed, true);
+    }
+    if (preset) {
+        queueExtraction(*preset, link.files, this, link.items);
+        return;
+    }
+    ExtractOptions options;
+    for (const auto& item : link.items) options.onlyPaths.push_back(item.toStdString());
+    operationsQueue()->add(BatchOperation::Extract, link.files,
+        link.place == "desktop" ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) : QString(), options);
+    showQueue();
+}
+
+void MainWindow::startCollecting(const QStringList& paths) {
+    if (!collectTimer_ || !collectTimer_->isActive()) toggleCollectMode();
+    if (paths.isEmpty() || !collectTimer_ || !collectTimer_->isActive()) return;
+    if (!archivePath_.isEmpty()) {
+        addFiles(paths, false);
+        return;
+    }
+    for (const auto& path : paths) {
+        if (!collectedPaths_.contains(path)) collectedPaths_ << path;
+    }
+    statusBar()->showMessage(tr("%n file(s) collected for the next archive", nullptr, collectedPaths_.size()));
+}
+
 void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     if (action == "favorites") { manageFavorites(); return; }
     if (action == "file-rules") { manageFileRules(); return; }
@@ -1119,6 +1194,8 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     if (action == "extensions") { openExtensionSettings(); return; }
     if (action == "filters") { manageArchiveFilters(this); return; }
     if (action == "vault") { showVault(); return; }
+    if (action == "change-vault-password") { changeVaultPassword(); return; }
+    if (action == "reset-vault") { resetVault(); return; }
     if (action == "collect-mode") { toggleCollectMode(); return; }
     if (action == "drop-bar") { showDropBar(); return; }
     if (action == "checksums") { showChecksums(this); return; }

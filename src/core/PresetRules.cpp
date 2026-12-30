@@ -280,4 +280,14 @@ QString extraFolderName(int mode, const QString& archivePath, const std::vector<
     return base.isEmpty() || base == "." || base == ".." ? archive.fileName() + ".contents" : base;
 }
 
+void publishPresets() {
+    QSettings settings;
+    for (const auto* kind : {"save", "extract"}) {
+        QStringList lines;
+        for (const auto& preset : presets(kind)) lines << preset.id + '|' + preset.name;
+        const auto key = QStringLiteral("extensions/%1-presets").arg(kind);
+        if (settings.value(key).toStringList() != lines) settings.setValue(key, lines);
+    }
+}
+
 } // namespace bs

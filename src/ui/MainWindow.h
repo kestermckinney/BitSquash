@@ -28,6 +28,9 @@ class QTreeWidgetItem;
 
 namespace bs {
 
+struct AppLink;
+class HelpLine;
+
 class ArchiveScreen;
 class EditableArchive;
 class OperationsQueue;
@@ -37,10 +40,12 @@ public:
     MainWindow();
     void openArchive(const QString& path, const std::string& password = {});
     void openWithAction(const QString& action, const QStringList& paths);
+    void openLink(const AppLink& link);
 
     bool hasMenuBarIcon() const;
 
 protected:
+    bool event(QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -98,6 +103,7 @@ private:
     void showDropBar();
     void updateMenuBarIcon();
     void toggleCollectMode();
+    void startCollecting(const QStringList& paths);
     void collectClipboard();
     void runBatch(bool extracting);
     void slideshow();
@@ -107,7 +113,7 @@ private:
     void extractTo(const QString& destination, ExtractOptions settings, bool showFiles = false, bool remember = false,
                    CompletionAction completion = {}, int archiveDisposition = 0, const QString& archiveFolder = {}, bool closeWhenDone = false,
                    bool openFiles = false);
-    void queueExtraction(const Preset& preset, const QStringList& paths, QWidget* parent);
+    void queueExtraction(const Preset& preset, const QStringList& paths, QWidget* parent, const QStringList& items = {});
     void cleanTranscripts();
     void extractPreset(const QString& directory);
     QString dataPath() const;
@@ -125,6 +131,8 @@ private:
     bool unlockVault();
     void rememberPassword(const QString& archive, const std::string& secret);
     void showVault();
+    void changeVaultPassword();
+    void resetVault();
     void showAbout();
     void showWelcome();
     void manageCli(bool install);
@@ -138,6 +146,7 @@ private:
     void changePassword();
 
     PasswordVault vault_;
+    HelpLine* helpLine_ = nullptr;
     bool attemptSavedPassword_ = true;
     QTemporaryDir workDirectory_;
     QTemporaryDir previews_;

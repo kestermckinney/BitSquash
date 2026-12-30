@@ -46,6 +46,7 @@ add_library(bitsquash-core STATIC
     src/core/ArchiveLayout.cpp
     src/core/ArchiveNames.cpp
     src/core/PresetRules.cpp
+    src/core/AppLink.cpp
     src/core/EditableArchive.cpp
     src/core/ArchiveJob.cpp
 )
@@ -68,6 +69,7 @@ add_library(bitsquash-ui STATIC
     src/ui/ExtractDialog.cpp
     src/ui/Favorites.cpp
     src/ui/FileRules.cpp
+    src/ui/HelpLine.cpp
     src/ui/OperationsQueue.cpp
     src/ui/SaveDialog.cpp
     src/ui/Slideshow.cpp
@@ -218,6 +220,21 @@ if(APPLE)
     add_dependencies(bitsquash-cli-tests bitsquash-preview)
 endif()
 add_test(NAME cli-tests COMMAND bitsquash-cli-tests)
+
+if(APPLE)
+    # The extensions look for the helper inside the app that contains them.
+    set(extension_test_app "${CMAKE_BINARY_DIR}/tests/ExtensionTests.app/Contents")
+    add_executable(bitsquash-extension-tests tests/extension_tests.mm extensions/macos/Preset.mm)
+    set_target_properties(bitsquash-extension-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${extension_test_app}/Helpers")
+    target_compile_options(bitsquash-extension-tests PRIVATE -fobjc-arc)
+    target_compile_definitions(bitsquash-extension-tests PRIVATE BITSQUASH_SETTINGS_DOMAIN="org.bitsquash.ExtensionTests")
+    target_link_libraries(bitsquash-extension-tests PRIVATE "-framework AppKit" "-framework FinderSync"
+        "-framework QuickLookUI" "-framework UniformTypeIdentifiers")
+    add_dependencies(bitsquash-extension-tests bitsquash-preview)
+    add_custom_command(TARGET bitsquash-extension-tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-preview> "${extension_test_app}/Helpers/")
+    add_test(NAME extension-tests COMMAND bitsquash-extension-tests)
+endif()
 
 add_executable(bitsquash-ui-tests tests/ui_tests.cpp)
 target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui Qt6::Test)

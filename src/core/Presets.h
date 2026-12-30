@@ -50,6 +50,9 @@ inline QVariant presetDefault(const QString& kind, int templateIndex, const QStr
     return {};
 }
 
+// Gives the Finder and Quick Look extensions the current names of all presets.
+void publishPresets();
+
 struct Preset {
     QString id;
     QString name;
@@ -103,6 +106,7 @@ inline void storePreset(const QString& kind, const QString& name, QVariantMap va
     for (auto it = values.cbegin(); it != values.cend(); ++it) settings.setValue(base + it.key(), it.value());
     records.append(QVariantMap{{"id", id}, {"template", 0}});
     settings.setValue(key, records);
+    publishPresets();
 }
 
 } // namespace bs

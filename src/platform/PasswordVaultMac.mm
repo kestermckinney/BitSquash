@@ -5,10 +5,14 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 
-#include <algorithm>
+#include <climits>
 
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
+
+// Exported by the Security framework but missing from its public headers.
+extern "C" OSStatus SecKeychainChangePassword(SecKeychainRef keychain, UInt32 oldLength, const void* oldPassword,
+                                              UInt32 newLength, const void* newPassword) __attribute__((weak_import));
 
 namespace bs {
 namespace {
@@ -101,7 +105,8 @@ QString PasswordVault::unlock(const QString& password, int idleSeconds) {
     settings.version = SEC_KEYCHAIN_SETTINGS_VERS1;
     settings.lockOnSleep = true;
     settings.useLockInterval = idleSeconds > 0;
-    settings.lockInterval = static_cast<UInt32>(std::max(0, idleSeconds));
+    // Zero would lock the keychain at once, even when the interval is off.
+    settings.lockInterval = idleSeconds > 0 ? static_cast<UInt32>(idleSeconds) : INT_MAX;
     status = SecKeychainSetSettings(impl_->keychain, &settings);
     impl_->opened = status == errSecSuccess;
     if (!impl_->opened) SecKeychainLock(impl_->keychain);
@@ -111,6 +116,39 @@ QString PasswordVault::unlock(const QString& password, int idleSeconds) {
 void PasswordVault::lock() {
     if (impl_->keychain) SecKeychainLock(impl_->keychain);
     impl_->opened = false;
+}
+
+QString PasswordVault::changePassword(const QString& current, const QString& replacement) {
+    if (replacement.isEmpty()) return QStringLiteral("Enter a new master password.");
+    if (!exists()) return QStringLiteral("There is no password vault yet.");
+    if (!SecKeychainChangePassword) return QStringLiteral("This version of macOS cannot change the vault password.");
+    if (!impl_->keychain) {
+        const auto status = SecKeychainOpen(QFile::encodeName(filePath()).constData(), &impl_->keychain);
+        if (status != errSecSuccess) return errorText(status);
+    }
+    const bool wasUnlocked = unlocked();
+    auto before = current.toUtf8();
+    auto after = replacement.toUtf8();
+    const auto status = SecKeychainChangePassword(impl_->keychain, static_cast<UInt32>(before.size()), before.constData(),
+                                                  static_cast<UInt32>(after.size()), after.constData());
+    before.fill('\0');
+    after.fill('\0');
+    if (!wasUnlocked) lock();
+    return errorText(status);
+}
+
+QString PasswordVault::reset() {
+    lock();
+    if (!exists()) return {};
+    if (!impl_->keychain) {
+        const auto status = SecKeychainOpen(QFile::encodeName(filePath()).constData(), &impl_->keychain);
+        if (status != errSecSuccess) return errorText(status);
+    }
+    const auto status = SecKeychainDelete(impl_->keychain);
+    if (status != errSecSuccess) return errorText(status);
+    CFRelease(impl_->keychain);
+    impl_->keychain = nullptr;
+    return {};
 }
 
 QString PasswordVault::password(const QString& archive) const {

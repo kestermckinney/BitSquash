@@ -91,8 +91,47 @@ bool MainWindow::unlockVault() {
     const auto limit = preference("prefs-passwords", "after", true).toBool() ? minutes * 60 : 0;
     const auto error = vault_.unlock(*password, limit);
     if (error.isEmpty()) return true;
-    QMessageBox::warning(this, title, error);
+    QMessageBox::warning(this, title, creating ? error
+        : error + tr("\n\nIf you forgot the master password, you can reset the vault in Settings, under Passwords."));
     return false;
+}
+
+void MainWindow::changeVaultPassword() {
+    if (!vault_.exists()) {
+        unlockVault();
+        return;
+    }
+    const auto title = tr("Change Master Password");
+    const auto current = promptForVaultPassword(this, title, tr("Current master password"));
+    if (!current || current->isEmpty()) return;
+    const auto replacement = promptForVaultPassword(this, title, tr("New master password"));
+    if (!replacement || replacement->isEmpty()) return;
+    const auto confirmation = promptForVaultPassword(this, title, tr("Confirm new master password"));
+    if (!confirmation) return;
+    if (confirmation != replacement) {
+        QMessageBox::warning(this, title, tr("The two passwords differ."));
+        return;
+    }
+    const auto error = vault_.changePassword(*current, *replacement);
+    if (error.isEmpty()) statusBar()->showMessage(tr("The master password was changed."), 5000);
+    else QMessageBox::warning(this, title, error);
+}
+
+void MainWindow::resetVault() {
+    if (!vault_.exists()) {
+        QMessageBox::information(this, tr("Reset Vault"), tr("There is no password vault yet."));
+        return;
+    }
+    QMessageBox question(QMessageBox::Warning, tr("Reset Vault"), tr("Delete the vault and every password in it?"),
+                         QMessageBox::Cancel, this);
+    question.setInformativeText(tr("This cannot be undone. Your archives do not change, but you need their passwords to open them."));
+    auto* erase = question.addButton(tr("Delete All Passwords"), QMessageBox::DestructiveRole);
+    question.setDefaultButton(QMessageBox::Cancel);
+    question.exec();
+    if (question.clickedButton() != erase) return;
+    const auto error = vault_.reset();
+    if (error.isEmpty()) statusBar()->showMessage(tr("The password vault was deleted."), 5000);
+    else QMessageBox::warning(this, tr("Reset Vault"), error);
 }
 
 void MainWindow::showVault() {
@@ -106,6 +145,8 @@ void MainWindow::showVault() {
     layout->addWidget(archives);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     auto* lock = buttons->addButton(tr("Lock Vault"), QDialogButtonBox::ActionRole);
+    auto* change = buttons->addButton(tr("Master Password…"), QDialogButtonBox::ActionRole);
+    connect(change, &QPushButton::clicked, &dialog, [&] { changeVaultPassword(); });
     auto* remove = buttons->addButton(tr("Remove Password"), QDialogButtonBox::DestructiveRole);
     auto* edit = buttons->addButton(tr("Edit as Text…"), QDialogButtonBox::ActionRole);
     auto* wordList = buttons->addButton(tr("Word List…"), QDialogButtonBox::ActionRole);

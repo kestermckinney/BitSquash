@@ -1,5 +1,5 @@
 #include "ui/MainWindow.h"
-#include "core/Presets.h"
+#include "core/AppLink.h"
 #include "platform/DesktopServices.h"
 
 #include <QApplication>
@@ -7,7 +7,6 @@
 #include <QFileInfo>
 #include <QTimer>
 #include <QIcon>
-#include <QUrlQuery>
 #include <utility>
 
 namespace {
@@ -23,7 +22,7 @@ public:
         if (!reachable || bs::preference("prefs-general", "open-an-empty-archive-window", true).toBool()) window_->show();
         else if (window_->hasMenuBarIcon()) bs::setDockIconVisible(false);
         for (const auto& request : std::exchange(pending_, {})) {
-            QTimer::singleShot(0, this, [this, request] { open(request.first, request.second); });
+            QTimer::singleShot(0, this, [this, request] { open(request); });
         }
     }
 
@@ -33,39 +32,28 @@ protected:
         const auto* request = static_cast<QFileOpenEvent*>(event);
         const auto url = request->url();
         if (url.scheme() == "bitsquash") {
-            const auto values = QUrlQuery(url).allQueryItemValues("file", QUrl::FullyDecoded);
-            QStringList files;
-            for (const auto& value : values) {
-                const QUrl file(value);
-                if (file.isLocalFile() && QFileInfo::exists(file.toLocalFile())) files << file.toLocalFile();
-                if (files.size() >= 100) break;
-            }
-            if (files.isEmpty() && url.host() == "open") {
-                const auto path = url.path(QUrl::FullyDecoded);
-                if (path.startsWith('/') && QFileInfo::exists(path)) files << path;
-            }
-            open(url.host(), files);
+            open(bs::parseAppLink(url));
         } else {
-            open("document", {url.isLocalFile() ? url.toLocalFile() : request->file()});
+            const auto file = url.isLocalFile() ? url.toLocalFile() : request->file();
+            if (!file.isEmpty()) open({.action = "document", .files = {file}});
         }
         return true;
     }
 
 private:
-    void open(const QString& action, const QStringList& paths) {
-        if (paths.isEmpty() || paths.first().isEmpty()) return;
+    void open(const bs::AppLink& link) {
         if (!window_) {
-            pending_.append({action, paths});
+            pending_.append(link);
             return;
         }
         window_->showNormal();
         window_->raise();
         window_->activateWindow();
-        window_->openWithAction(action, paths);
+        window_->openLink(link);
     }
 
     bs::MainWindow* window_ = nullptr;
-    QList<QPair<QString, QStringList>> pending_;
+    QList<bs::AppLink> pending_;
 
 };
 
@@ -78,6 +66,8 @@ int main(int argc, char* argv[]) {
     app.setApplicationVersion(QStringLiteral("0.1.0"));
     app.setQuitOnLastWindowClosed(bs::preference("prefs-general", "quit-when-the-last-window-closes", false).toBool());
     bs::registerScripts();
+    bs::publishPresets();
+    bs::appLinkKey();
 #ifndef Q_OS_MACOS
     // macOS uses the bundle icon for native alerts and notification authorization.
     app.setWindowIcon(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")));
