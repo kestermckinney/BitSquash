@@ -9,3 +9,9 @@
 /bitsquash
 
 /build/
+
+# Editor files that belong to one computer
+*.sublime-workspace
+CMakeLists.txt.user*
+.qtcreator/
+.DS_Store

@@ -1,0 +1,112 @@
+# BitSquash
+
+[![License](https://img.shields.io/badge/License-GPL%203.0%20or%20later-blue?style=for-the-badge)](LICENSE)
+
+[Project site](https://kestermckinney.github.io/projects/bitsquash.html) · [Latest release](https://github.com/kestermckinney/BitSquash/releases/latest) · [Report a problem](https://github.com/kestermckinney/BitSquash/issues)
+
+BitSquash is a free archive manager for the Mac. It creates, opens and edits ZIP
+and 7-Zip archives, and works from its own window, from Finder or from the
+command line.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="help/images/open-archive-dark.png">
+  <img src="help/images/open-archive-light.png" alt="The BitSquash window with an open archive">
+</picture>
+
+## What BitSquash does
+
+- **Archives:** opens, creates and edits ZIP and 7-Zip files, and opens or creates TAR, XAR, ISO and DMG files.
+- **Changes without unpacking:** add, move, rename, edit or delete files inside an archive.
+- **Passwords:** encrypts archives and keeps their passwords in an encrypted vault.
+- **Presets and a queue:** save the options you use often, and work on several archives at once.
+- **Finder:** right-click to compress or extract, and press Space to look inside an archive.
+- **Automation:** Shortcuts, AppleScript, `bitsquash://` links and a command-line tool.
+
+## Install
+
+BitSquash needs macOS 13 or later, on Apple silicon or Intel.
+
+1. Download the `.dmg` from the [latest release](https://github.com/kestermckinney/BitSquash/releases/latest).
+2. Open it, then open the `.pkg` inside.
+
+For instructions, choose **Help > BitSquash Help** in the app or press **⌘?**.
+
+## Command line
+
+```bash
+bitsquash compress ./folder --out archive.zip --level 6
+bitsquash list archive.zip
+bitsquash extract archive.zip --to ./out
+```
+
+Run `bitsquash help` for all commands.
+
+## Build from source
+
+You need:
+
+- Xcode, CMake 3.25 or later, and Ninja (`brew install cmake ninja`)
+- Qt 6.11.1 for macOS in `~/Qt`, with **Qt WebEngine** and **Qt PDF**
+
+The Qt Maintenance Tool lists the last two under Extensions. You can also add them in Terminal:
+
+```bash
+~/Qt/MaintenanceTool.app/Contents/MacOS/MaintenanceTool install \
+  extensions.qtwebengine.6111.clang_64 extensions.qtpdf.6111.clang_64
+```
+
+### Sublime Text
+
+Open `bitsquash.sublime-project`, choose **Tools > Build System > BitSquash** and
+press **⌘B** for a Debug build. **Tools > Build With** also lists Release builds,
+running, testing and the installer.
+
+### Qt Creator
+
+Open `CMakeLists.txt` and select the **Qt 6.11.1 for macOS** kit. Leave the
+**Debug (Ninja)** and **Release (Ninja)** presets unselected, because they build
+in other folders. For 7-Zip support, turn on `BITSQUASH_FETCH_7ZIP` in the CMake
+settings.
+
+Sublime Text and Qt Creator share these folders:
+
+| Build | Folder |
+| --- | --- |
+| Debug | `build/Qt_6_11_1_for_macOS_Debug` |
+| Release | `build/Qt_6_11_1_for_macOS_Release` |
+
+### Terminal
+
+The CMake presets use Homebrew's Qt (`brew install qt`) and build in `build/debug`
+and `build/release`:
+
+```bash
+cmake --preset debug -DBITSQUASH_FETCH_7ZIP=ON
+cmake --build build/debug
+ctest --test-dir build/debug
+```
+
+### Installer
+
+```bash
+packaging/macos/build_installer.sh --sign --dmg   # signed, not sent to Apple
+packaging/macos/build_installer.sh --all          # signed and notarized
+```
+
+The results are in `build/installer/output`. Signing needs Developer ID
+certificates. See [Releasing BitSquash](packaging/RELEASING.md) for the setup and
+the release steps.
+
+## Learn more
+
+- [Project site](https://kestermckinney.github.io/projects/bitsquash.html)
+- [Architecture and design](Architecture_Design.md)
+- [Releasing BitSquash](packaging/RELEASING.md)
+- [Third-party software](THIRD_PARTY_NOTICES.md)
+
+## License
+
+Copyright (C) 2026 Paul McKinney.
+
+Licensed under the [GNU General Public License](LICENSE), version 3 or, at your
+option, any later version.

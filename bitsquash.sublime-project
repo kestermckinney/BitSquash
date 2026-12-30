@@ -1,0 +1,93 @@
+{
+	"folders": [
+		{
+			"path": ".",
+			"file_exclude_patterns": [
+				"*.sublime-workspace",
+				"CMakeLists.txt.user*",
+				".*"
+			],
+			"folder_exclude_patterns": [
+				"build",
+				".*",
+				"graphify-out"
+			],
+			"binary_file_patterns": [
+				"*.a",
+				"*.o",
+				"*.dylib",
+				"*.png",
+				"*.icns",
+				"*.ico",
+				"*.woff2",
+				"*.zip",
+				"*.7z",
+				"*.tar",
+				"*.gz",
+				"*.xz",
+				"*.dmg",
+				"*.pkg"
+			],
+			"index_exclude_patterns": [
+				"third_party/*"
+			]
+		}
+	],
+	"build_systems": [
+		{
+			"name": "BitSquash",
+			"selector": "source.c++, source.c, source.objc++, source.objc, source.cmake",
+			"file_regex": "^(..[^:]*):([0-9]+):?([0-9]+)?:? (.*)$",
+			"env": {
+				"PATH": "/opt/homebrew/bin:/usr/local/bin:$PATH"
+			},
+			"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Debug -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" --parallel \\$(sysctl -n hw.ncpu)",
+			"variants": [
+				{
+					"name": "Configure Debug",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Debug -DBITSQUASH_FETCH_7ZIP=ON"
+				},
+				{
+					"name": "Build Release",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Release\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Release -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Release\" --parallel \\$(sysctl -n hw.ncpu)"
+				},
+				{
+					"name": "Rebuild Debug",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Debug -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" --clean-first --parallel \\$(sysctl -n hw.ncpu)"
+				},
+				{
+					"name": "Rebuild Release",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Release\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Release -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Release\" --clean-first --parallel \\$(sysctl -n hw.ncpu)"
+				},
+				{
+					"name": "Run Debug",
+					"shell_cmd": "\"$project_path/build/Qt_6_11_1_for_macOS_Debug/bin/BitSquash.app/Contents/MacOS/BitSquash\""
+				},
+				{
+					"name": "Run Release",
+					"shell_cmd": "open \"$project_path/build/Qt_6_11_1_for_macOS_Release/bin/BitSquash.app\""
+				},
+				{
+					"name": "Build & Run Debug",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Debug -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" --parallel \\$(sysctl -n hw.ncpu) && \"$project_path/build/Qt_6_11_1_for_macOS_Debug/bin/BitSquash.app/Contents/MacOS/BitSquash\""
+				},
+				{
+					"name": "Build & Run Release",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Release\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Release -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Release\" --parallel \\$(sysctl -n hw.ncpu) && open \"$project_path/build/Qt_6_11_1_for_macOS_Release/bin/BitSquash.app\""
+				},
+				{
+					"name": "Build & Test Debug",
+					"shell_cmd": "cmake -S \"$project_path\" -B \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" -DCMAKE_PREFIX_PATH=\"\\$HOME/Qt/6.11.1/macos\" -DCMAKE_BUILD_TYPE=Debug -DBITSQUASH_FETCH_7ZIP=ON && cmake --build \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" --parallel \\$(sysctl -n hw.ncpu) && ctest --test-dir \"$project_path/build/Qt_6_11_1_for_macOS_Debug\" -j 3 --output-on-failure"
+				},
+				{
+					"name": "Build Installer (signed)",
+					"shell_cmd": "\"$project_path/packaging/macos/build_installer.sh\" --sign --dmg"
+				},
+				{
+					"name": "Build Installer (signed and notarized)",
+					"shell_cmd": "\"$project_path/packaging/macos/build_installer.sh\" --all"
+				}
+			]
+		}
+	]
+}
