@@ -545,7 +545,7 @@ Status ZipArchive::addLink(const std::string& archivePath, const std::string& so
     return Status::ok();
 }
 
-Status ZipArchive::addDirectoryEntry(const std::string& archivePath) {
+Status ZipArchive::addDirectoryEntry(const std::string& archivePath, std::int64_t modified) {
     if (!isOpen()) return Status::failure(ZIP_ER_INVAL, "Archive is not open");
     if (impl_->readOnly) return Status::failure(ZIP_ER_INVAL, "Archive is read-only");
     const std::string dir = normalized(archivePath);
@@ -555,6 +555,7 @@ Status ZipArchive::addDirectoryEntry(const std::string& archivePath) {
     const zip_int64_t idx =
         zip_dir_add(impl_->zip, (dir + "/").c_str(), ZIP_FL_ENC_UTF_8);
     if (idx < 0) return Status::failure(ZIP_ER_INTERNAL, lastNameError(impl_->zip, dir));
+    if (modified > 0) zip_file_set_mtime(impl_->zip, static_cast<zip_uint64_t>(idx), static_cast<time_t>(modified), 0);
     return Status::ok();
 }
 
@@ -605,7 +606,7 @@ Status ZipArchive::addPath(const std::string& sourcePath, const std::string& arc
                 Status st = ensureParentDirs(prefix);
                 if (!st) return st;
             }
-            Status st = addDirectoryEntry(prefix);
+            Status st = addDirectoryEntry(prefix, mtimeOfPath(sourcePath));
             if (!st) return st;
         }
         std::vector<fs::path> children;

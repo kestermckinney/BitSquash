@@ -143,6 +143,8 @@ void EngineTests::createAddExtractRoundTrip() {
     writeFile(root / "source" / "sub" / "b.bin", std::string("\0\1\2\3binary\0", 13));
     writeFile(root / "source" / ".hidden", "secret");
     fs::create_directories(root / "source" / "empty");
+    const auto lastMonth = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
+    for (const auto* folder : {"source/sub", "source/empty", "source"}) fs::last_write_time(root / folder, lastMonth);
 
     const fs::path archivePath = root / "out" / "test.zip";
     fs::create_directories(archivePath.parent_path());
@@ -167,6 +169,13 @@ void EngineTests::createAddExtractRoundTrip() {
     QVERIFY(containsEntry(list.value(), "Folder/sub/b.bin"));
     QVERIFY(containsEntry(list.value(), "Folder/empty"));
     QVERIFY(!containsEntry(list.value(), "Folder/.hidden"));
+    int folders = 0;
+    for (const auto& entry : list.value()) {
+        if (!entry.isDirectory) continue;
+        ++folders;
+        QVERIFY2(std::time(nullptr) - entry.modified > 24 * 3600 * 29, entry.path.c_str());
+    }
+    QCOMPARE(folders, 3);
 
     auto stats = opened.value().stats();
     QVERIFY(stats.ok());

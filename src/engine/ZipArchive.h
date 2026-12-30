@@ -116,7 +116,8 @@ public:
     Status addPath(const std::string& sourcePath, const std::string& archivePrefix,
                    const AddOptions& options = {});
 
-    Status addDirectoryEntry(const std::string& archivePath);
+    // A new entry gets the given modification time, or the current time when it is 0.
+    Status addDirectoryEntry(const std::string& archivePath, std::int64_t modified = 0);
 
     Status removeEntry(const std::string& entryPath);
     Status renameEntry(const std::string& fromPath, const std::string& toPath);
