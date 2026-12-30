@@ -22,6 +22,7 @@
 #include "ui/MainWindow.h"
 #include "ui/OperationsQueue.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/Slideshow.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -34,6 +35,14 @@
 #include <QSet>
 #include <QSpinBox>
 #include <QEventLoop>
+#include <QDropEvent>
+#include <QImage>
+#include <QInputDialog>
+#include <QJsonObject>
+#include <QMimeData>
+#include <QPlainTextEdit>
+#include <QScrollArea>
+#include <QUrl>
 #include <QTimer>
 #include <QPointer>
 #include <QProcess>
@@ -59,6 +68,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -76,6 +86,35 @@ QVariant browserValue(QWebEngineView* screen, const QString& script) {
     });
     loop.exec();
     return *result;
+}
+
+QString takeAction(QSignalSpy& spy, const QString& expected) {
+    for (int wait = 0; wait < 100 && spy.isEmpty(); ++wait) QTest::qWait(20);
+    if (spy.isEmpty()) {
+        QTest::qFail(qPrintable(QStringLiteral("No action; expected %1").arg(expected)), __FILE__, __LINE__);
+        return {};
+    }
+    const auto args = spy.takeFirst();
+    const auto actual = args.at(0).toString();
+    if (actual != expected) {
+        QTest::qFail(qPrintable(QStringLiteral("Expected action %1, got %2").arg(expected, actual)), __FILE__, __LINE__);
+        return {};
+    }
+    return args.size() > 1 ? args.at(1).toString() : QString();
+}
+
+QAction* findMenuAction(QWidget& window, const QString& title) {
+    for (auto* action : window.findChildren<QAction*>()) {
+        if (!action->menu() && action->text().remove('&') == title) return action;
+    }
+    return nullptr;
+}
+
+QPushButton* findButton(QWidget* parent, const QString& text) {
+    for (auto* button : parent->findChildren<QPushButton*>()) {
+        if (button->text().remove('&') == text) return button;
+    }
+    return nullptr;
 }
 
 class UiTests : public QObject {
@@ -137,6 +176,18 @@ private slots:
     void helpPageIsComplete();
     void helpButtonOpensItsTopic();
     void scrollsAndSearchesLargeListings();
+    void archiveViewCommandsWork();
+    void archivePageActionsRouteCorrectly();
+    void preferencesBridgeValidatesAndRoutes();
+    void preferencesControlsWork();
+    void settingsChangesReachMainWindow();
+    void mainWindowViewMenuReachesPage();
+    void checksumsDialogActions();
+    void favoritesAndFileRulesDialogs();
+    void archiveFilterDialogActions();
+    void operationsQueueButtonsAndDrop();
+    void transcriptDialogActions();
+    void slideshowControls();
     void benchmarkArchive();
 };
 
@@ -1828,6 +1879,1176 @@ void UiTests::quitOnLastWindowSettingAppliesImmediately() {
 
     QVERIFY(quits);
     QVERIFY(staysOpen);
+}
+
+void UiTests::archiveViewCommandsWork() {
+    bs::ArchiveScreen screen;
+    screen.resize(1100, 680);
+    screen.show();
+    const QJsonArray rows{
+        QJsonObject{{"p", "docs/a.txt"}, {"k", "File"}, {"m", "Today"}, {"s", 2048}, {"c", 1024}, {"r", 50}},
+        QJsonObject{{"p", "img.png"}, {"k", "File"}, {"m", "Today"}, {"s", 2048}, {"c", 1024}, {"r", 50}},
+        QJsonObject{{"p", ".secret.txt"}, {"k", "File"}, {"m", "Today"}, {"s", 1}, {"c", 1}, {"r", 100}},
+        QJsonObject{{"p", "Tool.app/Contents/Info.plist"}, {"k", "File"}, {"m", "Today"}, {"s", 10}, {"c", 5}, {"r", 50}},
+        QJsonObject{{"p", "big.bin"}, {"k", "File"}, {"m", "Today"}, {"s", 2048}, {"c", 1024}, {"r", 50}},
+    };
+    screen.setArchive({
+        {"title", "Kitchen.zip"}, {"modified", true}, {"editable", true},
+        {"details", QJsonObject{{"Where", "/tmp"}, {"Format", "ZIP"}, {"Items", "5 files, 2 folders"},
+            {"Size", "8 KB"}, {"Packed", "4 KB"}, {"Ratio", "50%"}, {"Encrypted", "No"}, {"Created", "Today"}}},
+        {"entries", rows},
+        {"recent", QJsonArray{"/tmp/one.zip", "/tmp/two.zip"}},
+    });
+    screen.setFavorites({QJsonObject{{"name", "Shelf"}, {"path", "/tmp/shelf"}, {"count", 1},
+                                     {"files", QJsonArray{"/tmp/shelf/one.zip"}}}});
+    const auto eval = [&screen](const QString& script) { return browserValue(&screen, script); };
+    const auto has = [&eval](const QString& selector) {
+        return eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(selector)).toBool();
+    };
+    QTRY_VERIFY(has("#list tr[data-act=\"sel:big.bin\"]"));
+    QVERIFY(has("#stage .side"));
+    QVERIFY(has("#stage .insp"));
+    QCOMPARE(eval("document.querySelector('#stage .ttl small')?.textContent").toString(), "Edited");
+
+    // Actual saves clear the modified marker.
+    screen.viewCommand("saved");
+    QTRY_VERIFY(!has("#stage .ttl small"));
+
+    // Hidden files, the path bar and the four view switches.
+    QVERIFY(!has("#list [data-act=\"sel:.secret.txt\"]"));
+    screen.viewCommand("hidden=true");
+    QTRY_VERIFY(has("#list [data-act=\"sel:.secret.txt\"]"));
+    screen.viewCommand("hidden=false");
+    QTRY_VERIFY(!has("#list [data-act=\"sel:.secret.txt\"]"));
+
+    QVERIFY(!eval("document.querySelector('#stage .path').hidden").toBool());
+    screen.viewCommand("path-bar=false");
+    QTRY_VERIFY(eval("document.querySelector('#stage .path').hidden").toBool());
+    screen.viewCommand("path-bar=true");
+    QTRY_VERIFY(!eval("document.querySelector('#stage .path').hidden").toBool());
+
+    const auto zoom = [&eval] { return eval("parseFloat(document.body.style.zoom) || 1").toDouble(); };
+    screen.viewCommand("zoom-in");
+    QTRY_VERIFY(zoom() > 1.05);
+    screen.viewCommand("zoom-out");
+    QTRY_VERIFY(std::abs(zoom() - 1.0) < 0.01);
+
+    // Collecting shows in both the title and the toolbar.
+    screen.viewCommand("collect=true");
+    QTRY_VERIFY(eval("document.querySelector('#stage .ttl small')?.textContent === 'Collecting'").toBool());
+    QTRY_VERIFY(eval("document.querySelector('[aria-label=\"Collect Mode\"]').classList.contains('on')").toBool());
+    screen.viewCommand("collect=false");
+    QTRY_VERIFY(!eval("Boolean(document.querySelector('[aria-label=\"Collect Mode\"]').classList.contains('on'))").toBool());
+
+    // Sidebar and inspector toggles remove and restore their panes.
+    screen.viewCommand("sidebar");
+    QTRY_VERIFY(!has("#stage .side"));
+    screen.viewCommand("sidebar");
+    QTRY_VERIFY(has("#stage .side"));
+    screen.viewCommand("inspector");
+    QTRY_VERIFY(!has("#stage .insp"));
+    screen.viewCommand("inspector");
+    QTRY_VERIFY(has("#stage .insp"));
+
+    // Search focuses the field and Select All highlights every row.
+    screen.viewCommand("search");
+    QTRY_VERIFY(eval("document.activeElement?.id === 'q'").toBool());
+    screen.viewCommand("select-all");
+    QTRY_VERIFY(eval("document.querySelectorAll('#list tr.on').length === document.querySelectorAll('#list tr[data-act^=\"sel:\"]').length && "
+                     "document.querySelectorAll('#list tr.on').length > 0").toBool());
+
+    // Keyboard pane navigation visits the neighboring panes.
+    eval("document.querySelector('[data-act=\"menu:save\"]').focus(); true");
+    screen.viewCommand("next-pane");
+    QTRY_VERIFY(eval("Boolean(document.activeElement?.closest('.side'))").toBool());
+    screen.viewCommand("previous-pane");
+    QTRY_VERIFY(eval("Boolean(document.activeElement?.closest('.tb'))").toBool());
+
+    // Decimal and binary size labels.
+    const auto sizeText = [&eval] {
+        return eval("document.querySelector('#list tr[data-act=\"sel:big.bin\"]').children[2].textContent").toString();
+    };
+    QTRY_COMPARE(sizeText(), QStringLiteral("2 KB"));
+    screen.viewCommand("binary-sizes=true");
+    QTRY_COMPARE(sizeText(), QStringLiteral("2.0 KiB"));
+    screen.viewCommand("binary-sizes=false");
+    QTRY_COMPARE(sizeText(), QStringLiteral("2 KB"));
+
+    // Flat view without folders, then with them, and back to the outline.
+    eval("location.hash = 'flat-list'; true");
+    QTRY_VERIFY(eval("document.querySelector('#list tr[data-act=\"sel:docs/a.txt\"]')?.textContent.includes('docs / a.txt') || false").toBool());
+    QVERIFY(!has("#list tr[data-act=\"sel:docs\"]"));
+    screen.viewCommand("flat-folders=true");
+    QTRY_VERIFY(has("#list tr[data-act=\"sel:docs\"]"));
+    screen.viewCommand("flat-folders=false");
+    QTRY_VERIFY(!has("#list tr[data-act=\"sel:docs\"]"));
+    eval("location.hash = 'main-window'; true");
+    QTRY_VERIFY(has("#list tr[data-act=\"sel:docs\"]") && !has("#list tr[data-act=\"sel:docs/a.txt\"]"));
+
+    // Packages stay closed until they may be opened like folders.
+    screen.viewCommand("packages=true");
+    QTRY_VERIFY(has("[data-act=\"tog:Tool.app\"]"));
+    screen.viewCommand("packages=false");
+    QTRY_VERIFY(!has("[data-act=\"tog:Tool.app\"]"));
+    QVERIFY(!has("#list [data-act=\"sel:Tool.app/Contents/Info.plist\"]"));
+    screen.viewCommand("packages=true");
+    QTRY_VERIFY(has("[data-act=\"tog:Tool.app\"]"));
+
+    // Initial view choices come from the saved settings.
+    QSettings settings;
+    settings.setValue("hidden", true);
+    settings.setValue("path-bar", false);
+    settings.setValue("flat-folders", true);
+    settings.setValue("preferences/prefs-files/open-packages-like-folders", false);
+    settings.setValue("preferences/prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu", true);
+    settings.setValue("preferences/prefs-advanced/show-sizes-in-kib-mib-and-gib", true);
+    {
+        bs::ArchiveScreen presetScreen;
+        presetScreen.show();
+        presetScreen.setArchive({{"title", "Preset.zip"}, {"entries", rows}});
+        const auto presetEval = [&presetScreen](const QString& script) { return browserValue(&presetScreen, script); };
+        const auto presetHas = [&presetEval](const QString& selector) {
+            return presetEval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(selector)).toBool();
+        };
+        QTRY_VERIFY(presetHas("#list tr[data-act=\"sel:big.bin\"]"));
+        QVERIFY(presetHas("#list [data-act=\"sel:.secret.txt\"]"));
+        QVERIFY(presetEval("document.querySelector('#stage .path').hidden").toBool());
+        QVERIFY(!presetHas("[data-act=\"tog:Tool.app\"]"));
+        QCOMPARE(presetEval("document.querySelector('#list tr[data-act=\"sel:big.bin\"]').children[2].textContent").toString(), QStringLiteral("2.0 KiB"));
+        presetEval("location.hash = 'flat-list'; true");
+        QTRY_VERIFY(presetEval("Boolean(document.querySelector('#list tr[data-act=\"sel:docs\"]'))").toBool());
+        QSignalSpy quickActions(&presetScreen, &bs::ArchiveScreen::archiveAction);
+        presetEval("document.querySelector('[data-act=\"menu:save\"]').click(); true");
+        QCOMPARE(takeAction(quickActions, "save"), QString());
+        QVERIFY(!presetHas("#stage .menu.pop"));
+    }
+    settings.remove("hidden");
+    settings.remove("path-bar");
+    settings.remove("flat-folders");
+    settings.remove("preferences/prefs-files");
+    settings.remove("preferences/prefs-advanced/show-sizes-in-kib-mib-and-gib");
+    settings.remove("preferences/prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu");
+}
+
+void UiTests::archivePageActionsRouteCorrectly() {
+    bs::ArchiveScreen screen;
+    screen.resize(1100, 680);
+    screen.show();
+    const QJsonArray rows{
+        QJsonObject{{"p", "docs/a.txt"}, {"k", "File"}, {"m", "Today"}, {"s", 20}, {"c", 10}, {"r", 50}},
+        QJsonObject{{"p", "pics/x.txt"}, {"k", "File"}, {"m", "Today"}, {"s", 20}, {"c", 10}, {"r", 50}},
+        QJsonObject{{"p", "b.txt"}, {"k", "File"}, {"m", "Today"}, {"s", 20}, {"c", 10}, {"r", 50}},
+        QJsonObject{{"p", "Tool.app/Contents/Info.plist"}, {"k", "File"}, {"m", "Today"}, {"s", 20}, {"c", 10}, {"r", 50}},
+    };
+    screen.setArchive({
+        {"title", "Actions.zip"}, {"editable", true},
+        {"details", QJsonObject{{"Where", "/tmp"}, {"Format", "ZIP"}, {"Items", "4 files"}, {"Size", "80 B"},
+            {"Packed", "40 B"}, {"Ratio", "50%"}, {"Encrypted", "No"}, {"Created", "Today"}}},
+        {"entries", rows},
+        {"recent", QJsonArray{"/tmp/recent.zip"}},
+    });
+    const auto eval = [&screen](const QString& script) { return browserValue(&screen, script); };
+    const auto has = [&eval](const QString& selector) {
+        return eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(selector)).toBool();
+    };
+    QTRY_VERIFY(has("#list [data-act=\"sel:b.txt\"]"));
+    screen.setFavorites({QJsonObject{{"name", "Shelf"}, {"path", "/tmp/shelf"}, {"count", 1},
+                                     {"files", QJsonArray{"/tmp/shelf/one.zip"}}}});
+    QTRY_VERIFY(has("[data-favorite-folder=\"0\"]"));
+    QVERIFY(eval("document.querySelector('[data-act=\"tog:docs\"]').click(); true").toBool());
+    QTRY_VERIFY(has("#list [data-act=\"sel:docs/a.txt\"]"));
+    QSignalSpy actions(&screen, &bs::ArchiveScreen::archiveAction);
+
+    // Row click, modifier click, favorites, recents and search all reach the app.
+    eval("document.querySelector('#list tr[data-act=\"sel:b.txt\"] button.nm').click(); true");
+    QCOMPARE(takeAction(actions, "select"), QStringLiteral("b.txt"));
+
+    eval("document.querySelector('#list tr[data-act=\"sel:docs/a.txt\"]').dispatchEvent("
+         "new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true})); true");
+    QTRY_VERIFY(!actions.isEmpty());
+    {
+        const auto args = actions.takeFirst();
+        QCOMPARE(args.at(0).toString(), QStringLiteral("select-many"));
+        const auto paths = QJsonDocument::fromJson(args.at(1).toString().toUtf8()).array();
+        QStringList names;
+        for (const auto& path : paths) names << path.toString();
+        names.sort();
+        QCOMPARE(names, (QStringList{"b.txt", "docs/a.txt"}));
+    }
+
+    eval("document.querySelector('[data-favorite-folder=\"0\"]').click(); true");
+    QTRY_VERIFY(has("[data-favorite-file=\"0:0\"]"));
+    eval("document.querySelector('[data-favorite-file=\"0:0\"]').click(); true");
+    QCOMPARE(takeAction(actions, "favorite"), QStringLiteral("/tmp/shelf/one.zip"));
+    eval("document.querySelector('[data-recent=\"0\"]').click(); true");
+    QCOMPARE(takeAction(actions, "recent"), QStringLiteral("/tmp/recent.zip"));
+
+    eval("(() => { const field = document.querySelector('#q'); field.value = 'b.'; field.dispatchEvent(new Event('input', {bubbles: true})); return true; })()");
+    QCOMPARE(takeAction(actions, "search-query"), QStringLiteral("b."));
+    QTRY_VERIFY(!has("#list [data-act=\"sel:docs/a.txt\"]"));
+    eval("(() => { const field = document.querySelector('#q'); field.value = ''; field.dispatchEvent(new Event('input', {bubbles: true})); return true; })()");
+    QCOMPARE(takeAction(actions, "search-query"), QString());
+    QTRY_VERIFY(has("#list [data-act=\"sel:docs/a.txt\"]"));
+
+    // Toolbar buttons and toolbar menus.
+    eval("document.querySelector('[data-act=\"menu:save\"]').click(); true");
+    QTRY_VERIFY(has("#stage .menu.pop [data-act=\"command:save\"]"));
+    eval("document.querySelector('#stage .menu.pop [data-act=\"command:save\"]').click(); true");
+    QCOMPARE(takeAction(actions, "save"), QString());
+    for (const auto& [selector, name] : {std::pair{"[aria-label=\"Open Archive\"]", "open"},
+                                         std::pair{"[aria-label=\"New Archive\"]", "new"},
+                                         std::pair{"[aria-label=\"New folder\"]", "new-folder"},
+                                         std::pair{"[aria-label=\"Add files\"]", "add-files"},
+                                         std::pair{"[aria-label=\"Direct Mode\"]", "direct"},
+                                         std::pair{"[aria-label=\"Collect Mode\"]", "collect-mode"},
+                                         std::pair{"[aria-label=\"Test\"]", "test"},
+                                         std::pair{"[aria-label=\"Share\"]", "share"}}) {
+        QVERIFY2(eval(QStringLiteral("(() => { const b = document.querySelector('%1'); b.click(); return true; })()").arg(selector)).toBool(), selector);
+        QCOMPARE(takeAction(actions, name), QString());
+    }
+    eval("document.querySelector('[data-act=\"menu:extract\"]').click(); true");
+    QTRY_VERIFY(has("#stage .menu.pop [data-act=\"command:extract-desktop\"]"));
+    eval("document.querySelector('#stage .menu.pop [data-act=\"command:extract-desktop\"]').click(); true");
+    QCOMPARE(takeAction(actions, "extract-desktop"), QString());
+    eval("document.querySelector('[data-act=\"menu:del\"]').click(); true");
+    QTRY_VERIFY(has("#stage .menu.pop [data-act=\"command:delete\"]"));
+    eval("document.querySelector('#stage .menu.pop [data-act=\"command:delete\"]').click(); true");
+    QCOMPARE(takeAction(actions, "delete"), QString());
+
+    // Double-click opens folders, activates files and reports packages.
+    eval("document.querySelector('#list tr[data-act=\"sel:pics\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true})); true");
+    QTRY_VERIFY(has("#list [data-act=\"sel:pics/x.txt\"]"));
+    QVERIFY(actions.isEmpty());
+    eval("document.querySelector('#list tr[data-act=\"sel:b.txt\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true})); true");
+    QCOMPARE(takeAction(actions, "activate-entry"), QStringLiteral("b.txt"));
+    screen.viewCommand("packages=false");
+    QTRY_VERIFY(!has("[data-act=\"tog:Tool.app\"]"));
+    eval("document.querySelector('#list tr[data-act=\"sel:Tool.app\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true})); true");
+    QCOMPARE(takeAction(actions, "package"), QStringLiteral("Tool.app"));
+    screen.viewCommand("packages=true");
+
+    // Dragging starts an extract; Return requests a rename while editable.
+    eval("document.querySelector('#list tr[data-act=\"sel:b.txt\"]').dispatchEvent(new Event('dragstart', {bubbles: true, cancelable: true})); true");
+    QCOMPARE(takeAction(actions, "drag-entry"), QStringLiteral("b.txt"));
+    eval("document.querySelector('#list tr[data-act=\"sel:b.txt\"] button.nm').click(); true");
+    QCOMPARE(takeAction(actions, "select"), QStringLiteral("b.txt"));
+    eval("document.querySelector('#list tr[data-act=\"sel:b.txt\"] button.nm').dispatchEvent("
+         "new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); true");
+    QCOMPARE(takeAction(actions, "rename-entry"), QStringLiteral("b.txt"));
+
+    // Column headers toggle one column at a time from their context menu.
+    eval("document.querySelector('#list thead th').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true})); true");
+    QTRY_VERIFY(has("#columns-menu [data-act=\"column:1\"]"));
+    eval("document.querySelector('#columns-menu [data-act=\"column:1\"]').click(); true");
+    QTRY_VERIFY(!has("#columns-menu"));
+    QTRY_VERIFY(eval("document.querySelector('#list tbody tr:not([data-spacer]) td:nth-child(2)').hidden").toBool());
+}
+
+void UiTests::preferencesBridgeValidatesAndRoutes() {
+    QWidget parent;
+    bs::showPreferences(&parent, "prefs-general");
+    auto* view = parent.findChild<QWebEngineView*>();
+    QVERIFY(view);
+    QTRY_VERIFY(browserValue(view, "Boolean(document.querySelector('[data-preference-key]'))").toBool());
+    auto* bridge = parent.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+    QSignalSpy changed(bridge, &bs::PreferencesBridge::changed);
+    QSignalSpy requested(bridge, &bs::PreferencesBridge::requested);
+
+    // Only preference keys are written, and an empty value removes the key.
+    bridge->setValue("../outside", 1);
+    bridge->setValue("prefs-general", 1);
+    bridge->setValue("prefs-general/bad key", 1);
+    bridge->setValue("other/key", 1);
+    QVERIFY(changed.isEmpty());
+    bridge->setValue("prefs-general/bridge-test", 7);
+    QCOMPARE(QSettings().value("preferences/prefs-general/bridge-test").toInt(), 7);
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(changed.takeFirst().at(0).toString(), QStringLiteral("prefs-general/bridge-test"));
+    bridge->setValue("prefs-general/bridge-test", QVariant());
+    QVERIFY(!QSettings().contains("preferences/prefs-general/bridge-test"));
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(changed.takeFirst().at(0).toString(), QStringLiteral("prefs-general/bridge-test"));
+
+    // Actions only run when they are on the whitelist.
+    const QStringList allowed{"archive-types", "vault", "lock-vault", "change-vault-password", "reset-vault",
+                              "filters", "extensions", "favorites", "file-rules", "places-reset"};
+    for (const auto& action : allowed) {
+        bridge->runAction(action);
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested.takeFirst().at(0).toString(), action);
+    }
+    for (const auto* action : {"", "settings", "quit", "help", "../favorites"}) {
+        bridge->runAction(QString::fromLatin1(action));
+        QVERIFY(requested.isEmpty());
+    }
+
+    // Opening Settings again reuses its window and navigates to the page.
+    auto* dialog = parent.findChild<QDialog*>("bitSquashPreferences");
+    QVERIFY(dialog);
+    bs::showPreferences(&parent, "prefs-places");
+    QCOMPARE(parent.findChildren<QDialog*>("bitSquashPreferences").size(), 1);
+    QTRY_COMPARE(view->url().fragment(), QStringLiteral("prefs-places"));
+}
+
+void UiTests::preferencesControlsWork() {
+    QSettings settings;
+    settings.remove("preferences/prefs-save-presets");
+    settings.remove("preferences/prefs-passwords");
+    settings.remove("preferences/prefs-places");
+    settings.remove("preferences/preset-library");
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-save-presets");
+    QVERIFY(view);
+    auto* bridge = parent.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+    QSignalSpy requested(bridge, &bs::PreferencesBridge::requested);
+    QTRY_VERIFY(browserValue(view, "window.confirm = () => true; Boolean(document.querySelector('[data-preference-key$=\"/name\"]'))").toBool());
+    const auto eval = [view](const QString& script) { return browserValue(view, script); };
+    const auto presetRecords = [] { return QSettings().value("preferences/preset-library/prefs-save-presets").toList(); };
+
+    // Adding a preset creates a named, selected row.
+    QTRY_COMPARE(eval("document.querySelectorAll('#stage .lst button').length").toInt(), 5);
+    QVERIFY(eval("[...document.querySelectorAll('#stage button.b')].find(b => b.textContent.trim() === '+').click(); true").toBool());
+    QTRY_COMPARE(eval("document.querySelectorAll('#stage .lst button').length").toInt(), 6);
+    auto records = presetRecords();
+    QCOMPARE(records.size(), 6);
+    const auto id = records.constLast().toMap().value("id").toString();
+    QVERIFY(id.startsWith("custom-"));
+    QCOMPARE(QSettings().value("preferences/prefs-save-presets/" + id + "/name").toString(), QStringLiteral("New preset"));
+
+    // Renaming updates the selected row and publishes the new preset list.
+    const auto nameField = QStringLiteral("[data-preference-key=\"prefs-save-presets/%1/name\"]").arg(id);
+    QTRY_VERIFY(eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(nameField)).toBool());
+    eval(QStringLiteral("(() => { const f = document.querySelector('%1'); f.value = 'My preset'; f.dispatchEvent(new Event('change', {bubbles: true})); return true; })()").arg(nameField));
+    QTRY_COMPARE(QSettings().value("preferences/prefs-save-presets/" + id + "/name").toString(), QStringLiteral("My preset"));
+    QTRY_COMPARE(eval("document.querySelector('#stage .lst button.on')?.firstChild?.textContent").toString(), QStringLiteral("My preset"));
+    QTRY_VERIFY(QSettings().value("extensions/save-presets").toStringList().contains(id + "|My preset"));
+
+    // Blank names are refused and the previous name returns.
+    eval(QStringLiteral("(() => { const f = document.querySelector('%1'); f.value = '   '; f.dispatchEvent(new Event('change', {bubbles: true})); return true; })()").arg(nameField));
+    QTRY_COMPARE(eval(QStringLiteral("document.querySelector('%1').value").arg(nameField)).toString(), QStringLiteral("My preset"));
+    QCOMPARE(QSettings().value("preferences/prefs-save-presets/" + id + "/name").toString(), QStringLiteral("My preset"));
+
+    // Starring a preset toggles and saves its Drop Bar choice.
+    QTRY_COMPARE(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').getAttribute('aria-pressed')").toString(), QStringLiteral("true"));
+    QVERIFY(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').click(); true").toBool());
+    QTRY_VERIFY(QSettings().contains("preferences/prefs-save-presets/" + id + "/starred"));
+    QTRY_VERIFY(!QSettings().value("preferences/prefs-save-presets/" + id + "/starred").toBool());
+    QTRY_COMPARE(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').getAttribute('aria-pressed')").toString(), QStringLiteral("false"));
+    QVERIFY(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').click(); true").toBool());
+    QTRY_VERIFY(QSettings().value("preferences/prefs-save-presets/" + id + "/starred").toBool());
+    QTRY_COMPARE(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').getAttribute('aria-pressed')").toString(), QStringLiteral("true"));
+
+    // Making it the default updates the saved choice and the row badge.
+    const auto defaultField = QStringLiteral("[data-preference-key=\"prefs-save-presets/%1/use-as-default\"]").arg(id);
+    QTRY_VERIFY(eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(defaultField)).toBool());
+    eval(QStringLiteral("(() => { const f = document.querySelector('%1'); f.checked = true; f.dispatchEvent(new Event('change', {bubbles: true})); return true; })()").arg(defaultField));
+    QTRY_COMPARE(QSettings().value("preferences/preset-library/prefs-save-presets-default").toString(), id);
+    QTRY_VERIFY(eval("document.querySelector('#stage .lst button.on')?.textContent.includes('default') || false").toBool());
+
+    // Duplicating copies the name and notes, then the copy can be removed.
+    const auto choosePresetAction = [&eval](const QString& text) {
+        eval(QStringLiteral("(() => { const s = document.querySelector('select[aria-label=\"Preset actions\"]'); s.value = '%1'; "
+                            "s.dispatchEvent(new Event('change', {bubbles: true})); return true; })()").arg(text));
+    };
+    choosePresetAction("Duplicate");
+    QTRY_COMPARE(presetRecords().size(), 7);
+    records = presetRecords();
+    const auto copyId = records.constLast().toMap().value("id").toString();
+    QVERIFY(copyId.startsWith("custom-") && copyId != id);
+    QCOMPARE(QSettings().value("preferences/prefs-save-presets/" + copyId + "/name").toString(), QStringLiteral("My preset copy"));
+    QVERIFY(QSettings().value("preferences/prefs-save-presets/" + copyId + "/starred").toBool());
+    QTRY_COMPARE(eval("document.querySelectorAll('#stage .lst button').length").toInt(), 7);
+    QVERIFY(eval("[...document.querySelectorAll('#stage button.b')].find(b => b.textContent.trim() === '−').click(); true").toBool());
+    QTRY_COMPARE(presetRecords().size(), 6);
+    QTRY_COMPARE(eval("document.querySelectorAll('#stage .lst button').length").toInt(), 6);
+    QCOMPARE(QSettings().value("preferences/preset-library/prefs-save-presets-default").toString(), id);
+
+    // Restoring brings back the five built-in presets and forgets the custom ones.
+    choosePresetAction("Restore built-in presets");
+    QTRY_COMPARE(presetRecords().size(), 5);
+    QTRY_COMPARE(eval("document.querySelectorAll('#stage .lst button').length").toInt(), 5);
+    QCOMPARE(QSettings().value("preferences/preset-library/prefs-save-presets-default").toString(), QStringLiteral("builtin-0"));
+    QTRY_VERIFY2(!QSettings().contains("preferences/prefs-save-presets/" + id + "/name"),
+                 qPrintable(QSettings().allKeys().filter("prefs-save-presets").join(", ")));
+    QTRY_COMPARE(QSettings().value("extensions/save-presets").toStringList().size(), 5);
+
+    // Password actions reset their menu and route the chosen entry.
+    eval("location.hash = 'prefs-passwords'; true");
+    QTRY_VERIFY(eval("Boolean(document.querySelector('select[aria-label=\"Password actions\"]'))").toBool());
+    QCOMPARE(eval("[...document.querySelectorAll('select[aria-label=\"Password actions\"] option')].map(o => o.textContent).join('|')").toString(),
+             QStringLiteral("Actions|Manage saved passwords…|Reset vault…"));
+    const auto pickPasswordAction = [&eval](int index) {
+        return eval(QStringLiteral("(() => { const s = document.querySelector('select[aria-label=\"Password actions\"]'); s.selectedIndex = %1; "
+                                   "s.dispatchEvent(new Event('change', {bubbles: true})); return s.selectedIndex; })()").arg(index)).toInt();
+    };
+    QCOMPARE(pickPasswordAction(1), 0);
+    QTRY_COMPARE(requested.size(), 1);
+    QCOMPARE(requested.takeFirst().at(0).toString(), QStringLiteral("vault"));
+    QCOMPARE(pickPasswordAction(2), 0);
+    QTRY_COMPARE(requested.size(), 1);
+    QCOMPARE(requested.takeFirst().at(0).toString(), QStringLiteral("reset-vault"));
+    QVERIFY(eval("document.querySelector('[aria-label=\"Lock vault\"]').click(); true").toBool());
+    QTRY_COMPARE(requested.size(), 1);
+    QCOMPARE(requested.takeFirst().at(0).toString(), QStringLiteral("lock-vault"));
+    QVERIFY(eval("[...document.querySelectorAll('#stage button.b')].find(b => b.textContent.trim() === 'Change master password…').click(); true").toBool());
+    QTRY_COMPARE(requested.size(), 1);
+    QCOMPARE(requested.takeFirst().at(0).toString(), QStringLiteral("change-vault-password"));
+    QVERIFY2(eval("document.querySelector('[data-preference-key$=\"/when-bitsquash-quits\"]')?.disabled === true && "
+                 "document.querySelector('[data-preference-key$=\"/when-bitsquash-quits\"]')?.checked === true && "
+                 "document.querySelector('[data-preference-key$=\"/when-the-mac-sleeps-or-restarts\"]')?.disabled === true").toBool(),
+             qPrintable(eval("[...document.querySelectorAll('[data-preference-key]')].map(f => f.dataset.preferenceKey).join(', ')").toString()));
+
+    // Restoring Places clears its own settings and asks the window to reset the rest.
+    bridge->setValue("prefs-places/offer-the-trash-in-the-move-menu", false);
+    bridge->setValue("prefs-places/dummy", 1);
+    eval("location.hash = 'prefs-places'; true");
+    const auto trashKey = "preferences/prefs-places/offer-the-trash-in-the-move-menu";
+    QTRY_VERIFY(eval("document.querySelector('[data-preference-key=\"prefs-places/offer-the-trash-in-the-move-menu\"]')?.checked === false").toBool());
+    requested.clear();
+    QVERIFY(eval("[...document.querySelectorAll('#stage button.b')].find(b => b.textContent.trim() === 'Restore defaults').click(); true").toBool());
+    QTRY_COMPARE(requested.size(), 1);
+    QCOMPARE(requested.takeFirst().at(0).toString(), QStringLiteral("places-reset"));
+    QTRY_VERIFY(!QSettings().contains(trashKey));
+    QTRY_VERIFY(!QSettings().contains("preferences/prefs-places/dummy"));
+    QTRY_VERIFY(eval("document.querySelector('[data-preference-key=\"prefs-places/offer-the-trash-in-the-move-menu\"]')?.checked === true").toBool());
+
+    settings.remove("preferences/prefs-save-presets");
+    settings.remove("preferences/prefs-passwords");
+    settings.remove("preferences/prefs-places");
+    settings.remove("preferences/prefs-archive-types");
+    settings.remove("preferences/preset-library");
+    bs::publishPresets();
+}
+
+void UiTests::settingsChangesReachMainWindow() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("big.bin"), QByteArray(2048, 'x')));
+    QVERIFY(writeText(temp.filePath("Tool.app/Contents/Info.plist"), "plist"));
+    const auto path = temp.filePath("settings.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("big.bin").toStdString(),
+        temp.filePath("Tool.app").toStdString()}, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    window.show();
+    window.openArchive(path);
+    auto* screen = window.findChild<bs::ArchiveScreen*>();
+    QVERIFY(screen);
+    const auto eval = [screen](const QString& script) { return browserValue(screen, script); };
+    const auto has = [&eval](const QString& selector) {
+        return eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(selector)).toBool();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(has("#list tr[data-act=\"sel:big.bin\"]"), 5000);
+    auto* settingsAction = findMenuAction(window, "Settings…");
+    QVERIFY(settingsAction);
+    settingsAction->trigger();
+    auto* bridge = window.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+
+    // Quick clicks route a toolbar menu button straight to its default action.
+    bridge->setValue("prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu", true);
+    QTRY_VERIFY(eval("document.querySelector('[data-act=\"menu:save\"]').click(); !document.querySelector('#stage .menu.pop')").toBool());
+    bridge->setValue("prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu", false);
+    QTRY_VERIFY(eval("document.querySelector('[data-act=\"menu:save\"]').click(); Boolean(document.querySelector('#stage .menu.pop'))").toBool());
+    eval("document.querySelector('[data-act=\"menu:save\"]').click(); true");
+
+    // Packages and binary sizes change the open archive at once.
+    bridge->setValue("prefs-files/open-packages-like-folders", false);
+    QTRY_VERIFY(!has("[data-act=\"tog:Tool.app\"]"));
+    bridge->setValue("prefs-files/open-packages-like-folders", true);
+    QTRY_VERIFY(has("[data-act=\"tog:Tool.app\"]"));
+
+    const auto sizeText = [&eval] {
+        return eval("document.querySelector('#list tr[data-act=\"sel:big.bin\"]').children[2].textContent").toString();
+    };
+    bridge->setValue("prefs-advanced/show-sizes-in-kib-mib-and-gib", true);
+    QTRY_COMPARE(sizeText(), QStringLiteral("2.0 KiB"));
+    bridge->setValue("prefs-advanced/show-sizes-in-kib-mib-and-gib", false);
+    QTRY_COMPARE(sizeText(), QStringLiteral("2 KB"));
+
+    // Restore defaults on Places resets favorites and the Places preferences.
+    QSettings settings;
+    settings.setValue("favoriteFolders", QStringList{"/tmp/favorite"});
+    settings.setValue("favoriteFolderVisibility", QVariantMap{{"/tmp/favorite", 7}});
+    settings.setValue("preferences/prefs-places/offer-the-trash-in-the-move-menu", false);
+    bridge->runAction("places-reset");
+    QTRY_VERIFY(!settings.contains("favoriteFolders"));
+    QTRY_VERIFY(!settings.contains("favoriteFolderVisibility"));
+    QTRY_VERIFY(!settings.contains("preferences/prefs-places"));
+
+    settings.remove("preferences/prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu");
+    settings.remove("preferences/prefs-files/open-packages-like-folders");
+    settings.remove("preferences/prefs-advanced/show-sizes-in-kib-mib-and-gib");
+}
+
+void UiTests::mainWindowViewMenuReachesPage() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("docs/a.txt"), "a"));
+    QVERIFY(writeText(temp.filePath(".hidden.txt"), "hidden"));
+    const auto path = temp.filePath("views.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("docs").toStdString(), temp.filePath(".hidden.txt").toStdString()},
+                              bs::ArchiveFormat::Zip));
+    QSettings settings;
+    const QStringList keys{"hidden", "path-bar", "flat-folders"};
+    for (const auto& key : keys) settings.remove(key);
+    bs::MainWindow window;
+    window.show();
+    window.openArchive(path);
+    auto* screen = window.findChild<bs::ArchiveScreen*>();
+    QVERIFY(screen);
+    const auto eval = [screen](const QString& script) { return browserValue(screen, script); };
+    const auto has = [&eval](const QString& selector) {
+        return eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(selector)).toBool();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(has("#list tr[data-act=\"sel:docs\"]"), 5000);
+    const auto trigger = [&window](const QString& title) {
+        auto* action = findMenuAction(window, title);
+        if (!action) return false;
+        action->trigger();
+        return true;
+    };
+
+    QVERIFY(trigger("Favorites Sidebar"));
+    QTRY_VERIFY(!has("#stage .side"));
+    QVERIFY(trigger("Favorites Sidebar"));
+    QTRY_VERIFY(has("#stage .side"));
+    QVERIFY(trigger("Info and Preview"));
+    QTRY_VERIFY(!has("#stage .insp"));
+    QVERIFY(trigger("Info and Preview"));
+    QTRY_VERIFY(has("#stage .insp"));
+
+    QVERIFY(!has("#list [data-act=\"sel:.hidden.txt\"]"));
+    QVERIFY(trigger("Hidden Files"));
+    QTRY_VERIFY(has("#list [data-act=\"sel:.hidden.txt\"]"));
+    QCOMPARE(settings.value("hidden").toBool(), true);
+    QVERIFY(trigger("Hidden Files"));
+    QTRY_VERIFY(!has("#list [data-act=\"sel:.hidden.txt\"]"));
+    QCOMPARE(settings.value("hidden").toBool(), false);
+
+    QVERIFY(trigger("Path Bar"));
+    QTRY_VERIFY(eval("document.querySelector('#stage .path').hidden").toBool());
+    QVERIFY(trigger("Path Bar"));
+    QTRY_VERIFY(!eval("document.querySelector('#stage .path').hidden").toBool());
+
+    QVERIFY(trigger("Flat List"));
+    QTRY_VERIFY(eval("document.querySelector('#list tr[data-act=\"sel:docs/a.txt\"]')?.textContent.includes('docs / a.txt') || false").toBool());
+    QVERIFY(!has("#list tr[data-act=\"sel:docs\"]"));
+    QVERIFY(trigger("Folders in Flat List"));
+    QTRY_VERIFY(has("#list tr[data-act=\"sel:docs\"]"));
+    QCOMPARE(settings.value("flat-folders").toBool(), true);
+    QVERIFY(trigger("Folders in Flat List"));
+    QTRY_VERIFY(!has("#list tr[data-act=\"sel:docs\"]"));
+    QVERIFY(trigger("Outline"));
+    QTRY_VERIFY(has("#list tr[data-act=\"sel:docs\"]") && !has("#list tr[data-act=\"sel:docs/a.txt\"]"));
+
+    QVERIFY(trigger("Zoom In"));
+    QTRY_VERIFY(eval("parseFloat(document.body.style.zoom) > 1.05").toBool());
+    QVERIFY(trigger("Zoom Out"));
+    QTRY_VERIFY(eval("Math.abs((parseFloat(document.body.style.zoom) || 1) - 1) < 0.01").toBool());
+
+    QVERIFY(trigger("Select All"));
+    QTRY_VERIFY(eval("document.querySelectorAll('#list tr.on').length > 0").toBool());
+    QVERIFY(trigger("Find in Archive"));
+    QTRY_VERIFY(eval("document.activeElement?.id === 'q'").toBool());
+
+    eval("document.querySelector('[data-act=\"menu:save\"]').focus(); true");
+    QVERIFY(trigger("Next Pane"));
+    QTRY_VERIFY(eval("Boolean(document.activeElement?.closest('.side'))").toBool());
+    QVERIFY(trigger("Previous Pane"));
+    QTRY_VERIFY(eval("Boolean(document.activeElement?.closest('.tb'))").toBool());
+
+    for (const auto& key : keys) settings.remove(key);
+}
+
+void UiTests::checksumsDialogActions() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QVERIFY(writeText(temp.filePath("a.txt"), "123456789"));
+    QVERIFY(writeText(temp.filePath("folder/b.txt"), "abc"));
+
+    QDialog parent;
+    bs::showChecksums(&parent, {temp.filePath("a.txt"), temp.filePath("folder")});
+    QPointer<QDialog> guard = parent.findChild<QDialog*>();
+    QVERIFY(guard);
+    auto* dialog = guard.data();
+    auto* table = dialog->findChild<QTableWidget*>();
+    auto* algorithm = dialog->findChild<QComboBox*>();
+    auto* expected = dialog->findChild<QLineEdit*>();
+    QVERIFY(table && algorithm && expected);
+    const auto rowFor = [table](const QString& name) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            if (table->item(row, 0) && table->item(row, 0)->text() == name) return row;
+        }
+        return -1;
+    };
+    QTRY_COMPARE(table->rowCount(), 2);
+    const int first = rowFor("a.txt");
+    const int second = rowFor("b.txt");
+    QVERIFY(first >= 0 && second >= 0);
+    const auto cell = [table](int row, int column) {
+        const auto* item = table->item(row, column);
+        return item ? item->text() : QString();
+    };
+    QCOMPARE(algorithm->currentText(), QStringLiteral("SHA-256"));
+    QCOMPARE(cell(first, 1).size(), 64);
+
+    algorithm->setCurrentText("MD5");
+    QTRY_COMPARE(cell(first, 1).size(), 32);
+    QCOMPARE(cell(first, 1), QStringLiteral("25f9e794323b453885f5181f1b624d0b"));
+
+    // Pasting a hash chooses its algorithm and marks matching files.
+    QApplication::clipboard()->setText("CBF43926");
+    findButton(dialog, "Paste Expected Hash")->click();
+    QCOMPARE(expected->text(), QStringLiteral("CBF43926"));
+    QTRY_COMPARE(algorithm->currentText(), QStringLiteral("CRC32"));
+    QTRY_COMPARE(cell(first, 1), QStringLiteral("cbf43926"));
+    QTRY_COMPARE(cell(first, 2), QStringLiteral("✓ Match"));
+    QTRY_COMPARE(cell(second, 2), QStringLiteral("✗ Mismatch"));
+
+    // Copy Selected uses only the selected row; Copy All uses every row.
+    table->clearSelection();
+    table->selectRow(first);
+    QApplication::clipboard()->clear();
+    findButton(dialog, "Copy Selected")->click();
+    QCOMPARE(QApplication::clipboard()->text(), "cbf43926  " + temp.filePath("a.txt"));
+    findButton(dialog, "Copy All")->click();
+    const auto copied = QApplication::clipboard()->text().split('\n');
+    QCOMPARE(copied.size(), 2);
+    QVERIFY(copied.join('\n').contains(temp.filePath("a.txt")));
+    QVERIFY(copied.join('\n').contains(temp.filePath("folder/b.txt")));
+    table->clearSelection();
+    QApplication::clipboard()->setText("unchanged");
+    findButton(dialog, "Copy Selected")->click();
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("unchanged"));
+
+    // Dropping a file adds it to the list.
+    QVERIFY(writeText(temp.filePath("dropped.txt"), "drop"));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(temp.filePath("dropped.txt"))});
+    QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    static_cast<QObject*>(dialog)->event(&drop);
+    QTRY_COMPARE(table->rowCount(), 3);
+    QVERIFY(rowFor("dropped.txt") >= 0);
+
+    findButton(dialog, "Close")->click();
+    QTRY_VERIFY(guard.isNull());
+}
+
+void UiTests::favoritesAndFileRulesDialogs() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QVERIFY(QDir(temp.path()).mkdir("one"));
+    QVERIFY(QDir(temp.path()).mkdir("two"));
+    QVERIFY(QDir(temp.path()).mkdir("three"));
+    QVERIFY(QDir(temp.path()).mkdir("extract"));
+    const auto one = temp.filePath("one");
+    const auto two = temp.filePath("two");
+    const auto extractFolder = temp.filePath("extract");
+    QSettings settings;
+    settings.setValue("favoriteFolders", QStringList{one, two});
+    settings.setValue("favoriteFolderVisibility", QVariantMap{{one, 7}, {two, 7}});
+    settings.setValue("preferences/prefs-places/offer-the-trash-in-the-move-menu", true);
+    settings.remove("archiveFileRules");
+
+    QStringList defaults;
+    for (const auto location : {QStandardPaths::DesktopLocation, QStandardPaths::DownloadLocation}) {
+        const auto path = QStandardPaths::writableLocation(location);
+        if (QDir(path).exists()) defaults << QFileInfo(path).absoluteFilePath();
+    }
+
+    bs::MainWindow window;
+    window.show();
+    auto* favoriteAction = findMenuAction(window, "Favorite Folders…");
+    QVERIFY(favoriteAction);
+    QStringList problems;
+    int afterRemove = 0;
+    int afterReset = 0;
+    bool trashRestored = false;
+    QStringList savedFolders;
+    for (int pass = 0; pass < 2; ++pass) {
+        QTimer::singleShot(0, &window, [&, pass] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) { problems << "favorites dialog did not open"; return; }
+            auto* tree = dialog->findChild<QTreeWidget*>();
+            auto* trash = dialog->findChild<QCheckBox*>();
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            if (!tree || !trash || !buttons) { problems << "favorites controls missing"; dialog->reject(); return; }
+            if (pass == 0) {
+                if (tree->topLevelItemCount() != 2) problems << "initial folders";
+                if (tree->topLevelItem(0)->text(0) != one || tree->topLevelItem(1)->text(0) != two) problems << "initial paths";
+                tree->setCurrentItem(tree->topLevelItem(1));
+                if (auto* remove = findButton(dialog, "Remove")) remove->click();
+                afterRemove = tree->topLevelItemCount();
+                if (auto* restore = findButton(dialog, "Restore Defaults")) restore->click();
+                afterReset = tree->topLevelItemCount();
+                trashRestored = trash->isChecked();
+                trash->setChecked(false);
+                for (int row = 0; row < tree->topLevelItemCount(); ++row) savedFolders << tree->topLevelItem(row)->text(0);
+                if (tree->topLevelItemCount() > 0) {
+                    auto* item = tree->topLevelItem(0);
+                    item->setCheckState(1, Qt::Checked);
+                    item->setCheckState(2, Qt::Unchecked);
+                    item->setCheckState(3, Qt::Checked);
+                }
+                if (auto* save = buttons->button(QDialogButtonBox::Save)) save->click();
+                else dialog->accept();
+            } else {
+                trash->setChecked(true);
+                dialog->reject();
+            }
+        });
+        favoriteAction->trigger();
+    }
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join("; ")));
+    QCOMPARE(afterRemove, 1);
+    QCOMPARE(afterReset, int(defaults.size()));
+    QVERIFY(trashRestored);
+    QCOMPARE(QSettings().value("favoriteFolders").toStringList(), savedFolders);
+    QCOMPARE(QSettings().value("favoriteFolders").toStringList().size(), int(defaults.size()));
+    if (!savedFolders.isEmpty()) {
+        const auto visibility = QSettings().value("favoriteFolderVisibility").toMap();
+        QCOMPARE(visibility.value(savedFolders.constFirst()).toInt(), 5);
+    }
+    QCOMPARE(QSettings().value("preferences/prefs-places/offer-the-trash-in-the-move-menu").toBool(), false);
+
+    // File rules: add, remove a blank rule, save, then double-click matching files.
+    QVERIFY(writeText(temp.filePath("rules/notes.log"), "log"));
+    QVERIFY(writeText(temp.filePath("rules/skip.tmp"), "tmp"));
+    const auto archive = temp.filePath("rules.zip");
+    QVERIFY(bs::createArchive(archive.toStdString(), {temp.filePath("rules/notes.log").toStdString(), temp.filePath("rules/skip.tmp").toStdString()}, bs::ArchiveFormat::Zip));
+    auto* settingsAction = findMenuAction(window, "Settings…");
+    QVERIFY(settingsAction);
+    settingsAction->trigger();
+    auto* bridge = window.findChild<bs::PreferencesBridge*>();
+    QVERIFY(bridge);
+    QStringList ruleProblems;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) { ruleProblems << "rules dialog did not open"; return; }
+        auto* table = dialog->findChild<QTableWidget*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        auto* add = findButton(dialog, "Add Rule");
+        auto* remove = findButton(dialog, "Remove Rule");
+        if (!table || !buttons || !add || !remove) { ruleProblems << "rules controls missing"; dialog->reject(); return; }
+        add->click();
+        table->item(0, 0)->setText("*.log");
+        if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(0, 1))) combo->setCurrentIndex(2);
+        table->item(0, 2)->setText(extractFolder);
+        add->click();
+        table->item(1, 0)->setText("*.tmp");
+        if (auto* combo = qobject_cast<QComboBox*>(table->cellWidget(1, 1))) combo->setCurrentIndex(3);
+        add->click();
+        table->setCurrentCell(2, 0);
+        remove->click();
+        if (table->rowCount() != 2) ruleProblems << "remove rule failed";
+        if (auto* save = buttons->button(QDialogButtonBox::Save)) save->click();
+        else dialog->accept();
+    });
+    bridge->runAction("file-rules");
+    QVERIFY2(ruleProblems.isEmpty(), qPrintable(ruleProblems.join("; ")));
+    const auto savedRules = QSettings().value("archiveFileRules").toList();
+    QCOMPARE(savedRules.size(), 2);
+    QCOMPARE(savedRules.at(0).toMap().value("pattern").toString(), QStringLiteral("*.log"));
+    QCOMPARE(savedRules.at(0).toMap().value("action").toInt(), 2);
+    QCOMPARE(savedRules.at(0).toMap().value("destination").toString(), extractFolder);
+    QCOMPARE(savedRules.at(1).toMap().value("pattern").toString(), QStringLiteral("*.tmp"));
+    QCOMPARE(savedRules.at(1).toMap().value("action").toInt(), 3);
+
+    window.openArchive(archive);
+    auto* screen = window.findChild<bs::ArchiveScreen*>();
+    QVERIFY(screen);
+    const auto eval = [screen](const QString& script) { return browserValue(screen, script); };
+    QTRY_VERIFY_WITH_TIMEOUT(eval("Boolean(document.querySelector('#list [data-act=\"sel:notes.log\"]'))").toBool(), 5000);
+    eval("document.querySelector('#list tr[data-act=\"sel:notes.log\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true})); true");
+    QTRY_VERIFY(QFileInfo::exists(extractFolder + "/notes.log"));
+    QCOMPARE(readText(extractFolder + "/notes.log"), QByteArray("log"));
+    eval("document.querySelector('#list tr[data-act=\"sel:skip.tmp\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true})); true");
+    QTest::qWait(150);
+    QVERIFY(!QFileInfo::exists(extractFolder + "/skip.tmp"));
+    QVERIFY(!QFileInfo::exists(temp.filePath("rules/skip.tmp.contents")));
+
+    settings.remove("favoriteFolders");
+    settings.remove("favoriteFolderVisibility");
+    settings.remove("preferences/prefs-places");
+    settings.remove("archiveFileRules");
+}
+
+void UiTests::archiveFilterDialogActions() {
+    QSettings settings;
+    settings.remove("archiveFilters");
+    QWidget parent;
+    QStringList problems;
+    QTimer::singleShot(0, &parent, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) { problems << "filter dialog did not open"; return; }
+        QComboBox* presets = nullptr;
+        for (auto* combo : dialog->findChildren<QComboBox*>()) if (combo->parent() == dialog) presets = combo;
+        QLineEdit* name = nullptr;
+        for (auto* edit : dialog->findChildren<QLineEdit*>()) if (edit->parent() == dialog) name = edit;
+        auto* tree = dialog->findChild<QTreeWidget*>();
+        auto* summary = dialog->findChild<QLabel*>();
+        const auto boxes = dialog->findChildren<QCheckBox*>();
+        if (!presets || !name || !tree || !summary) { problems << "filter controls missing"; dialog->reject(); return; }
+        if (presets->count() != 6) problems << "expected six presets, got " + QString::number(presets->count());
+        presets->setCurrentIndex(1);
+        if (name->text() != "Mac clutter") problems << "preset name was " + name->text();
+        if (!tree->topLevelItem(0) || tree->topLevelItem(0)->childCount() < 2) problems << "preset rules were not loaded";
+        if (!summary->text().contains("Leaves out")) problems << "summary was " + summary->text();
+
+        presets->setCurrentIndex(0);
+        name->setText("Logs");
+        auto* group = tree->topLevelItem(0);
+        auto* rule = group ? group->child(0) : nullptr;
+        if (!rule) { problems << "new filter has no rule"; dialog->reject(); return; }
+        auto* value = qobject_cast<QLineEdit*>(tree->itemWidget(rule, 2));
+        if (!value) { problems << "rule value editor missing"; dialog->reject(); return; }
+        value->setText("*.log");
+        if (!summary->text().contains("Leaves out")) problems << "value summary was " + summary->text();
+        for (auto* box : boxes) if (box->text().contains("Remove folders")) box->setChecked(true);
+        if (!summary->text().contains("Removes folders left empty")) problems << "folder summary was " + summary->text();
+
+        auto* save = findButton(dialog, "Save Filter");
+        auto* duplicate = findButton(dialog, "Duplicate");
+        auto* remove = findButton(dialog, "Delete Saved Filter…");
+        if (!save || !duplicate || !remove) { problems << "filter buttons missing"; dialog->reject(); return; }
+        save->click();
+        if (presets->currentText() != "Logs") problems << "saved filter not selected";
+        if (QSettings().value("archiveFilters").toList().size() != 1) problems << "save did not store one filter";
+        duplicate->click();
+        if (presets->currentText() != "Logs Copy") problems << "duplicate was " + presets->currentText();
+        if (QSettings().value("archiveFilters").toList().size() != 2) problems << "duplicate did not store two filters";
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click();
+        });
+        remove->click();
+        if (QSettings().value("archiveFilters").toList().size() != 1) problems << "delete saved filter";
+        if (presets->currentText() != "New Filter") problems << "after delete selected " + presets->currentText();
+
+        // Saving without a name or rule value explains the problem and stores nothing.
+        presets->setCurrentIndex(0);
+        name->clear();
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->accept();
+        });
+        save->click();
+        if (QSettings().value("archiveFilters").toList().size() != 1) problems << "nameless filter was saved";
+        name->setText("Broken");
+        auto* freshGroup = tree->topLevelItem(0);
+        auto* freshRule = freshGroup ? freshGroup->child(0) : nullptr;
+        if (auto* editor = freshRule ? qobject_cast<QLineEdit*>(tree->itemWidget(freshRule, 2)) : nullptr) editor->clear();
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->accept();
+        });
+        save->click();
+        if (QSettings().value("archiveFilters").toList().size() != 1) problems << "incomplete filter was saved";
+
+        tree->setCurrentItem(tree->topLevelItem(0));
+        if (auto* add = findButton(dialog, "Add Rule")) add->click();
+        const int children = tree->topLevelItem(0)->childCount();
+        if (children != 2) problems << "add rule did not add a child";
+        tree->setCurrentItem(tree->topLevelItem(0)->child(1));
+        if (auto* removeRule = findButton(dialog, "Remove Rule")) removeRule->click();
+        if (tree->topLevelItem(0)->childCount() != 1) problems << "remove rule did not remove a child";
+
+        if (auto* done = findButton(dialog, "Done")) done->click();
+        else dialog->accept();
+    });
+    bs::manageArchiveFilters(&parent);
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join("; ")));
+    const auto filters = QSettings().value("archiveFilters").toList();
+    QCOMPARE(filters.size(), 1);
+    QCOMPARE(filters.constFirst().toMap().value("name").toString(), QStringLiteral("Logs"));
+    QVERIFY(filters.constFirst().toMap().value("removeEmpty").toBool());
+    settings.remove("archiveFilters");
+}
+
+void UiTests::operationsQueueButtonsAndDrop() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QVERIFY(writeText(temp.filePath("a.txt"), "a"));
+    QVERIFY(writeText(temp.filePath("b.txt"), "b"));
+    QVERIFY(writeText(temp.filePath("dropped.txt"), "drop"));
+    const auto dropArchive = temp.filePath("drop.zip");
+    QVERIFY(bs::createArchive(dropArchive.toStdString(), {temp.filePath("dropped.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    QVERIFY(writeText(temp.filePath("secret.txt"), "classified"));
+    QVERIFY(writeText(temp.filePath("bad.zip"), "not an archive"));
+    bs::AddOptions lockedOptions;
+    lockedOptions.password = "secret";
+    const auto locked = temp.filePath("locked.zip");
+    QVERIFY(bs::createArchive(locked.toStdString(), {temp.filePath("secret.txt").toStdString()}, bs::ArchiveFormat::Zip, lockedOptions));
+
+    QSettings().setValue("preferences/prefs-advanced/jobs-at-once", 1);
+    QStringList messages;
+    bs::OperationsQueue queue(nullptr, [&messages](const QString& message, const QString&) { messages << message; });
+    queue.show();
+    auto* table = queue.findChild<QTableWidget*>();
+    QVERIFY(table);
+    queue.add(bs::BatchOperation::Compress, {temp.filePath("a.txt")}, temp.path());
+    queue.add(bs::BatchOperation::Compress, {temp.filePath("b.txt")}, temp.path());
+    QCOMPARE(table->rowCount(), 2);
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Running"));
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Waiting"));
+
+    // Pausing a waiting job, resuming it, then cancelling it needs no confirmation.
+    table->selectRow(1);
+    auto* pause = findButton(&queue, "Pause");
+    auto* cancel = findButton(&queue, "Cancel Job");
+    QVERIFY(pause && cancel);
+    QVERIFY(pause->isEnabled());
+    QVERIFY(cancel->isEnabled());
+    pause->click();
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Paused"));
+    QCOMPARE(pause->text(), QStringLiteral("Resume"));
+    pause->click();
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Waiting"));
+    QCOMPARE(pause->text(), QStringLiteral("Pause"));
+    cancel->click();
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Cancelled"));
+    QVERIFY(!cancel->isEnabled());
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Complete"));
+    QVERIFY(QFileInfo::exists(temp.filePath("a.txt.zip")));
+    table->selectRow(0);
+    QVERIFY(findButton(&queue, "Show Result")->isEnabled());
+    QVERIFY(!findButton(&queue, "View Error")->isEnabled());
+
+    // A failed job offers its error message.
+    queue.add(bs::BatchOperation::Test, {temp.filePath("bad.zip")}, {});
+    QTRY_COMPARE(table->rowCount(), 3);
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(2, 2)->text(), QStringLiteral("Failed"));
+    table->selectRow(2);
+    auto* details = findButton(&queue, "View Error");
+    QVERIFY(details && details->isEnabled());
+    QVERIFY(!findButton(&queue, "Show Result")->isEnabled());
+    QString errorText;
+    QTimer::singleShot(0, [&errorText] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            errorText = box->text();
+            box->accept();
+        }
+    });
+    details->click();
+    QVERIFY(!errorText.isEmpty());
+
+    // A password-protected archive waits for the password and then completes.
+    queue.add(bs::BatchOperation::Extract, {locked}, temp.path());
+    QTRY_COMPARE(table->rowCount(), 4);
+    QTRY_COMPARE(table->item(3, 2)->text(), QStringLiteral("Waiting for password"));
+    table->selectRow(3);
+    auto* password = findButton(&queue, "Enter Password…");
+    QVERIFY(password && password->isEnabled());
+    QVERIFY(!findButton(&queue, "Show Result")->isEnabled());
+    QTimer::singleShot(0, [] {
+        if (auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+            if (auto* edit = input->findChild<QLineEdit*>()) edit->setText("secret");
+            input->accept();
+        }
+    });
+    password->click();
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(3, 2)->text(), QStringLiteral("Complete"));
+    QVERIFY(QFileInfo::exists(temp.filePath("locked.zip.contents/secret.txt")));
+    QCOMPARE(readText(temp.filePath("locked.zip.contents/secret.txt")), QByteArray("classified"));
+
+    // Dropping files asks which operation to queue.
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(dropArchive)});
+    QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QString chosen;
+    QTimer::singleShot(0, [&chosen] {
+        if (auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+            if (auto* combo = input->findChild<QComboBox*>()) {
+                combo->setCurrentIndex(combo->findText("Test"));
+                chosen = combo->currentText();
+            }
+            input->accept();
+        }
+    });
+    static_cast<QObject*>(&queue)->event(&drop);
+    QCOMPARE(chosen, QStringLiteral("Test"));
+    QTRY_COMPARE(table->rowCount(), 5);
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(4, 0)->text(), QStringLiteral("drop.zip"));
+    QCOMPARE(table->item(4, 1)->text(), QStringLiteral("Test"));
+    QCOMPARE(table->item(4, 2)->text(), QStringLiteral("Complete"));
+    QVERIFY(messages.size() >= 5);
+    QSettings().remove("preferences/prefs-advanced/jobs-at-once");
+}
+
+void UiTests::transcriptDialogActions() {
+    QSettings().remove("preferences/prefs-advanced/delete-old-logs");
+    const auto folder = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Transcripts");
+    QVERIFY(QDir().mkpath(folder));
+    const auto makeLog = [&folder](const QString& name, const QByteArray& text, int ageSeconds) {
+        const auto path = QDir(folder).filePath(name);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return path;
+        file.write(text);
+        file.close();
+        std::error_code error;
+        std::filesystem::last_write_time(std::filesystem::path(path.toStdString()),
+            std::filesystem::file_time_type::clock::now() - std::chrono::seconds(ageSeconds), error);
+        return path;
+    };
+    const auto alphaPath = makeLog("alpha.log", "alpha content\n", 0);
+    const auto zetaPath = makeLog("zeta.log", "zeta content\n", 120);
+    const auto oldPath = makeLog("old.log", "old content\n", 3 * 86400);
+    QString old2Path;
+
+    bs::MainWindow window;
+    window.show();
+    auto* action = findMenuAction(window, "Transcript");
+    QVERIFY(action);
+    action->trigger();
+    QDialog* dialog = nullptr;
+    QTRY_VERIFY((dialog = window.findChild<QDialog*>(QString(), Qt::FindDirectChildrenOnly)) &&
+                dialog->windowTitle() == "Transcript" && dialog->isVisible());
+    auto* sort = dialog->findChild<QComboBox*>();
+    auto* files = dialog->findChild<QListWidget*>();
+    auto* document = dialog->findChild<QPlainTextEdit*>();
+    auto* reveal = findButton(dialog, "Show in Finder");
+    auto* remove = findButton(dialog, "Move Log to Trash");
+    auto* cleanup = findButton(dialog, "Clear Old Logs…");
+    QVERIFY(sort && files && document && reveal && remove && cleanup);
+    QCOMPARE(sort->count(), 2);
+    QTRY_VERIFY(files->count() >= 4);
+
+    const auto indexOf = [files](const QString& name) {
+        const auto found = files->findItems(name, Qt::MatchExactly);
+        return found.isEmpty() ? -1 : files->row(found.constFirst());
+    };
+    // Date order puts today's log above the older ones.
+    QVERIFY(indexOf("alpha") >= 0 && indexOf("zeta") >= 0 && indexOf("old") >= 0);
+    QVERIFY(indexOf("alpha") < indexOf("zeta"));
+    QVERIFY(indexOf("zeta") < indexOf("old"));
+    sort->setCurrentIndex(1);
+    QVERIFY(indexOf("alpha") < indexOf("old"));
+    QVERIFY(indexOf("old") < indexOf("zeta"));
+    sort->setCurrentIndex(0);
+
+    // This Session disables the file buttons; a log shows its text and enables them.
+    const auto session = files->findItems("This Session", Qt::MatchExactly);
+    QVERIFY(!session.isEmpty());
+    files->setCurrentItem(session.constFirst());
+    QVERIFY(!reveal->isEnabled());
+    QVERIFY(!remove->isEnabled());
+    const auto alpha = files->findItems("alpha", Qt::MatchExactly);
+    QVERIFY(!alpha.isEmpty());
+    files->setCurrentItem(alpha.constFirst());
+    QVERIFY(reveal->isEnabled());
+    QVERIFY(remove->isEnabled());
+    QCOMPARE(document->toPlainText(), QStringLiteral("alpha content\n"));
+
+    // Removing a log asks first; No keeps it, Yes moves it to the Trash.
+    QTimer::singleShot(0, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::No)->click();
+    });
+    remove->click();
+    QVERIFY(QFileInfo::exists(alphaPath));
+    QTimer::singleShot(0, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click();
+    });
+    remove->click();
+    QTRY_VERIFY(!QFileInfo::exists(alphaPath));
+    QTRY_VERIFY(files->findItems("alpha", Qt::MatchExactly).isEmpty());
+
+    // Clearing old logs keeps the recent one and respects the Never setting.
+    QSettings().setValue("preferences/prefs-advanced/delete-old-logs", 1);
+    QTimer::singleShot(0, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click();
+    });
+    cleanup->click();
+    QTRY_VERIFY(!QFileInfo::exists(oldPath));
+    QVERIFY(QFileInfo::exists(zetaPath));
+    old2Path = makeLog("old2.log", "old2 content\n", 3 * 86400);
+    QSettings().setValue("preferences/prefs-advanced/delete-old-logs", 0);
+    QString notice;
+    QTimer::singleShot(0, [&notice] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            notice = box->text();
+            box->accept();
+        }
+    });
+    cleanup->click();
+    QCOMPARE(notice, QStringLiteral("Log retention is set to Never in Settings."));
+    QVERIFY(QFileInfo::exists(old2Path));
+
+    dialog->close();
+    QSettings().remove("preferences/prefs-advanced/delete-old-logs");
+    for (const auto& path : {alphaPath, zetaPath, oldPath, old2Path}) QFile::remove(path);
+}
+
+void UiTests::slideshowControls() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QImage first(640, 320, QImage::Format_RGB32);
+    first.fill(Qt::red);
+    QVERIFY(first.save(temp.filePath("a.png")));
+    QImage second(640, 320, QImage::Format_RGB32);
+    second.fill(Qt::blue);
+    QVERIFY(second.save(temp.filePath("b.png")));
+
+    QWidget parent;
+    bs::showSlideshow(&parent, temp.path(), {"a.png", "b.png"});
+    QPointer<QDialog> guard = parent.findChild<QDialog*>();
+    QVERIFY(guard);
+    auto* dialog = guard.data();
+    QTRY_VERIFY(dialog->isVisible());
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("a.png"));
+    dialog->showNormal();
+    dialog->resize(500, 380);
+    QTest::qWait(30);
+
+    auto* previous = findButton(dialog, "Previous");
+    auto* next = findButton(dialog, "Next");
+    auto* zoomOut = findButton(dialog, "Zoom Out");
+    auto* zoomIn = findButton(dialog, "Zoom In");
+    auto* actual = findButton(dialog, "Actual Size");
+    auto* fit = findButton(dialog, "Fit");
+    auto* close = findButton(dialog, "Close");
+    QVERIFY(previous && next && zoomOut && zoomIn && actual && fit && close);
+    auto* frame = dialog->findChild<QLabel*>();
+    QVERIFY(frame);
+
+    next->click();
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("b.png"));
+    previous->click();
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("a.png"));
+    previous->click();
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("b.png"));
+    next->click();
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("a.png"));
+
+    fit->click();
+    const auto fitted = frame->pixmap().size();
+    QVERIFY(fitted.width() <= 640 && fitted.height() <= 320);
+    QVERIFY(fitted.width() < 640 || fitted.height() < 320);
+    actual->click();
+    QCOMPARE(frame->pixmap().size(), QSize(640, 320));
+    zoomIn->click();
+    QCOMPARE(frame->pixmap().size(), QSize(800, 400));
+    zoomOut->click();
+    QCOMPARE(frame->pixmap().size(), QSize(640, 320));
+    fit->click();
+    QCOMPARE(frame->pixmap().size(), fitted);
+
+    // Keyboard shortcuts navigate and change the zoom.
+    dialog->activateWindow();
+    QTest::keyClick(dialog, Qt::Key_Right);
+    QTRY_COMPARE(dialog->windowTitle(), QStringLiteral("b.png"));
+    QTest::keyClick(dialog, Qt::Key_Left);
+    QTRY_COMPARE(dialog->windowTitle(), QStringLiteral("a.png"));
+    QTest::keyClick(dialog, Qt::Key_1);
+    QTRY_COMPARE(frame->pixmap().size(), QSize(640, 320));
+    QTest::keyClick(dialog, Qt::Key_0);
+    QTRY_COMPARE(frame->pixmap().size(), fitted);
+
+    close->click();
+    QTRY_VERIFY(guard.isNull());
+    bs::showSlideshow(&parent, temp.path(), {});
+    QTest::qWait(50);
+    QVERIFY(parent.findChildren<QDialog*>().isEmpty());
 }
 
 void UiTests::benchmarkArchive() {

@@ -1826,11 +1826,6 @@ window.installBitSquashPreferences = () => {
                     });
                 }
                 field.addEventListener('change', () => {
-                    if (cur.id === 'prefs-passwords' && field.getAttribute('aria-label') === 'Password actions') {
-                        if (field.selectedIndex > 0) bridge.runAction(['', 'vault', 'reset-vault'][field.selectedIndex]);
-                        field.selectedIndex = 0;
-                        return;
-                    }
                     if (!field.validity.valid) return;
                     if (preset && label === 'use-as-default') {
                         if (!field.checked) { field.checked = true; return; }
@@ -1915,7 +1910,15 @@ window.installBitSquashPreferences = () => {
         const stage = $('#m');
         stage.addEventListener('change', event => {
             const field = event.target;
-            if (field.getAttribute('aria-label') !== 'Preset actions') return;
+            const label = field.getAttribute('aria-label');
+            if (label === 'Password actions') {
+                const index = field.selectedIndex;
+                field.selectedIndex = 0;
+                if (index === 1) bridge.runAction('vault');
+                if (index === 2) bridge.runAction('reset-vault');
+                return;
+            }
+            if (label !== 'Preset actions') return;
             const selected = field.value;
             field.selectedIndex = 0;
             if (selected === 'Duplicate') changePreset(true);
@@ -2012,6 +2015,7 @@ window.installBitSquashPreferences = () => {
                 const field = button.closest('.f')?.querySelector('input');
                 if (field) bridge.chooseFolder(field.dataset.preferenceKey, field.value);
             } else if (text === 'Restore defaults') {
+                if (cur.id === 'prefs-places') bridge.runAction('places-reset');
                 for (const key of Object.keys(stored)) {
                     if (!key.startsWith(cur.id + '/')) continue;
                     bridge.setValue(key, null);

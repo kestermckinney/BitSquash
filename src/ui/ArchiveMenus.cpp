@@ -1193,6 +1193,16 @@ void MainWindow::startCollecting(const QStringList& paths) {
 
 void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     if (action == "favorites") { manageFavorites(); return; }
+    if (action == "places-reset") {
+        QSettings settings;
+        settings.remove("favoriteFolders");
+        settings.remove("favoriteFolderVisibility");
+        settings.remove("preferences/prefs-places");
+        settings.sync();
+        updateFavorites();
+        notifyFinderSettings();
+        return;
+    }
     if (action == "file-rules") { manageFileRules(); return; }
     if (action == "menu-bar-setting") { updateMenuBarIcon(); return; }
     if (action == "lock-vault") { vault_.lock(); return; }

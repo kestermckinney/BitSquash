@@ -37,7 +37,7 @@ void PreferencesBridge::setValue(const QString& key, const QVariant& value) {
     if (!validKey(key)) return;
     QSettings settings;
     settings.beginGroup(groupName);
-    if (value.isValid() && !value.isNull()) {
+    if (value.isValid() && !value.isNull() && value.metaType().id() != QMetaType::Nullptr) {
         settings.setValue(key, value);
     } else {
         settings.remove(key);
@@ -62,7 +62,8 @@ void PreferencesBridge::addFolder(const QString& key) {
 void PreferencesBridge::runAction(const QString& action) {
     if (action == "archive-types" || action == "vault" || action == "lock-vault" ||
         action == "change-vault-password" || action == "reset-vault" ||
-        action == "filters" || action == "extensions" || action == "favorites" || action == "file-rules") emit requested(action);
+        action == "filters" || action == "extensions" || action == "favorites" || action == "file-rules" ||
+        action == "places-reset") emit requested(action);
 }
 
 void PreferencesBridge::transferPresets(const QString& group, bool exporting) {
