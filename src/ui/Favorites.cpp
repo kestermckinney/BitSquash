@@ -171,6 +171,7 @@ void MainWindow::manageFavorites() {
     settings.sync();
     settings.setValue(QStringLiteral("preferences/prefs-places/") + trashKey, trash->isChecked());
     updateFavorites();
+    notifyFinderSettings();
 }
 
 } // namespace bs

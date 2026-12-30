@@ -15,6 +15,7 @@ public:
     Q_INVOKABLE QVariantMap values() const;
     Q_INVOKABLE void setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE void chooseFolder(const QString& key, const QString& current);
+    Q_INVOKABLE void addFolder(const QString& key);
     Q_INVOKABLE void runAction(const QString& action);
     Q_INVOKABLE void transferPresets(const QString& group, bool exporting);
 

@@ -5,6 +5,7 @@
 
 namespace bs {
 
+inline NSString* const finderSettingsNotification = @"org.bitsquash.BitSquash.FinderSettings";
 inline NSString* const finderProgressNotification = @"org.bitsquash.BitSquash.FinderProgress";
 
 inline NSString* finderFileIdentifier(NSString* path) {

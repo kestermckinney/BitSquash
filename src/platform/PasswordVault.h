@@ -13,6 +13,8 @@ public:
     bool unlocked() const;
     QString unlock(const QString& masterPassword, int idleSeconds);
     void lock();
+    QString changePassword(const QString& current, const QString& replacement);
+    QString reset(); // Deletes the vault and every password in it.
     QString password(const QString& archive) const;
     QString save(const QString& archive, const QString& password);
     QString remove(const QString& archive);

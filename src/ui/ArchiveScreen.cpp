@@ -1,11 +1,15 @@
 #include "ArchiveScreen.h"
+#include "HelpLine.h"
+#include "core/Presets.h"
 #include "PreferencesDialog.h"
 #include "Preferences.h"
+#include "platform/DesktopServices.h"
 #include <QFile>
 #include <QWebChannel>
 
 #include <QApplication>
 #include <QDialog>
+#include <QLabel>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QTimer>
@@ -43,8 +47,17 @@ public:
     }
 
     std::function<void(const QUrl&)> action;
+    std::function<void(const QString&)> help; // Receives the key of the control under the pointer.
 
 private:
+    // Help uses the console because a navigation could replace a click that is still on its way.
+    void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel level, const QString& message, int line,
+                                  const QString& source) override {
+        const auto prefix = QStringLiteral("bitsquash-help:");
+        if (!message.startsWith(prefix)) QWebEnginePage::javaScriptConsoleMessage(level, message, line, source);
+        else if (help) help(message.mid(prefix.size()));
+    }
+
     bool acceptNavigationRequest(const QUrl& url, NavigationType, bool mainFrame) override {
         if (mainFrame && url.scheme() == "qrc" && url.path() == "/bitsquash/action" && action) {
             QTimer::singleShot(0, this, [this, url] { action(url); });
@@ -59,6 +72,12 @@ private:
 ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
     auto* localPage = new MockupPage(this);
     setPage(localPage);
+    QWebEngineScript mode;
+    mode.setName(QStringLiteral("BitSquash Archive View"));
+    mode.setInjectionPoint(QWebEngineScript::DocumentCreation);
+    mode.setWorldId(QWebEngineScript::MainWorld);
+    mode.setSourceCode(QStringLiteral("window.bitSquashArchiveView = true;"));
+    localPage->scripts().insert(mode);
     localPage->action = [this](const QUrl& url) {
         const QUrlQuery query(url);
         const auto action = query.queryItemValue("name");
@@ -66,6 +85,7 @@ ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
         if (action == "preview") emit previewRequested(path);
         else emit archiveAction(action, path);
     };
+    localPage->help = [this](const QString& key) { emit helpRequested(helpText(key)); };
     setAcceptDrops(false);
     connect(this, &QWebEngineView::loadFinished, this, [this](bool ok) {
         if (!ok) return;
@@ -83,6 +103,8 @@ void ArchiveScreen::setArchive(const QJsonObject& archive) {
         {"hidden", settings.value("hidden", false).toBool()},
         {"flatFolders", settings.value("flat-folders", false).toBool()},
         {"pathBar", settings.value("path-bar", true).toBool()},
+        {"packages", preference("prefs-files", "open-packages-like-folders", false).toBool()},
+        {"quickClicks", preference("prefs-advanced", "one-click-runs-save-extract-and-view-hold-for-menu", false).toBool()},
         {"binarySizes", preference("prefs-advanced", "show-sizes-in-kib-mib-and-gib", false).toBool()}
     };
     renderArchive();
@@ -135,7 +157,7 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     dialog->setObjectName(dialogName);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QObject::tr("BitSquash Settings"));
-    dialog->resize(960, 780);
+    dialog->resize(850, 650);
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     auto* view = new QWebEngineView(dialog);
@@ -157,6 +179,15 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
         if (key == "prefs-general/quit-when-the-last-window-closes") {
             QApplication::setQuitOnLastWindowClosed(value.toBool());
         }
+        const auto apply = [&](const char* command) {
+            if (auto* browser = parent->findChild<ArchiveScreen*>()) {
+                browser->viewCommand(QLatin1String(command) + (value.toBool() ? "=true" : "=false"));
+            }
+        };
+        if (key == "prefs-files/open-packages-like-folders") apply("packages");
+        if (key == "prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu") apply("quick-clicks");
+        if (key.startsWith("prefs-finder/")) notifyFinderSettings();
+        if (key.isEmpty() || key.contains("-presets")) publishPresets();
         if (key == "prefs-advanced/show-sizes-in-kib-mib-and-gib") {
             if (auto* browser = parent->findChild<ArchiveScreen*>()) {
                 browser->viewCommand(value.toBool() ? "binary-sizes=true" : "binary-sizes=false");
@@ -171,6 +202,7 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
             QStringLiteral("\nwindow.installBitSquashPreferences()"));
     });
     layout->addWidget(view);
+    page->help = [line = addHelpLabel(dialog)](const QString& key) { line->setText(helpText(key)); };
     view->load(address);
     dialog->show();
 }

@@ -24,6 +24,7 @@ struct Source {
     fs::path outputName;
     fs::path selectedParent;
     bool directory;
+    std::optional<fs::path> link; // Target to store when the source is a symbolic link.
 };
 
 bool outputVolume(const fs::path& path, const fs::path& output) {
@@ -38,10 +39,20 @@ ArchiveEntry metadata(const Source& source) {
     ArchiveEntry entry;
     entry.path = source.originalName.generic_string();
     entry.isDirectory = source.directory;
+    entry.isSymlink = source.link.has_value();
+    if (entry.isSymlink) return entry;
     if (!source.directory) entry.size = fs::file_size(source.file);
     const auto time = fs::file_time_type::clock::to_sys(fs::last_write_time(source.file));
     entry.modified = std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
     return entry;
+}
+
+fs::path renamedLink(const fs::path& target, ArchiveRename mode) {
+    fs::path result;
+    for (const auto& part : target) {
+        result /= part == ".." || part == "." ? part : fs::path(renameArchivePath(text(part), mode).toStdString());
+    }
+    return result;
 }
 
 fs::path repositoryRoot(const fs::path& directory, std::map<fs::path, fs::path>& roots) {
@@ -135,7 +146,7 @@ Result<std::set<fs::path>> ignoredPaths(const std::vector<Source>& sources, cons
 
 Result<PreparedArchiveSources> prepareArchiveSources(
     const fs::path& output, const std::vector<fs::path>& inputs, const AddOptions& options,
-    const ArchiveLayout& layout, bool followFileSymlinks) try {
+    const ArchiveLayout& layout) try {
     if (inputs.empty()) return Error{1, "Choose at least one input"};
     const auto outputParent = fs::weakly_canonical(fs::absolute(output).parent_path());
     const auto target = fs::weakly_canonical(outputParent / output.filename());
@@ -147,7 +158,8 @@ Result<PreparedArchiveSources> prepareArchiveSources(
 
     std::vector<Source> sources;
     auto collect = [&](auto&& self, const fs::path& source, const fs::path& original,
-                       const fs::path& outputParentPath, const fs::path& selectedParent, bool includeHidden) -> Status {
+                       const fs::path& outputParentPath, const fs::path& selectedParent, const fs::path& linkRoot,
+                       bool includeHidden) -> Status {
         if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Archive creation cancelled");
         const auto canonical = fs::weakly_canonical(source);
         if (canonical == stage || canonical == target || outputVolume(canonical, target) ||
@@ -158,21 +170,22 @@ Result<PreparedArchiveSources> prepareArchiveSources(
             return Status::ok();
         }
 
-        const bool directory = fs::is_directory(source);
-        const bool symlink = fs::is_symlink(source);
-        if ((symlink && (directory || !followFileSymlinks)) || (!directory && !fs::is_regular_file(source))) {
-            return Status::ok();
-        }
+        const auto link = sourceLink(source, linkRoot);
+        if (link == SourceLink::Skip) return Status::ok();
+        const bool keepLink = link == SourceLink::Keep;
+        const bool directory = !keepLink && fs::is_directory(source);
+        if (!keepLink && !directory && !fs::is_regular_file(source)) return Status::ok();
         const auto renamed = renameArchivePath(text(source.filename()), layout.rename).toStdString();
         if (renamed.empty() || renamed == "." || renamed == ".." || renamed.find_first_of("/\\:") != std::string::npos) {
             return Status::failure(1, "Invalid archive entry name: " + renamed);
         }
         const auto destination = outputParentPath / renamed;
-        sources.push_back({source, original, destination, selectedParent, directory});
+        sources.push_back({source, original, destination, selectedParent, directory,
+            keepLink ? std::optional(renamedLink(fs::read_symlink(source), layout.rename)) : std::nullopt});
         if (directory) {
             for (const auto& child : fs::directory_iterator(source)) {
                 const auto status = self(self, child.path(), original / child.path().filename(), destination,
-                                         selectedParent, options.includeHidden);
+                                         selectedParent, linkRoot, options.includeHidden);
                 if (!status) return status;
             }
         }
@@ -187,11 +200,11 @@ Result<PreparedArchiveSources> prepareArchiveSources(
         if (layout.omitRoot && inputs.size() == 1 && fs::is_directory(source) && !fs::is_symlink(source)) {
             for (const auto& child : fs::directory_iterator(source)) {
                 const auto status = collect(collect, child.path(), source.filename() / child.path().filename(), {},
-                                            source.parent_path(), options.includeHidden);
+                                            source.parent_path(), source, options.includeHidden);
                 if (!status) return status.error;
             }
         } else {
-            const auto status = collect(collect, source, source.filename(), {}, source.parent_path(), true);
+            const auto status = collect(collect, source, source.filename(), {}, source.parent_path(), source, true);
             if (!status) return status.error;
         }
     }
@@ -232,9 +245,11 @@ Result<PreparedArchiveSources> prepareArchiveSources(
         if (!kept.contains(item.file) || excluded(item.file)) continue;
         if (options.shouldCancel && options.shouldCancel()) return Error{1, "Archive creation cancelled"};
         const auto path = inputRoot / item.outputName;
-        if (fs::exists(path)) return Error{1, "Two inputs would use the archive path " + item.outputName.generic_string()};
+        if (fs::exists(fs::symlink_status(path))) return Error{1, "Two inputs would use the archive path " + item.outputName.generic_string()};
         if (item.directory) {
             fs::create_directory(path);
+        } else if (item.link) {
+            fs::create_symlink(*item.link, path);
         } else {
             if (layout.dateFromNewestFile) {
                 const auto modified = fs::last_write_time(item.file);
@@ -257,7 +272,7 @@ Result<PreparedArchiveSources> prepareArchiveSources(
         }
     }
     if (top.empty()) return Error{1, "No inputs match the save options"};
-    return PreparedArchiveSources{std::move(temporary.value()), {top.begin(), top.end()}, newestFile};
+    return PreparedArchiveSources{std::move(temporary.value()), inputRoot, {top.begin(), top.end()}, newestFile};
 } catch (const fs::filesystem_error& error) {
     return Error{1, error.what()};
 }

@@ -1,8 +1,10 @@
 #include "MainWindow.h"
+#include "core/AppLink.h"
 #include "core/EditableArchive.h"
 
 #include "ArchiveScreen.h"
 #include "ArchiveFilters.h"
+#include "HelpLine.h"
 #include "ChecksumsDialog.h"
 #include "OperationsQueue.h"
 #include "Slideshow.h"
@@ -21,6 +23,7 @@
 #include <QLabel>
 #include <QMimeData>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <algorithm>
 #include <set>
@@ -71,7 +74,9 @@ Status copyDocument(const QString& source, const QString& destination) {
         if (output.write(buffer.constData(), count) != count)
             return Status::failure(1, output.errorString().toStdString());
     }
-    return output.commit() ? Status::ok() : Status::failure(1, output.errorString().toStdString());
+    if (!output.commit()) return Status::failure(1, output.errorString().toStdString());
+    // Working copies and saved archives keep the mark of the archive they came from.
+    return writeQuarantine(destination.toStdString(), readQuarantine(source.toStdString()));
 }
 
 bool validName(const QString& name) {
@@ -95,7 +100,13 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
                       const QKeySequence& shortcut = {}) {
         auto* action = menu->addAction(title, this, [this, command] { runMenuCommand(command); });
         action->setShortcut(shortcut);
+        action->setStatusTip(helpText(command));
         return action;
+    };
+    const auto addMenu = [](QMenu* parent, const QString& title, const QString& key) {
+        auto* menu = parent->addMenu(title);
+        menu->menuAction()->setStatusTip(helpText(key));
+        return menu;
     };
 
     add(file, tr("Open and Extract in Queue…"), "batch-extract", QKeySequence("Ctrl+Alt+O"));
@@ -107,20 +118,20 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     file->addSeparator();
     add(file, tr("Save"), "save", QKeySequence::Save);
     add(file, tr("Save As…"), "save-as", QKeySequence::SaveAs);
-    auto* savePreset = file->addMenu(tr("Save with Preset"));
+    auto* savePreset = addMenu(file, tr("Save with Preset"), "save-with-preset");
     add(savePreset, tr("ZIP for Anyone…"), "new-zip");
     add(savePreset, tr("Encrypted ZIP…"), "new-encrypted-zip");
     add(savePreset, tr("Edit Save Preset…"), "save-presets");
-    auto* namedPresets = savePreset->addMenu(tr("Named Presets"));
+    auto* namedPresets = addMenu(savePreset, tr("Named Presets"), "named-save-presets");
     connect(namedPresets, &QMenu::aboutToShow, this, [this, namedPresets] {
         namedPresets->clear();
         for (const auto& preset : presets("save")) {
             namedPresets->addAction(preset.name, this, [this, id = preset.id] {
                 if (!busy_) createArchive({}, true, false, id);
-            });
+            })->setStatusTip(helpText("save-preset:" + preset.name));
         }
     });
-    auto* extract = file->addMenu(tr("Extract To"));
+    auto* extract = addMenu(file, tr("Extract To"), "extract-to");
     add(extract, tr("Next to Archive"), "extract-next");
     add(extract, tr("Desktop"), "extract-desktop");
     add(extract, tr("Downloads"), "extract-downloads");
@@ -128,14 +139,14 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     extract->addSeparator();
     add(extract, tr("Unpack and Tidy…"), "extract-preset");
     add(extract, tr("Edit Extract Preset…"), "extract-presets");
-    auto* namedExtract = extract->addMenu(tr("Named Presets"));
-    auto* favoriteExtract = extract->addMenu(tr("Favorite Folders"));
+    auto* namedExtract = addMenu(extract, tr("Named Presets"), "named-extract-presets");
+    auto* favoriteExtract = addMenu(extract, tr("Favorite Folders"), "extract-favorites");
     connect(namedExtract, &QMenu::aboutToShow, this, [this, namedExtract] {
         namedExtract->clear();
         for (const auto& preset : presets("extract")) {
             namedExtract->addAction(preset.name, this, [this, id = preset.id] {
                 if (!busy_ && !archivePath_.isEmpty()) extractArchive(id);
-            });
+            })->setStatusTip(helpText("extract-preset:" + preset.name));
         }
     });
     connect(favoriteExtract, &QMenu::aboutToShow, this, [this, favoriteExtract] {
@@ -143,14 +154,14 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
         for (const auto& folder : favoriteFolders(Place::ExtractMenu)) {
             favoriteExtract->addAction(QFileInfo(folder).fileName(), this, [this, folder] {
                 if (!busy_ && !archivePath_.isEmpty()) extractPreset(folder);
-            });
+            })->setStatusTip(helpText("extract-folder:" + folder));
         }
     });
 
-    auto* move = file->addMenu(tr("Move Archive"));
+    auto* move = addMenu(file, tr("Move Archive"), "move");
     add(move, tr("Desktop"), "move-desktop");
     add(move, tr("Choose Folder…"), "move-folder");
-    auto* favoriteMove = move->addMenu(tr("Favorite Folders"));
+    auto* favoriteMove = addMenu(move, tr("Favorite Folders"), "move-favorites");
     auto* trash = add(move, tr("Trash…"), "trash");
     connect(move, &QMenu::aboutToShow, this, [this, favoriteMove, trash] {
         favoriteMove->clear();
@@ -160,6 +171,7 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
                 runMenuCommand("move-folder", folder);
             });
             item->setToolTip(folder);
+            item->setStatusTip(helpText("move-to-folder:" + folder));
         }
         favoriteMove->setEnabled(!favoriteMove->isEmpty());
         trash->setVisible(preference("prefs-places", "offer-the-trash-in-the-move-menu", true).toBool());
@@ -236,8 +248,14 @@ QString MainWindow::dataPath() const {
 }
 
 void MainWindow::selectPath(const QString& path) {
+    selectPaths({path});
+}
+
+void MainWindow::selectPaths(const QStringList& paths) {
     tree_->clearSelection();
-    if (auto* item = entryItems_.value(path)) item->setSelected(true);
+    for (const auto& path : paths) {
+        if (auto* item = entryItems_.value(path)) item->setSelected(true);
+    }
 }
 
 void MainWindow::editArchive(const QString& label, std::function<Status(EditableArchive&)> edit, bool saveImmediately) {
@@ -393,27 +411,17 @@ void MainWindow::closeTab(int index) {
 }
 
 void MainWindow::addFiles(QStringList files, bool interactive) {
-    if (files.isEmpty()) files = QFileDialog::getOpenFileNames(this, tr("Add Files"));
-    if (files.isEmpty()) return;
     if (archivePath_.isEmpty()) {
         createArchive(files);
         return;
     }
+    if (!interactive && files.isEmpty()) return;
     QString base;
     const auto selected = tree_->selectedItems();
     if (selected.size() == 1) {
         const auto* item = selected.constFirst();
         const auto path = item->data(0, pathRole).toString();
         base = item->text(4) == tr("Folder") ? path + '/' : parentPath(path);
-    }
-    for (const auto& file : files) {
-        const auto input = QFileInfo(file).canonicalFilePath();
-        const auto active = QFileInfo(archivePath_).canonicalFilePath();
-        if (!validName(QFileInfo(file).fileName()) || active == input ||
-            (QFileInfo(file).isDir() && active.startsWith(input + '/'))) {
-            QMessageBox::warning(this, tr("Add Files"), tr("Choose inputs outside the open archive."));
-            return;
-        }
     }
     if (!zip_ && !editableSevenZip_) {
         QMessageBox::information(this, tr("Add Files"), tr("Open a writable ZIP or non-solid, unencrypted 7z archive."));
@@ -428,6 +436,41 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         dialog.setWindowTitle(tr("Add to Archive"));
         auto* form = new QFormLayout(&dialog);
         form->addRow(new QLabel(tr("Add to %1").arg(base.isEmpty() ? tr("the top level") : base).toHtmlEscaped(), &dialog));
+        dialog.resize(520, 380);
+        auto* inputs = new QListWidget(&dialog);
+        inputs->setAccessibleName(tr("Items to add"));
+        inputs->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        files.removeDuplicates();
+        inputs->addItems(files);
+        form->addRow(inputs);
+        auto* inputButtons = new QHBoxLayout;
+        auto* chooseFiles = new QPushButton(tr("Add Files…"), &dialog);
+        auto* chooseFolder = new QPushButton(tr("Add Folder…"), &dialog);
+        auto* remove = new QPushButton(tr("Remove"), &dialog);
+        inputButtons->addWidget(chooseFiles);
+        inputButtons->addWidget(chooseFolder);
+        inputButtons->addWidget(remove);
+        inputButtons->addStretch();
+        form->addRow(inputButtons);
+        const auto append = [inputs](const QStringList& paths) {
+            for (const auto& path : paths) {
+                if (inputs->findItems(path, Qt::MatchExactly).isEmpty()) inputs->addItem(path);
+            }
+        };
+        connect(chooseFiles, &QPushButton::clicked, &dialog, [&dialog, append] {
+            append(QFileDialog::getOpenFileNames(&dialog, tr("Add Files")));
+        });
+        connect(chooseFolder, &QPushButton::clicked, &dialog, [&dialog, append] {
+            const auto folder = QFileDialog::getExistingDirectory(&dialog, tr("Add Folder"));
+            if (!folder.isEmpty()) append({folder});
+        });
+        remove->setEnabled(false);
+        connect(inputs, &QListWidget::itemSelectionChanged, &dialog, [inputs, remove] {
+            remove->setEnabled(!inputs->selectedItems().isEmpty());
+        });
+        connect(remove, &QPushButton::clicked, &dialog, [inputs] {
+            for (const auto* item : inputs->selectedItems()) delete inputs->takeItem(inputs->row(item));
+        });
         auto* macFiles = new QCheckBox(tr("Leave out Mac-only files"), &dialog);
         macFiles->setChecked(options.removeMacFiles);
         auto* remember = new QCheckBox(tr("Remember the choice for Mac-only files"), &dialog);
@@ -441,11 +484,20 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         for (const auto& item : filters) filter->addItem(item.name);
         form->addRow(tr("Leave out"), filter);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
+        auto* add = buttons->button(QDialogButtonBox::Ok);
+        const auto updateAdd = [inputs, add] {
+            add->setEnabled(inputs->count() > 0);
+            add->setText(tr("Add %n item(s)", nullptr, inputs->count()));
+        };
+        connect(inputs->model(), &QAbstractItemModel::rowsInserted, &dialog, updateAdd);
+        connect(inputs->model(), &QAbstractItemModel::rowsRemoved, &dialog, updateAdd);
+        updateAdd();
         connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         form->addRow(buttons);
         if (dialog.exec() != QDialog::Accepted) return;
+        files.clear();
+        for (int row = 0; row < inputs->count(); ++row) files << inputs->item(row)->text();
         options.removeMacFiles = macFiles->isChecked();
         options.includeHidden = showHidden->isChecked();
         if (remember->isChecked()) {
@@ -455,6 +507,16 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
             options.includeEntry = [expression = filters[filter->currentIndex() - 1].expression](const ArchiveEntry& entry) {
                 return !filterMatches(expression, entry);
             };
+        }
+    }
+
+    for (const auto& file : files) {
+        const auto input = QFileInfo(file).canonicalFilePath();
+        const auto active = QFileInfo(archivePath_).canonicalFilePath();
+        if (!validName(QFileInfo(file).fileName()) || active == input ||
+            (QFileInfo(file).isDir() && active.startsWith(input + '/'))) {
+            QMessageBox::warning(this, tr("Add Files"), tr("Choose inputs outside the open archive."));
+            return;
         }
     }
 
@@ -687,29 +749,42 @@ void MainWindow::newFolder() {
 
 void MainWindow::dragEntry(const QString& path) {
     if (busy_ || path.isEmpty() || !previews_.isValid()) return;
-    const auto found = std::ranges::find(archiveEntries_, path.toStdString(), &ArchiveEntry::path);
-    if (found == archiveEntries_.end() || found->isEncrypted) {
-        statusBar()->showMessage(tr("Use Extract for password-protected files."), 4000);
-        return;
+    // Dragging one of several selected items takes all of them.
+    QStringList dragged;
+    for (const auto* item : tree_->selectedItems()) dragged << item->data(0, pathRole).toString();
+    if (!dragged.contains(path)) dragged = {path};
+    for (const auto& entry : archiveEntries_) {
+        if (entry.isEncrypted && std::ranges::any_of(dragged, [&](const auto& item) {
+            return inside(entry.path, item.toStdString());
+        })) {
+            statusBar()->showMessage(tr("Use Extract for password-protected files."), 4000);
+            return;
+        }
     }
     const auto directory = previews_.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    const auto output = QDir(directory).filePath(path);
     ExtractOptions options;
-    options.onlyPaths.push_back(found->path);
+    for (const auto& item : dragged) options.onlyPaths.push_back(item.toStdString());
     options.overwrite = false;
+    options.shouldCancel = cancellableJob();
     startJob(tr("Preparing dragged item"), [source = dataPath(), directory, options](ProgressCallback progress) mutable {
         auto archive = ArchiveAccess::open(source.toStdString(), options.password);
         if (!archive) return Status::failure(archive.error().code, archive.error().message);
         options.progress = std::move(progress);
         return archive.value().extract(directory.toStdString(), options);
-    }, [this, output] {
-        if (!QFileInfo::exists(output)) return;
+    }, [this, directory, dragged] {
+        QList<QUrl> urls;
+        for (const auto& item : dragged) {
+            const bool nested = std::ranges::any_of(dragged, [&](const auto& other) { return item.startsWith(other + '/'); });
+            const auto output = QDir(directory).filePath(item);
+            if (!nested && QFileInfo::exists(output)) urls << QUrl::fromLocalFile(output);
+        }
+        if (urls.isEmpty()) return;
         if (!QGuiApplication::mouseButtons().testFlag(Qt::LeftButton)) {
             statusBar()->showMessage(tr("Hold the mouse button until the item is ready to drag."), 4000);
             return;
         }
         auto* payload = new QMimeData;
-        payload->setUrls({QUrl::fromLocalFile(output)});
+        payload->setUrls(urls);
         auto* drag = new QDrag(screen_);
         drag->setMimeData(payload);
         drag->exec(Qt::CopyAction);
@@ -733,6 +808,7 @@ void MainWindow::previewEntry(bool external, bool checksum) {
     const bool encrypted = item->data(0, encryptedRole).toBool();
     bool remember = false;
     if (encrypted && !askPassword(settings.password, &remember)) return;
+    settings.shouldCancel = cancellableJob();
     startJob(tr("Preparing preview"), [source = dataPath(), folder, settings](ProgressCallback) {
         auto archive = ArchiveAccess::open(source.toStdString(), settings.password);
         if (!archive) return Status::failure(archive.error().code, archive.error().message);
@@ -740,6 +816,10 @@ void MainWindow::previewEntry(bool external, bool checksum) {
     }, [this, path = QDir(folder).filePath(name), external, checksum, entry, encrypted,
          secret = remember ? settings.password : std::string{}] {
         rememberPassword(archivePath_, secret);
+        if (!QFileInfo::exists(path)) {
+            statusBar()->showMessage(tr("This link has no contents to show. Open the item it points to."), 4000);
+            return;
+        }
         if (checksum) {
             showChecksums(this, {path});
             return;
@@ -765,6 +845,8 @@ void MainWindow::previewEntry(bool external, bool checksum) {
         } else {
             auto* text = new QPlainTextEdit(dialog);
             text->setReadOnly(true);
+            if (preference("prefs-files", "font", 0).toInt() == 0) text->setFont(QFont("Menlo", 12));
+            else text->setFont(QFont(text->font().family(), 13));
             text->setLineWrapMode(preference("prefs-files", "wrap-long-lines", true).toBool()
                                       ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
             QFile file(path);
@@ -908,6 +990,7 @@ void MainWindow::slideshow() {
     if (password && !askPassword(options.password)) return;
     const auto folder = previews_.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
     options.overwrite = false;
+    options.shouldCancel = cancellableJob();
     startJob(tr("Preparing slideshow"), [source = dataPath(), folder, options](ProgressCallback progress) mutable {
         auto archive = ArchiveAccess::open(source.toStdString(), options.password);
         if (!archive) return Status::failure(archive.error().code, archive.error().message);
@@ -1007,7 +1090,16 @@ void MainWindow::collectClipboard() {
 
 void MainWindow::openWithAction(const QString& action, const QStringList& paths) {
     if (paths.isEmpty()) return;
-    if (action == "open") {
+    if (action == "document") {
+        // Holding Control and Command does the opposite of the setting for one archive.
+        const bool opposite = QGuiApplication::queryKeyboardModifiers() == (Qt::ControlModifier | Qt::MetaModifier);
+        const bool extracting = preference("prefs-general", "extract-at-once-when-opened-from-finder", false).toBool() != opposite;
+        const auto available = presets("extract");
+        const auto id = preference("preset-library", presetTab("extract") + "-default", "builtin-0").toString();
+        const auto preset = std::ranges::find(available, id, &Preset::id);
+        if (extracting && preset != available.end()) queueExtraction(*preset, paths, this);
+        else openArchive(paths.constFirst());
+    } else if (action == "open") {
         openArchive(paths.constFirst());
     } else if (action == "compress") {
         if (!busy_) createArchive(paths);
@@ -1028,8 +1120,73 @@ void MainWindow::openWithAction(const QString& action, const QStringList& paths)
     }
 }
 
+void MainWindow::openLink(const AppLink& link) {
+    if (link.action == "collect") {
+        startCollecting(link.files);
+        return;
+    }
+    if (link.files.isEmpty()) {
+        if (link.missing) QMessageBox::warning(this, tr("BitSquash Link"), tr("The file in the link does not exist."));
+        return;
+    }
+    if (link.action == "compress" && !link.preset.isEmpty()) {
+        const auto preset = findPreset("save", link.preset);
+        if (!preset) QMessageBox::warning(this, tr("BitSquash Link"), tr("There is no save preset named “%1”.").arg(link.preset));
+        else if (busy_) statusBar()->showMessage(tr("Wait for the current job, then try again."), 5000);
+        else createArchive(link.files, true, false, preset->id);
+        return;
+    }
+    if (link.action != "extract" || (link.preset.isEmpty() && link.place.isEmpty() && link.items.isEmpty())) {
+        openWithAction(link.action, link.files);
+        return;
+    }
+    const auto preset = findPreset("extract", link.preset);
+    if (!preset && !link.preset.isEmpty()) {
+        QMessageBox::warning(this, tr("BitSquash Link"), tr("There is no extract preset named “%1”.").arg(link.preset));
+        return;
+    }
+    // Any web page can call a link, and a preset can open or move files.
+    const auto allowed = QStringLiteral("links/allow");
+    if (!link.trusted && !QSettings().value(allowed, false).toBool()) {
+        QMessageBox question(QMessageBox::Question, tr("BitSquash Link"),
+            preset ? tr("A link from another app or web page asks to extract with “%1”:").arg(preset->name)
+                   : tr("A link from another app or web page asks to extract:"),
+            QMessageBox::Cancel, this);
+        question.setInformativeText(link.files.mid(0, 5).join('\n') +
+            (link.files.size() > 5 ? tr("\nand %n more", nullptr, link.files.size() - 5) : QString()));
+        auto* extract = question.addButton(tr("Extract"), QMessageBox::AcceptRole);
+        auto* always = new QCheckBox(tr("Allow all links from now on"), &question);
+        question.setCheckBox(always);
+        question.setDefaultButton(QMessageBox::Cancel);
+        question.exec();
+        if (question.clickedButton() != extract) return;
+        if (always->isChecked()) QSettings().setValue(allowed, true);
+    }
+    if (preset) {
+        queueExtraction(*preset, link.files, this, link.items);
+        return;
+    }
+    ExtractOptions options;
+    for (const auto& item : link.items) options.onlyPaths.push_back(item.toStdString());
+    operationsQueue()->add(BatchOperation::Extract, link.files,
+        link.place == "desktop" ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) : QString(), options);
+    showQueue();
+}
+
+void MainWindow::startCollecting(const QStringList& paths) {
+    if (!collectTimer_ || !collectTimer_->isActive()) toggleCollectMode();
+    if (paths.isEmpty() || !collectTimer_ || !collectTimer_->isActive()) return;
+    if (!archivePath_.isEmpty()) {
+        addFiles(paths, false);
+        return;
+    }
+    for (const auto& path : paths) {
+        if (!collectedPaths_.contains(path)) collectedPaths_ << path;
+    }
+    statusBar()->showMessage(tr("%n file(s) collected for the next archive", nullptr, collectedPaths_.size()));
+}
+
 void MainWindow::runMenuCommand(const QString& action, const QString& place) {
-    if (action == "helpers") { manageArchiveHelpers(); return; }
     if (action == "favorites") { manageFavorites(); return; }
     if (action == "file-rules") { manageFileRules(); return; }
     if (action == "menu-bar-setting") { updateMenuBarIcon(); return; }
@@ -1037,6 +1194,8 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     if (action == "extensions") { openExtensionSettings(); return; }
     if (action == "filters") { manageArchiveFilters(this); return; }
     if (action == "vault") { showVault(); return; }
+    if (action == "change-vault-password") { changeVaultPassword(); return; }
+    if (action == "reset-vault") { resetVault(); return; }
     if (action == "collect-mode") { toggleCollectMode(); return; }
     if (action == "drop-bar") { showDropBar(); return; }
     if (action == "checksums") { showChecksums(this); return; }
@@ -1077,8 +1236,14 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
         if (QDir().mkpath(path)) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         return;
     }
-    if (action == "sidebar" || action == "inspector" || action == "hidden" ||
-        action == "flat-folders" || action == "path-bar" || action == "search" ||
+    if (action == "hidden" || action == "flat-folders" || action == "path-bar") {
+        QSettings settings;
+        const bool shown = !settings.value(action, action == "path-bar").toBool();
+        settings.setValue(action, shown);
+        screen_->viewCommand(action + (shown ? "=true" : "=false"));
+        return;
+    }
+    if (action == "sidebar" || action == "inspector" || action == "search" ||
         action == "next-pane" || action == "previous-pane") {
         screen_->viewCommand(action);
         return;
@@ -1216,9 +1381,7 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
             return;
         }
         recentPaths_.removeAll(current);
-        if (preference("prefs-advanced", "index-archives-in-spotlight", false).toBool()) {
-            removeArchiveFromSearch(current);
-        }
+        removeArchiveFromSearch(current);
         loadArchive(destination, destination, true, TabChange::Keep, -1, archivePassword_);
     }
 }

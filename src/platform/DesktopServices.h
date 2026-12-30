@@ -12,6 +12,7 @@ void shareFile(QWidget* parent, const QString& path);
 void manageArchiveTypes(QWidget* parent);
 void openExtensionSettings();
 void setDockIconVisible(bool visible);
+void notifyFinderSettings(); // Makes the Finder extension read its folders again.
 void publishFinderProgress(const QString& path, int progress);
 void registerScripts();
 void indexArchiveForSearch(const QString& path, const QStringList& entries, const QString& comment);

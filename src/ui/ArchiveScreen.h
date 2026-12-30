@@ -21,6 +21,7 @@ public:
 signals:
     void archiveAction(const QString& action, const QString& path);
     void previewRequested(const QString& screen);
+    void helpRequested(const QString& text);
 
 private:
     void renderArchive();

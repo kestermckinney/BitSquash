@@ -1,0 +1,53 @@
+name: Tests
+
+# Builds BitSquash and runs every test for pull requests and for main.
+# The release workflow runs it too, before it builds the installer.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: '6.11.1'
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    # A newer push to the same pull request replaces the run in progress.
+    concurrency:
+      group: tests-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtwebengine qtpdf qtwebchannel qtpositioning
+          dir: ${{ runner.temp }}
+          cache: true
+
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
+
+      - name: Configure
+        run: |
+          "$RUNNER_TEMP/Qt/$QT_VERSION/macos/bin/qt-cmake" -S . -B build/ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DBITSQUASH_FETCH_7ZIP=ON
+
+      - name: Build
+        # Keep going after an error, so one run shows every problem.
+        run: cmake --build build/ci -- -k 0
+
+      - name: Test
+        run: ctest --test-dir build/ci -j 3 --output-on-failure

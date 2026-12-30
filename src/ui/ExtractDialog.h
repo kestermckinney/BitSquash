@@ -14,6 +14,7 @@ struct ExtractionRequest {
     QString destination;
     ExtractOptions options;
     bool showFiles = false;
+    bool openFiles = false;
     bool closeWhenDone = false;
     bool passwordRequired = false;
     CompletionAction completion;

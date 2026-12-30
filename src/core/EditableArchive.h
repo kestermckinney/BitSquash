@@ -20,6 +20,8 @@ public:
 
 private:
     Status flushRemovals();
+    Status commit();
+    std::string quarantine_;
     QString path_;
     std::optional<ZipArchive> zip_;
     QStringList removals_;

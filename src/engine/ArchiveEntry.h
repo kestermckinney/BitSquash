@@ -13,9 +13,12 @@ struct ArchiveEntry {
     std::uint64_t compressedSize = 0; // compressed size in bytes
     std::int64_t modified = 0;        // Unix epoch seconds (UTC)
     std::uint32_t crc = 0;
+    std::uint32_t mode = 0;           // Unix permission bits, 0 when unknown
     bool isDirectory = false;
+    bool isSymlink = false;
     bool isEncrypted = false;
     bool hasComment = false;
+    std::uint64_t index = 0;          // Position in a ZIP directory. Names can repeat.
     std::string comment;
     std::string legacyNameBytes;
 
@@ -23,5 +26,10 @@ struct ArchiveEntry {
     std::string parentPath() const;
     bool isHidden() const;
 };
+
+// True for folders that Finder shows as one item, such as apps.
+bool isPackageName(const std::string& name);
+// The outermost package that contains the entry or is the entry itself, or an empty string.
+std::string enclosingPackage(const std::string& path);
 
 } // namespace bs

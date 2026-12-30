@@ -4,6 +4,7 @@
 #include <QFuture>
 #include "engine/ZipArchive.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -22,9 +23,10 @@ public:
     explicit OperationsQueue(QWidget* parent, std::function<void(const QString&, const QString&)> log);
     ~OperationsQueue() override;
     void add(BatchOperation operation, const QStringList& paths, const QString& output,
-             const ExtractOptions& settings = {});
+             const ExtractOptions& settings = {}, std::function<QString(const QString& input, const QString& target)> whenComplete = {});
     bool hasWork() const;
-    void observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future);
+    void observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future,
+                           std::shared_ptr<std::atomic_bool> cancel = {});
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;

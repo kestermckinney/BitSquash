@@ -116,7 +116,7 @@ Status perform(BatchOperation operation, const QString& input, const QString& ta
     const auto published = operation == BatchOperation::Extract ? QDir().rename(staged, target)
                                                                  : QFile::rename(staged, target);
     if (!published) return Status::failure(1, QDialog::tr("Cannot write %1").arg(target).toStdString());
-    return Status::ok();
+    return result;
 }
 
 } // namespace
@@ -126,6 +126,7 @@ struct OperationsQueue::Job {
     QString input;
     QString target;
     ExtractOptions extract;
+    std::function<QString(const QString&, const QString&)> whenComplete;
     int row;
     State state = State::Waiting;
     QString message;
@@ -135,6 +136,7 @@ struct OperationsQueue::Job {
     std::shared_ptr<JobControl> control = std::make_shared<JobControl>();
     bool active = false;
     bool observeOnly = false;
+    std::shared_ptr<std::atomic_bool> cancelObserved; // Shared with the Cancel button of the main window.
     mutable int lastBadge = -3;
 };
 
@@ -215,19 +217,30 @@ void OperationsQueue::choose(BatchOperation operation, QStringList paths) {
 }
 
 void OperationsQueue::add(BatchOperation operation, const QStringList& paths, const QString& output,
-                          const ExtractOptions& settings) {
+                          const ExtractOptions& settings, std::function<QString(const QString&, const QString&)> whenComplete) {
     for (const auto& path : paths) {
         auto job = std::make_shared<Job>();
         job->operation = operation;
         job->input = path;
         job->extract = settings;
+        job->whenComplete = whenComplete;
         job->row = table_->rowCount();
         const auto name = QFileInfo(path).fileName();
         if (operation != BatchOperation::Test) {
-            job->target = QDir(output.isEmpty() ? QFileInfo(path).absolutePath() : output).filePath(name + (operation == BatchOperation::Extract ? ".contents" : ".zip"));
-            if (QFileInfo::exists(job->target) || std::ranges::any_of(jobs_, [&](const auto& other) {
-                return other->target == job->target && other->state != State::Failed && other->state != State::Cancelled;
-            })) {
+            const QDir folder(output.isEmpty() ? QFileInfo(path).absolutePath() : output);
+            const auto extension = operation == BatchOperation::Extract ? QStringLiteral(".contents") : QStringLiteral(".zip");
+            const auto taken = [this](const QString& target) {
+                return QFileInfo::exists(target) || std::ranges::any_of(jobs_, [&](const auto& other) {
+                    return other->target == target && other->state != State::Failed && other->state != State::Cancelled &&
+                           other->state != State::Complete;
+                });
+            };
+            job->target = folder.filePath(name + extension);
+            // People often take several items from one archive, one after another.
+            for (int number = 2; !settings.onlyPaths.empty() && taken(job->target); ++number) {
+                job->target = folder.filePath(QStringLiteral("%1 %2%3").arg(name).arg(number).arg(extension));
+            }
+            if (taken(job->target)) {
                 job->state = State::Failed;
                 job->message = tr("An output already exists or is queued at %1.").arg(job->target);
                 log_(job->message, job->input);
@@ -247,7 +260,8 @@ void OperationsQueue::add(BatchOperation operation, const QStringList& paths, co
     dispatch();
 }
 
-void OperationsQueue::observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future) {
+void OperationsQueue::observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future,
+                                        std::shared_ptr<std::atomic_bool> cancel) {
     auto job = std::make_shared<Job>();
     job->operation = BatchOperation::Extract;
     job->input = input;
@@ -255,6 +269,7 @@ void OperationsQueue::observeExtraction(const QString& input, const QString& tar
     job->row = table_->rowCount();
     job->active = true;
     job->observeOnly = true;
+    job->cancelObserved = std::move(cancel);
     job->state = State::Running;
     job->elapsed.start();
     table_->insertRow(job->row);
@@ -275,8 +290,8 @@ void OperationsQueue::observeExtraction(const QString& input, const QString& tar
         const auto result = watcher->result();
         watcher->deleteLater();
         job->active = false;
-        job->state = result ? State::Complete : State::Failed;
-        job->message = QString::fromStdString(result.error.message);
+        job->state = result ? State::Complete : job->cancelObserved && job->cancelObserved->load() ? State::Cancelled : State::Failed;
+        job->message = QString::fromStdString(result ? result.warning : result.error.message);
         if (result) job->progress = 1000;
         refresh(*job);
         dispatch();
@@ -331,6 +346,11 @@ void OperationsQueue::dispatch() {
                 job->state = State::Failed;
                 job->message = QString::fromStdString(result.error.message);
             }
+            if (job->state == State::Complete) {
+                job->message = QString::fromStdString(result.warning);
+                // A warning means something was left out, so the original must stay.
+                if (job->whenComplete && result.warning.empty()) job->message = job->whenComplete(job->input, job->target);
+            }
             auto message = tr("%1 — %2").arg(QFileInfo(job->input).fileName(), stateName(job->state));
             if (!job->message.isEmpty()) message += QStringLiteral(". ") + job->message;
             log_(message, job->input);
@@ -383,7 +403,7 @@ void OperationsQueue::updateButtons() {
         (state == State::Waiting || state == State::Running || state == State::Paused);
     pause_->setEnabled(canPause);
     pause_->setText(state == State::Paused ? tr("Resume") : tr("Pause"));
-    cancel_->setEnabled(canPause || state == State::Password);
+    cancel_->setEnabled(canPause || state == State::Password || (state == State::Running && job->cancelObserved));
     password_->setEnabled(state == State::Password);
     reveal_->setEnabled(state == State::Complete && job && !job->target.isEmpty());
     details_->setEnabled(state == State::Failed);
@@ -418,6 +438,7 @@ void OperationsQueue::cancel() {
         job->control->cancelled = true;
     }
     job->control->changed.notify_all();
+    if (job->cancelObserved) job->cancelObserved->store(true);
     job->state = job->active ? State::Cancelling : State::Cancelled;
     job->password.clear();
     refresh(*job);

@@ -101,6 +101,12 @@ void manageArchiveTypes(QWidget* parent) {
     }
 }
 
+void notifyFinderSettings() {
+    QSettings().sync();
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:finderSettingsNotification
+        object:nil userInfo:nil deliverImmediately:YES];
+}
+
 void publishFinderProgress(const QString& path, int progress) {
     if (path.isEmpty()) return;
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName:finderProgressNotification

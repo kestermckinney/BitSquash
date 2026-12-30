@@ -1,11 +1,16 @@
 #include "MainWindow.h"
 
+#include "CompletionAction.h"
+#include "HelpLine.h"
 #include "OperationsQueue.h"
 #include "Preferences.h"
+#include "core/PresetRules.h"
 #include "platform/DesktopServices.h"
 
 #include <QColorDialog>
+#include <QDesktopServices>
 #include <QDialog>
+#include <QDir>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -50,6 +55,8 @@ private:
 
 } // namespace
 
+bool MainWindow::hasMenuBarIcon() const { return tray_ && tray_->isVisible(); }
+
 void MainWindow::updateMenuBarIcon() {
     const auto enabled = preference("prefs-general", "show-icon-in-the-menu-bar", true).toBool();
     if (tray_) {
@@ -68,6 +75,8 @@ void MainWindow::updateMenuBarIcon() {
     };
     auto* mainWindow = menu->addAction(tr("Show Main Window"));
     mainWindow->setCheckable(true);
+    mainWindow->setStatusTip(helpText("show-window"));
+    helpLine_->watch(menu);
     const auto syncMainWindow = [this, mainWindow] {
         mainWindow->setChecked(isVisible() && !isMinimized());
     };
@@ -81,10 +90,11 @@ void MainWindow::updateMenuBarIcon() {
         menu->addAction(title, this, [this, showMainWindow, command] {
             if (command != "queue") showMainWindow();
             runMenuCommand(command);
-        });
+        })->setStatusTip(helpText(command));
     };
     auto* dropBar = menu->addAction(tr("Show Drop Bar"));
     dropBar->setCheckable(true);
+    dropBar->setStatusTip(helpText("show-drop-bar"));
     const auto findDropBar = [this] { return findChild<QDialog*>("dropBar", Qt::FindDirectChildrenOnly); };
     connect(menu, &QMenu::aboutToShow, dropBar, [dropBar, findDropBar] {
         const auto* dialog = findDropBar();
@@ -104,6 +114,62 @@ void MainWindow::updateMenuBarIcon() {
     tray_->setContextMenu(menu);
     connect(tray_, &QSystemTrayIcon::messageClicked, this, &MainWindow::showQueue);
     tray_->show();
+}
+
+void MainWindow::queueExtraction(const Preset& preset, const QStringList& paths, QWidget* parent, const QStringList& items) {
+    if (paths.isEmpty()) return;
+    const auto value = [&](const QString& key, const QVariant& fallback = {}) {
+        return presetValue(QStringLiteral("extract"), preset, key, fallback);
+    };
+    const auto location = value("extract-to").toInt();
+    auto output = location == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
+        : location == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation)
+        : location == 4 ? value("chosen-folder").toString() : QString();
+    if (output.isEmpty() && location != 0) {
+        output = QFileDialog::getExistingDirectory(parent, tr("Choose Output Folder"));
+        if (output.isEmpty()) return;
+    }
+    const auto disposition = value("move-archive-to").toInt();
+    auto archiveFolder = value("move-archive-to-folder").toString();
+    if (disposition == 2 && !QFileInfo(archiveFolder).isDir()) {
+        archiveFolder = QFileDialog::getExistingDirectory(parent, tr("Move Archive To"));
+        if (archiveFolder.isEmpty()) return;
+    }
+    ExtractOptions options;
+    for (const auto& item : items) options.onlyPaths.push_back(item.toStdString());
+    options.keepDirectoryStructure = !value("extract-flat").toBool();
+    options.skipEmptyDirectories = value("skip-empty-folders", false).toBool();
+    options.renameEntry = archivePathMapping({}, 0,
+        static_cast<ArchiveRename>(std::clamp(value("rename-items", 0).toInt(), 0, 4)));
+    const auto filter = presetFilterIndex(QStringLiteral("extract"), preset);
+    applyExtractFilter(filter ? archiveFilters()[filter - 1] : SavedFilter{},
+                       value("pattern").toString().trimmed(), options);
+    std::function<QString(const QString&, const QString&)> whenComplete;
+    // An archive stays when only some of its items were extracted.
+    if ((disposition == 1 || disposition == 2) && items.isEmpty()) {
+        whenComplete = [disposition, archiveFolder](const QString& input, const QString&) {
+            const auto suffix = QFileInfo(input).suffix();
+            if (suffix.size() == 3 && suffix.toInt() > 0) return tr("Split archives stay in place.");
+            QFile file(input);
+            if (disposition == 1) return file.moveToTrash() ? QString() : tr("The archive could not be moved to the Trash.");
+            const auto target = QDir(archiveFolder).filePath(QFileInfo(input).fileName());
+            return target == input || file.rename(target) ? QString() : tr("The archive could not be moved to %1.").arg(archiveFolder);
+        };
+    }
+    const CompletionAction completion{static_cast<CompletionAction::Type>(std::clamp(value("completion-action", 0).toInt(), 0, 5)),
+                                      value("completion-argument").toString()};
+    if (completion.type != CompletionAction::None) {
+        whenComplete = [this, completion, next = whenComplete](const QString& input, const QString& target) {
+            completion.run(this, target);
+            return next ? next(input, target) : QString();
+        };
+    }
+    if (value("open-files").toBool()) whenComplete = [next = whenComplete](const QString& input, const QString& target) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+        return next ? next(input, target) : QString();
+    };
+    operationsQueue()->add(BatchOperation::Extract, paths, output, options, whenComplete);
+    showQueue();
 }
 
 void MainWindow::showDropBar() {
@@ -144,35 +210,23 @@ void MainWindow::showDropBar() {
                         return;
                     }
                     if (paths.isEmpty()) paths = QFileDialog::getOpenFileNames(dialog, tr("Choose Archives"));
-                    if (paths.isEmpty()) return;
-                    const auto value = [&](const QString& key, const QVariant& fallback = {}) {
-                        return presetPreference(kind, key, fallback, preset.id);
-                    };
-                    constexpr int defaults[]{0, 0, 2, 1};
-                    const auto location = value("extract-to", defaults[preset.templateIndex]).toInt();
-                    auto output = location == 1 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
-                        : location == 2 ? QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation)
-                        : location == 4 ? value("chosen-folder").toString() : QString();
-                    if (output.isEmpty() && location != 0) {
-                        output = QFileDialog::getExistingDirectory(dialog, tr("Choose Output Folder"));
-                        if (output.isEmpty()) return;
-                    }
-                    ExtractOptions options;
-                    options.keepDirectoryStructure = !value("extract-flat", preset.templateIndex == 3).toBool();
-                    options.skipEmptyDirectories = value("skip-empty-folders", false).toBool();
-                    operationsQueue()->add(BatchOperation::Extract, paths, output, options);
-                    showQueue();
+                    queueExtraction(preset, paths, dialog);
                 }, dialog);
+            button->setStatusTip(kind == "save" ? tr("Click, or drop files here, to compress them with “%1”.").arg(preset.name)
+                                                : tr("Click, or drop archives here, to extract them with “%1”.").arg(preset.name));
             const auto applyColor = [button](const QColor& color) {
                 if (color.isValid()) button->setStyleSheet(QStringLiteral("border-left: 6px solid %1").arg(color.name()));
             };
             applyColor(QColor(QSettings().value(prefix + "color").toString()));
             button->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(button, &QWidget::customContextMenuRequested, button,
-                [button, applyColor, prefix](const QPoint& point) {
+                [this, button, applyColor, prefix](const QPoint& point) {
                     QMenu menu(button);
+                    helpLine_->watch(&menu, button->window());
                     auto* rename = menu.addAction(tr("Rename…"));
                     auto* recolor = menu.addAction(tr("Choose Color…"));
+                    rename->setStatusTip(tr("Change the text on this drop area. The preset keeps its name."));
+                    recolor->setStatusTip(tr("Choose the color of the stripe on this drop area."));
                     const auto* chosen = menu.exec(button->mapToGlobal(point));
                     if (chosen == rename) {
                         bool accepted = false;

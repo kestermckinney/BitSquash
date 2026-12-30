@@ -1,5 +1,8 @@
 #pragma once
 
+#include "core/Presets.h"
+
+#include <atomic>
 #include "core/ArchiveJob.h"
 #include "platform/PasswordVault.h"
 #include "CompletionAction.h"
@@ -15,6 +18,7 @@ class QDragEnterEvent;
 class QDropEvent;
 class QNetworkAccessManager;
 class QProgressBar;
+class QPushButton;
 class QShowEvent;
 class QSystemTrayIcon;
 class QTabBar;
@@ -23,6 +27,9 @@ class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace bs {
+
+struct AppLink;
+class HelpLine;
 
 class ArchiveScreen;
 class EditableArchive;
@@ -33,8 +40,12 @@ public:
     MainWindow();
     void openArchive(const QString& path, const std::string& password = {});
     void openWithAction(const QString& action, const QStringList& paths);
+    void openLink(const AppLink& link);
+
+    bool hasMenuBarIcon() const;
 
 protected:
+    bool event(QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -44,6 +55,10 @@ private:
     void buildMenus(QMenu* file, QMenu* view);
     void runMenuCommand(const QString& action, const QString& place = {});
     void selectPath(const QString& path);
+    void selectPaths(const QStringList& paths);
+    // Makes the next startJob() show a Cancel button. The job checks the returned function.
+    std::function<bool()> cancellableJob();
+    void cancelJob();
     void requestLivePreview(const QString& path);
     void startLivePreview();
     void requestThumbnails(const QString& paths);
@@ -88,6 +103,7 @@ private:
     void showDropBar();
     void updateMenuBarIcon();
     void toggleCollectMode();
+    void startCollecting(const QStringList& paths);
     void collectClipboard();
     void runBatch(bool extracting);
     void slideshow();
@@ -95,7 +111,10 @@ private:
     void watchExternalEdit(const QString& path, const QString& entry, bool encrypted);
     void showHash();
     void extractTo(const QString& destination, ExtractOptions settings, bool showFiles = false, bool remember = false,
-                   CompletionAction completion = {}, int archiveDisposition = 0, const QString& archiveFolder = {}, bool closeWhenDone = false);
+                   CompletionAction completion = {}, int archiveDisposition = 0, const QString& archiveFolder = {}, bool closeWhenDone = false,
+                   bool openFiles = false);
+    void queueExtraction(const Preset& preset, const QStringList& paths, QWidget* parent, const QStringList& items = {});
+    void cleanTranscripts();
     void extractPreset(const QString& directory);
     QString dataPath() const;
     void addRecent(const QString& path);
@@ -112,12 +131,13 @@ private:
     bool unlockVault();
     void rememberPassword(const QString& archive, const std::string& secret);
     void showVault();
+    void changeVaultPassword();
+    void resetVault();
     void showAbout();
     void showWelcome();
     void manageCli(bool install);
     void checkForUpdates(bool manual);
     void manageFavorites();
-    void manageArchiveHelpers();
     void manageFileRules();
     void activateEntry(const QString& path);
     enum class Place { Sidebar, MoveMenu, ExtractMenu };
@@ -126,6 +146,7 @@ private:
     void changePassword();
 
     PasswordVault vault_;
+    HelpLine* helpLine_ = nullptr;
     bool attemptSavedPassword_ = true;
     QTemporaryDir workDirectory_;
     QTemporaryDir previews_;
@@ -168,6 +189,9 @@ private:
     QList<ArchiveTab> tabs_;
     int activeTab_ = -1;
     QProgressBar* progress_ = nullptr;
+    QPushButton* cancelJob_ = nullptr;
+    std::shared_ptr<std::atomic_bool> nextCancel_;
+    std::shared_ptr<std::atomic_bool> activeCancel_;
     OperationsQueue* queue_ = nullptr;
     QSystemTrayIcon* tray_ = nullptr;
     QNetworkAccessManager* updateManager_ = nullptr;

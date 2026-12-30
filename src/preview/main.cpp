@@ -5,6 +5,7 @@
 #include <cctype>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <cstdlib>
 #include <string_view>
 
@@ -27,6 +28,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     const std::string suffix = argc >= 2 ? argv[1] : "";
     const bool includeHidden = argc >= 3 && std::string_view(argv[2]) == "1";
+    const bool openPackages = argc >= 5 && std::string_view(argv[4]) == "1";
     const std::uint64_t tarLimit = argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : 0;
     if (suffix.size() > 12 || !std::ranges::all_of(suffix, [](unsigned char c) { return std::isalnum(c); })) return 2;
     auto stage = bs::TemporaryFolder::create(fs::temp_directory_path());
@@ -50,7 +52,27 @@ int main(int argc, char** argv) {
     auto listed = archive.value().entries();
     if (!listed) return 1;
 
-    const auto& entries = listed.value();
+    auto entries = std::move(listed.value());
+    if (!openPackages) {
+        // Show each package as one item with the size of its contents.
+        std::map<std::string, bs::ArchiveEntry> packages;
+        std::vector<bs::ArchiveEntry> shown;
+        for (auto& item : entries) {
+            const auto name = bs::enclosingPackage(item.path);
+            // A plain file can share an extension with a package.
+            if (name.empty() || (name == item.path && !item.isDirectory)) {
+                shown.push_back(std::move(item));
+                continue;
+            }
+            auto& package = packages[name];
+            package.path = name;
+            package.size += item.size;
+            package.compressedSize += item.compressedSize;
+            package.modified = std::max(package.modified, item.modified);
+        }
+        for (auto& [name, package] : packages) shown.push_back(std::move(package));
+        entries = std::move(shown);
+    }
     std::uint64_t total = 0;
     std::size_t visibleCount = 0;
     for (const auto& item : entries) {
@@ -58,14 +80,13 @@ int main(int argc, char** argv) {
         total += item.size;
         ++visibleCount;
     }
-    constexpr std::size_t maxRows = 500;
+    constexpr std::size_t maxRows = 5000;
     std::cout << "{\"totalCount\":" << visibleCount << ",\"totalSize\":" << total << ",\"entries\":[";
-    bool first = true;
-    for (std::size_t index = 0; index < entries.size() && index < maxRows; ++index) {
-        const auto& item = entries[index];
+    std::size_t rows = 0;
+    for (const auto& item : entries) {
+        if (rows == maxRows) break;
         if (!includeHidden && item.isHidden()) continue;
-        if (!first) std::cout << ',';
-        first = false;
+        if (rows++ > 0) std::cout << ',';
         std::cout << "{\"path\":";
         writeString(std::cout, item.path);
         std::cout << ",\"size\":" << item.size << ",\"packedSize\":" << item.compressedSize

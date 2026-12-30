@@ -31,17 +31,23 @@ struct ExtractOptions {
     FileConflictRule fileConflict = FileConflictRule::Default;
     std::map<std::string, FileConflictRule> fileConflictOverrides;
     std::vector<std::string> replaceFolders;
+    std::string quarantine;     // macOS quarantine value for everything that is extracted
+    bool quarantineApps = true; // False leaves .app bundles unmarked
+    // Final entry names when renameEntry points into a staging folder.
+    std::function<std::string(const std::string&)> publishedName;
 };
 
 struct AddOptions {
     int compressionLevel = -1; // -1 = library default, 0 = store, 1..9
     bool includeHidden = false;
     std::filesystem::path excludedOutput;
+    std::filesystem::path linkRoot; // Folder that stored links may point into. Empty means each input.
     std::string password; // non-empty encrypts new files (AES-256)
     bool removeMacFiles = false;
     bool requireNew = false;
     std::string archiveComment;
     std::string extraParameters;
+    int threads = 0; // 0 lets the compression library decide
     std::uint64_t splitBytes = 0;
     std::function<bool(const ArchiveEntry&)> includeEntry;
     std::function<bool()> shouldCancel;
@@ -129,6 +135,11 @@ public:
     static std::string errorString(int zipErrorCode);
 
 private:
+    Result<bool> testIndex(std::uint64_t index, const std::string& name, const std::string& password) const;
+
+    // Stores the symbolic link itself instead of the file it points to.
+    Status addLink(const std::string& archivePath, const std::string& sourcePath, const AddOptions& options);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

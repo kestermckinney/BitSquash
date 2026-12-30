@@ -1,11 +1,18 @@
 #import "OpenInBitSquash.h"
 #import "../../src/platform/FinderProgressProtocol.h"
+#import "../../src/platform/SharedSettings.h"
 
 #import <FinderSync/FinderSync.h>
 #import <CoreFoundation/CoreFoundation.h>
 
 #include <pwd.h>
 #include <unistd.h>
+
+static BOOL finderSetting(NSString* key, BOOL fallback) {
+    id value = CFBridgingRelease(bs::copySharedSetting(
+        (__bridge CFStringRef)[@"preferences/prefs-finder/" stringByAppendingString:key]));
+    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
+}
 
 @interface BSFinder : FIFinderSync
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSURL*>* visibleFiles;
@@ -15,10 +22,18 @@
 
 @implementation BSFinder
 
-- (instancetype)init {
-    self = [super init];
-    if (!self) return nil;
+- (void)loadFolders {
     auto* directories = [NSMutableSet<NSURL*> set];
+    if (finderSetting(@"only-work-in-these-folders", NO)) {
+        id chosen = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-finder/folders")));
+        // QSettings stores a list with one item as a plain string.
+        if ([chosen isKindOfClass:NSString.class]) chosen = @[chosen];
+        for (id path in [chosen isKindOfClass:NSArray.class] ? chosen : @[]) {
+            if ([path isKindOfClass:NSString.class]) [directories addObject:[NSURL fileURLWithPath:path isDirectory:YES]];
+        }
+        FIFinderSyncController.defaultController.directoryURLs = directories;
+        return;
+    }
     const auto* user = getpwuid(getuid());
     if (user && user->pw_dir) {
         NSURL* home = [NSURL fileURLWithFileSystemRepresentation:user->pw_dir isDirectory:YES relativeToURL:nil];
@@ -26,7 +41,7 @@
             [directories addObject:[home URLByAppendingPathComponent:folder isDirectory:YES]];
         }
     }
-    auto* defaults = CFPreferencesCopyAppValue(CFSTR("favoriteFolderVisibility"), CFSTR("org.bitsquash.BitSquash"));
+    auto* defaults = bs::copySharedSetting(CFSTR("favoriteFolderVisibility"));
     if (defaults && CFGetTypeID(defaults) == CFDictionaryGetTypeID()) {
         auto* folders = (__bridge NSDictionary*)defaults;
         for (NSString* path in folders) {
@@ -37,8 +52,18 @@
         }
     }
     if (defaults) CFRelease(defaults);
+    FIFinderSyncController.defaultController.directoryURLs = directories;
+}
+
+- (void)settingsChanged:(NSNotification*)notice {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self loadFolders]; });
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    [self loadFolders];
     auto* controller = FIFinderSyncController.defaultController;
-    controller.directoryURLs = directories;
     self.visibleFiles = [NSMutableDictionary dictionary];
     self.activeJobs = [NSMutableDictionary dictionary];
     self.updates = [NSMutableDictionary dictionary];
@@ -65,6 +90,8 @@
         }];
         [controller setBadgeImage:image label:label forBadgeIdentifier:identifier];
     }
+    [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged:)
+        name:bs::finderSettingsNotification object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(receiveProgress:)
         name:bs::finderProgressNotification object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     return self;
@@ -163,28 +190,103 @@
 }
 
 - (NSMenu*)menuForMenuKind:(FIMenuKind)kind {
-    auto* selected = FIFinderSyncController.defaultController.selectedItemURLs;
+    return [self menuForFiles:FIFinderSyncController.defaultController.selectedItemURLs kind:kind];
+}
+
+- (NSMenu*)menuForFiles:(NSArray<NSURL*>*)selected kind:(FIMenuKind)kind {
     auto* menu = [[NSMenu alloc] initWithTitle:@"BitSquash"];
     if (selected.count == 0) return menu;
+    if (kind != FIMenuKindToolbarItemMenu && !finderSetting(@"menu-when-i-right-click", YES)) return menu;
+    const BOOL onlyDefault = finderSetting(@"only-the-default-action", NO);
+    const BOOL bothKinds = finderSetting(@"always-list-both-kinds-of-preset", NO);
+    const BOOL extras = !onlyDefault && finderSetting(@"extra-actions-open-test-collect-checksums", YES);
     auto* archives = [NSSet setWithArray:@[@"zip", @"7z", @"rar", @"tar", @"gz", @"tgz", @"bz2", @"xz",
         @"tbz", @"txz", @"zst", @"xar", @"iso", @"cbz", @"cbr", @"001"]];
+    id excluded = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-archive-types/never-treat-these-as-archives")));
+    auto* never = [NSMutableSet<NSString*> set];
+    if ([excluded isKindOfClass:NSString.class]) {
+        for (NSString* part in [[excluded lowercaseString] componentsSeparatedByCharactersInSet:
+                [NSCharacterSet characterSetWithCharactersInString:@",; "]]) {
+            [never addObject:[part stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]]];
+        }
+    }
     BOOL isArchive = YES;
-    for (NSURL* url in selected) isArchive &= [archives containsObject:url.pathExtension.lowercaseString];
+    for (NSURL* url in selected) {
+        NSString* extension = url.pathExtension.lowercaseString;
+        isArchive &= [archives containsObject:extension] && ![never containsObject:extension];
+    }
     if (isArchive) {
-        [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
+        if (extras) [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
         [self addAction:@"Extract…" selector:@selector(extractArchives:) toMenu:menu];
-        [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
+        if (!onlyDefault) {
+            auto* places = [self addSubmenu:@"Extract To" toMenu:menu];
+            [self addAction:@"This Folder" selector:@selector(extractHere:) toMenu:places];
+            [self addAction:@"Desktop" selector:@selector(extractToDesktop:) toMenu:places];
+            [self addPresets:@"extract" title:@"Extract With" selector:@selector(extractWithPreset:) toMenu:menu];
+            if (bothKinds) [self addPresets:@"save" title:@"Compress With" selector:@selector(compressWithPreset:) toMenu:menu];
+        }
+        if (extras) [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
     } else {
         [self addAction:@"Compress…" selector:@selector(compressFiles:) toMenu:menu];
-        [self addAction:@"Add to New Archive…" selector:@selector(addToNewArchive:) toMenu:menu];
+        if (!onlyDefault) {
+            [self addPresets:@"save" title:@"Compress With" selector:@selector(compressWithPreset:) toMenu:menu];
+            if (bothKinds) [self addPresets:@"extract" title:@"Extract With" selector:@selector(extractWithPreset:) toMenu:menu];
+            [self addAction:@"Add to New Archive…" selector:@selector(addToNewArchive:) toMenu:menu];
+        }
+        if (extras) [self addAction:@"Start Collecting" selector:@selector(startCollecting:) toMenu:menu];
     }
-    [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
+    if (extras) [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
     return menu;
 }
 
 - (void)addAction:(NSString*)title selector:(SEL)selector toMenu:(NSMenu*)menu {
-    [menu addItemWithTitle:title action:selector keyEquivalent:@""].target = self;
+    auto* item = [menu addItemWithTitle:title action:selector keyEquivalent:@""];
+    item.target = self;
+    if (finderSetting(@"icon-beside-the-menu", YES)) item.image = [self toolbarItemImage];
 }
+
+- (NSMenu*)addSubmenu:(NSString*)title toMenu:(NSMenu*)menu {
+    auto* item = [menu addItemWithTitle:title action:nil keyEquivalent:@""];
+    if (finderSetting(@"icon-beside-the-menu", YES)) item.image = [self toolbarItemImage];
+    item.submenu = [[NSMenu alloc] initWithTitle:title];
+    return item.submenu;
+}
+
+- (void)addPresets:(NSString*)kind title:(NSString*)title selector:(SEL)selector toMenu:(NSMenu*)menu {
+    auto* presets = BSPresets(kind);
+    if (presets.count == 0) return;
+    auto* submenu = [self addSubmenu:title toMenu:menu];
+    for (NSUInteger index = 0; index < presets.count; ++index) {
+        auto* item = [submenu addItemWithTitle:presets[index].name action:selector keyEquivalent:@""];
+        item.target = self;
+        item.tag = static_cast<NSInteger>(index);
+    }
+}
+
+// The title decides, because presets can change while the menu is open. The tag separates equal names.
+- (NSString*)presetForItem:(NSMenuItem*)item kind:(NSString*)kind {
+    auto* presets = BSPresets(kind);
+    const auto index = static_cast<NSUInteger>(item.tag);
+    if (index < presets.count && [presets[index].name isEqualToString:item.title]) return presets[index].identifier;
+    for (BSPreset* preset in presets) if ([preset.name isEqualToString:item.title]) return preset.identifier;
+    return nil;
+}
+
+- (void)runActionNamed:(NSString*)action options:(NSDictionary<NSString*, NSString*>*)options {
+    BSOpenLink(BSAppLink(action, FIFinderSyncController.defaultController.selectedItemURLs, options, nil));
+}
+
+- (void)extractHere:(id)sender { [self runActionNamed:@"extract" options:@{@"to": @"here"}]; }
+- (void)extractToDesktop:(id)sender { [self runActionNamed:@"extract" options:@{@"to": @"desktop"}]; }
+- (void)extractWithPreset:(NSMenuItem*)sender {
+    auto* preset = [self presetForItem:sender kind:@"extract"];
+    if (preset) [self runActionNamed:@"extract" options:@{@"preset": preset}];
+}
+- (void)compressWithPreset:(NSMenuItem*)sender {
+    auto* preset = [self presetForItem:sender kind:@"save"];
+    if (preset) [self runActionNamed:@"compress" options:@{@"preset": preset}];
+}
+- (void)startCollecting:(id)sender { [self runActionNamed:@"collect"]; }
 
 // Finder proxies menu items across processes and can omit representedObject.
 - (void)runActionNamed:(NSString*)action {

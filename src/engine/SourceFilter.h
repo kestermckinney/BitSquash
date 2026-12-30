@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ExtractionWriter.h"
 #include "ZipArchive.h"
 
 #include <chrono>
@@ -25,6 +26,19 @@ inline bool includeSource(const AddOptions& options, const std::filesystem::path
             fs::file_time_type::clock::to_sys(modified).time_since_epoch()).count();
     }
     return options.includeEntry(info);
+}
+
+enum class SourceLink { None, Keep, Follow, Skip };
+
+// Links inside the input stay links. Other links to files are stored as file contents,
+// and other folder links are left out. A link chosen as an input is followed.
+inline SourceLink sourceLink(const std::filesystem::path& source, const std::filesystem::path& root) {
+    namespace fs = std::filesystem;
+    if (!fs::is_symlink(fs::symlink_status(source))) return SourceLink::None;
+    if (source == root) return SourceLink::Follow;
+    if (isContainedLink(source.lexically_relative(root), fs::read_symlink(source).string())) return SourceLink::Keep;
+    std::error_code error;
+    return fs::is_regular_file(source, error) ? SourceLink::Follow : SourceLink::Skip;
 }
 
 } // namespace bs

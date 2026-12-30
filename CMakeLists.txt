@@ -10,6 +10,12 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
+# Release builds set CMAKE_OSX_DEPLOYMENT_TARGET. See packaging/macos/build_installer.sh.
+set(BITSQUASH_MIN_MACOS "13.0")
+if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(BITSQUASH_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
+
 if(NOT APPLE)
     message(WARNING "BitSquash is currently developed for macOS first; other platforms are untested.")
 endif()
@@ -31,10 +37,14 @@ add_library(bitsquash-engine STATIC
     src/engine/ArchiveVolumes.cpp
     src/engine/BrotliStream.cpp
     src/engine/ArchiveEntry.cpp
+    src/engine/ExtractionWriter.cpp
     src/engine/ZipArchive.cpp
 )
 target_include_directories(bitsquash-engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bitsquash-engine PUBLIC libzip::zip PRIVATE archive_static brotlidec brotlienc)
+if(APPLE)
+    target_link_libraries(bitsquash-engine PRIVATE "-framework CoreFoundation")
+endif()
 
 # ---------------------------------------------------------------------------
 # Core services (Qt Core only): settings, background jobs.
@@ -44,6 +54,8 @@ add_library(bitsquash-core STATIC
     src/core/ArchiveAccess.cpp
     src/core/ArchiveLayout.cpp
     src/core/ArchiveNames.cpp
+    src/core/PresetRules.cpp
+    src/core/AppLink.cpp
     src/core/EditableArchive.cpp
     src/core/ArchiveJob.cpp
 )
@@ -59,7 +71,6 @@ add_library(bitsquash-ui STATIC
     src/ui/ArchiveMenus.cpp
     src/ui/ArchiveDraft.cpp
     src/ui/ArchiveFilters.cpp
-    src/ui/ArchiveHelpers.cpp
     src/ui/AppSetup.cpp
     src/ui/ChecksumsDialog.cpp
     src/ui/CompletionAction.cpp
@@ -67,6 +78,7 @@ add_library(bitsquash-ui STATIC
     src/ui/ExtractDialog.cpp
     src/ui/Favorites.cpp
     src/ui/FileRules.cpp
+    src/ui/HelpLine.cpp
     src/ui/OperationsQueue.cpp
     src/ui/SaveDialog.cpp
     src/ui/Slideshow.cpp
@@ -105,6 +117,7 @@ add_executable(BitSquash MACOSX_BUNDLE
     src/app/main.cpp
 )
 target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-engine Qt6::Widgets)
+target_compile_definitions(BitSquash PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 qt_add_resources(BitSquash bitsquash_assets
     PREFIX "/bitsquash"
     FILES bitsquash-mockup.html assets/BitSquash.png
@@ -129,6 +142,7 @@ set_target_properties(BitSquash PROPERTIES
 add_executable(bitsquash-cli src/cli/main.cpp)
 set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash")
 target_link_libraries(bitsquash-cli PRIVATE bitsquash-core Qt6::Core)
+target_compile_definitions(bitsquash-cli PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 if(APPLE)
     add_dependencies(BitSquash bitsquash-cli)
     add_custom_command(TARGET BitSquash POST_BUILD
@@ -154,9 +168,22 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-preview>
             $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash-preview
         COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
+            $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash
+        COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
             $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash-preview
         DEPENDS BitSquash bitsquash-preview ${bitsquash_extensions}
     )
+    set(licenses "$<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Resources/Licenses")
+    set(license_files LICENSE BitSquash.txt THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md
+        third_party/libzip/LICENSE libzip.txt third_party/libarchive/COPYING libarchive.txt
+        third_party/brotli/LICENSE Brotli.txt third_party/xz/COPYING XZ.txt third_party/zstd/LICENSE Zstandard.txt)
+    add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${licenses}")
+    while(license_files)
+        list(POP_FRONT license_files source target)
+        add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/${source}" "${licenses}/${target}")
+    endwhile()
     foreach(extension IN LISTS bitsquash_extensions)
         add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:${extension}>
@@ -184,7 +211,7 @@ if(APPLE)
         if(EXISTS "${sevenzip_location}/License.txt")
             add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sevenzip_location}/License.txt"
-                    $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Resources/7-Zip-License.txt
+                    "${licenses}/7-Zip.txt"
             )
         endif()
         add_custom_command(TARGET bitsquash-cli POST_BUILD
@@ -203,9 +230,41 @@ enable_testing()
 add_executable(bitsquash-engine-tests tests/engine_tests.cpp)
 target_link_libraries(bitsquash-engine-tests PRIVATE bitsquash-engine Qt6::Test)
 add_test(NAME engine-tests COMMAND bitsquash-engine-tests)
+if(APPLE)
+    set_tests_properties(engine-tests PROPERTIES ENVIRONMENT "BITSQUASH_SKIP_DISK_IMAGES=1")
+    add_test(NAME disk-image-round-trip COMMAND bitsquash-engine-tests linksAndPermissionsRoundTrip:dmg)
+    add_test(NAME disk-image-cancel COMMAND bitsquash-engine-tests cancelAndProgress:dmg)
+    add_test(NAME disk-image-damage COMMAND bitsquash-engine-tests testsDiskImages)
+endif()
+
+add_executable(bitsquash-cli-tests tests/cli_tests.cpp)
+target_link_libraries(bitsquash-cli-tests PRIVATE bitsquash-core Qt6::Test)
+add_dependencies(bitsquash-cli-tests bitsquash-cli)
+if(APPLE)
+    add_dependencies(bitsquash-cli-tests bitsquash-preview)
+endif()
+add_test(NAME cli-tests COMMAND bitsquash-cli-tests)
+
+if(APPLE)
+    # The extensions look for the helper inside the app that contains them.
+    set(extension_test_app "${CMAKE_BINARY_DIR}/tests/ExtensionTests.app/Contents")
+    add_executable(bitsquash-extension-tests tests/extension_tests.mm extensions/macos/Preset.mm)
+    set_target_properties(bitsquash-extension-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${extension_test_app}/Helpers")
+    target_compile_options(bitsquash-extension-tests PRIVATE -fobjc-arc)
+    target_compile_definitions(bitsquash-extension-tests PRIVATE BITSQUASH_SETTINGS_DOMAIN="org.bitsquash.ExtensionTests")
+    target_link_libraries(bitsquash-extension-tests PRIVATE "-framework AppKit" "-framework FinderSync"
+        "-framework QuickLookUI" "-framework UniformTypeIdentifiers")
+    add_dependencies(bitsquash-extension-tests bitsquash-preview)
+    add_custom_command(TARGET bitsquash-extension-tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-preview> "${extension_test_app}/Helpers/")
+    add_test(NAME extension-tests COMMAND bitsquash-extension-tests)
+endif()
 
 add_executable(bitsquash-ui-tests tests/ui_tests.cpp)
 target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui Qt6::Test)
+if(APPLE)
+    target_link_libraries(bitsquash-ui-tests PRIVATE "-framework CoreFoundation")
+endif()
 qt_add_resources(bitsquash-ui-tests bitsquash_test_assets
     PREFIX "/bitsquash"
     FILES bitsquash-mockup.html

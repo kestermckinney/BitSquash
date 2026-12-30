@@ -24,12 +24,13 @@ struct ArchiveLayout {
 
 struct PreparedArchiveSources {
     std::shared_ptr<TemporaryFolder> temporary;
+    std::filesystem::path root;
     std::vector<std::filesystem::path> inputs;
     std::optional<std::filesystem::file_time_type> newestFile;
 };
 
 Result<PreparedArchiveSources> prepareArchiveSources(
     const std::filesystem::path& output, const std::vector<std::filesystem::path>& inputs,
-    const AddOptions& options, const ArchiveLayout& layout, bool followFileSymlinks);
+    const AddOptions& options, const ArchiveLayout& layout);
 
 } // namespace bs
