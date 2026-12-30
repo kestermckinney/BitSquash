@@ -63,6 +63,15 @@ std::optional<bs::AppLink> explorerLink(const QStringList& arguments) {
          link.action != "test" && link.action != "checksums")) return {};
     return link;
 }
+
+// File Explorer starts "Open with" apps in System32, and Qt WebEngine crashes when it starts there.
+void leaveWindowsFolder() {
+    const auto windows = QDir::fromNativeSeparators(qEnvironmentVariable("SystemRoot", "C:\\Windows"));
+    const auto current = QDir::currentPath();
+    if (!current.compare(windows, Qt::CaseInsensitive) || current.startsWith(windows + '/', Qt::CaseInsensitive)) {
+        QDir::setCurrent(QDir::homePath());
+    }
+}
 #endif
 
 class Application final : public QApplication {
@@ -114,6 +123,10 @@ private:
 } // namespace
 
 int main(int argc, char* argv[]) {
+#ifdef Q_OS_WIN
+    const QDir startFolder(QDir::currentPath()); // Relative arguments start here.
+    leaveWindowsFolder();
+#endif
     Application app(argc, argv);
     app.setOrganizationName(QStringLiteral("BitSquash"));
     app.setApplicationName(QStringLiteral("BitSquash"));
@@ -138,7 +151,7 @@ int main(int argc, char* argv[]) {
             if (const auto request = explorerLink(arguments)) window.openLink(*request);
             else QMessageBox::warning(&window, QObject::tr("BitSquash"), QObject::tr("Cannot open this File Explorer request."));
         } else {
-            window.openArchive(command);
+            window.openArchive(startFolder.absoluteFilePath(command));
         }
 #else
         window.openArchive(app.arguments().at(1));
