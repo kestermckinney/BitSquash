@@ -1,6 +1,7 @@
 # BitSquash
 
 [![License](https://img.shields.io/badge/License-GPL%203.0%20or%20later-blue?style=for-the-badge)](LICENSE)
+[![Tests](https://img.shields.io/github/actions/workflow/status/kestermckinney/BitSquash/ci.yml?branch=main&style=flat-square&label=Tests)](https://github.com/kestermckinney/BitSquash/actions/workflows/ci.yml)
 
 [Project site](https://kestermckinney.github.io/projects/bitsquash.html) · [Latest release](https://github.com/kestermckinney/BitSquash/releases/latest) · [Report a problem](https://github.com/kestermckinney/BitSquash/issues)
 
