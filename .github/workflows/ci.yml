@@ -46,7 +46,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DBITSQUASH_FETCH_7ZIP=ON
 
       - name: Build
-        run: cmake --build build/ci
+        # Keep going after an error, so one run shows every problem.
+        run: cmake --build build/ci -- -k 0
 
       - name: Test
         run: ctest --test-dir build/ci -j 3 --output-on-failure

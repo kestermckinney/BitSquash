@@ -66,6 +66,7 @@ endif()
 # The compiler builds one processor type at a time. The metadata is the same for all of them.
 set(shortcuts_compile "")
 set(shortcuts_slices "")
+# Xcode 16 only knows the option as -const-gather-protocols-file. Later versions accept that name too.
 foreach(arch IN LISTS shortcuts_archs)
     set(shortcuts_triple "${arch}-apple-macosx15.0")
     set(slice "${shortcuts_build}/BitSquashShortcuts-${arch}")
@@ -73,7 +74,7 @@ foreach(arch IN LISTS shortcuts_archs)
     list(APPEND shortcuts_compile COMMAND "${swift_tool}" -whole-module-optimization -parse-as-library
         -application-extension -sdk "${shortcuts_sdk}" -target "${shortcuts_triple}" -module-name BitSquashShortcuts
         "${shortcuts_source}" -emit-const-values-path "${shortcuts_build}/shortcuts.constvalues"
-        -Xfrontend -const-gather-protocols-list -Xfrontend "${shortcuts_build}/protocols.json" -o "${slice}")
+        -Xfrontend -const-gather-protocols-file -Xfrontend "${shortcuts_build}/protocols.json" -o "${slice}")
 endforeach()
 add_custom_command(OUTPUT "${shortcuts_binary}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${shortcuts_bundle}/Contents/MacOS" "${shortcuts_bundle}/Contents/Resources"
