@@ -1,0 +1,69 @@
+# Releasing BitSquash
+
+BitSquash is a direct download from GitHub: a notarized installer (`.pkg`) and a
+disk image (`.dmg`) that contains it. It is not offered in the Mac App Store or
+the Microsoft Store.
+
+| Workflow | Starts when | Does |
+| --- | --- | --- |
+| `.github/workflows/ci.yml` | A pull request opens or changes, or `main` changes | Builds BitSquash and runs all tests |
+| `.github/workflows/release.yml` | You push a tag such as `v0.2.0` | Runs all tests, builds, signs and notarizes the installer, and attaches it to a **draft** GitHub release |
+
+Run **Release** by hand from the Actions tab to build an installer without
+touching a release. It stays available for 14 days.
+
+## Make a release
+
+1. Set the version in the `project()` line of `CMakeLists.txt`.
+2. Rewrite `packaging/RELEASE_NOTES.md`. Its first line must name the version.
+3. Merge to `main`, then tag and push:
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+4. Download the `.dmg` from the draft release and try it.
+5. Publish the draft. BitSquash's **Check for Updates** finds the release only then.
+
+The update check and the downloads work for other people only while the
+repository is public. The GPL also asks you to offer the source code of each
+release to the people who get it.
+
+## One-time setup
+
+Add these under Settings > Secrets and variables > Actions. They are the same
+values as in the Project Notes repository, but GitHub cannot show or copy
+existing secrets, so enter them again.
+
+| Secret | Contents |
+| --- | --- |
+| `APPLE_DEVELOPER_ID_P12` | Base64 of one `.p12` with **Developer ID Application** and **Developer ID Installer**, each with its private key |
+| `APPLE_DEVELOPER_ID_P12_PASSWORD` | Its export password |
+| `ASC_API_KEY_ID` | App Store Connect API key ID, used only to notarize |
+| `ASC_API_ISSUER_ID` | Its issuer ID |
+| `ASC_API_KEY_P8` | The text of `AuthKey_<KEYID>.p8` |
+
+To make the `.p12`, select both certificates in Keychain Access, choose File >
+Export Items, and set a password. Then set the secrets without showing them:
+
+```bash
+base64 -i Certificates.p12 | gh secret set APPLE_DEVELOPER_ID_P12
+gh secret set APPLE_DEVELOPER_ID_P12_PASSWORD
+gh secret set ASC_API_KEY_ID
+gh secret set ASC_API_ISSUER_ID
+gh secret set ASC_API_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+```
+
+## Build the installer on your Mac
+
+```bash
+packaging/macos/build_installer.sh --all          # signed and notarized
+packaging/macos/build_installer.sh --sign --dmg   # signed, not sent to Apple
+```
+
+The results are in `build/installer/output`. You need Ninja and a Qt 6.11.1 kit
+in `~/Qt` with **Qt WebEngine** and **Qt PDF**, which the Qt Maintenance Tool
+lists under Extensions. Homebrew's Qt does not work here because it supports
+only one processor type. Notarizing uses the keychain profile
+`ProjectNotes-Notarize`. Set `NOTARIZE_KEYCHAIN_PROFILE` to use another one.

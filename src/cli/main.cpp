@@ -641,7 +641,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (args.command == "version") {
-        std::cout << "bitsquash 0.1.0\n";
+        std::cout << "bitsquash " BITSQUASH_VERSION "\n";
         return 0;
     }
     if (args.passwordStdin) {

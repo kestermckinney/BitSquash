@@ -1,7 +1,10 @@
 # AGENTS.md
 
 ## What this repo is
-- **Design-stage only**: no source code, build system, CI, or tests are checked in yet. Do not invent build/test/lint commands.
+- The macOS app, its command-line tool, extensions and tests are implemented.
+- Build and test: `cmake --preset debug`, `cmake --build build/debug`, `ctest --test-dir build/debug`.
+- Installer and releases: `packaging/RELEASING.md`. BitSquash is a direct download only, never an app store build.
+- License: GPL-3.0-or-later (`LICENSE`). List new bundled software in `THIRD_PARTY_NOTICES.md`.
 - Product: **BitSquash** — a cross-platform desktop ZIP/archive manager (planned: Qt 6 Widgets + C++20, `libzip` primary; see `Architecture_Design.md`).
 
 ## Key files (read these first)

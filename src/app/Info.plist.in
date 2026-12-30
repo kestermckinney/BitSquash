@@ -24,6 +24,8 @@
     <string>${MACOSX_BUNDLE_COPYRIGHT}</string>
     <key>NSAppleScriptEnabled</key><true/>
     <key>OSAScriptingDefinition</key><string>BitSquash.sdef</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${BITSQUASH_MIN_MACOS}</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>CFBundleDocumentTypes</key>

@@ -63,7 +63,7 @@ int main(int argc, char* argv[]) {
     Application app(argc, argv);
     app.setOrganizationName(QStringLiteral("BitSquash"));
     app.setApplicationName(QStringLiteral("BitSquash"));
-    app.setApplicationVersion(QStringLiteral("0.1.0"));
+    app.setApplicationVersion(QStringLiteral(BITSQUASH_VERSION));
     app.setQuitOnLastWindowClosed(bs::preference("prefs-general", "quit-when-the-last-window-closes", false).toBool());
     bs::registerScripts();
     bs::publishPresets();

@@ -10,6 +10,12 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
+# Release builds set CMAKE_OSX_DEPLOYMENT_TARGET. See packaging/macos/build_installer.sh.
+set(BITSQUASH_MIN_MACOS "13.0")
+if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(BITSQUASH_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
+
 if(NOT APPLE)
     message(WARNING "BitSquash is currently developed for macOS first; other platforms are untested.")
 endif()
@@ -111,6 +117,7 @@ add_executable(BitSquash MACOSX_BUNDLE
     src/app/main.cpp
 )
 target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-engine Qt6::Widgets)
+target_compile_definitions(BitSquash PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 qt_add_resources(BitSquash bitsquash_assets
     PREFIX "/bitsquash"
     FILES bitsquash-mockup.html assets/BitSquash.png
@@ -135,6 +142,7 @@ set_target_properties(BitSquash PROPERTIES
 add_executable(bitsquash-cli src/cli/main.cpp)
 set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash")
 target_link_libraries(bitsquash-cli PRIVATE bitsquash-core Qt6::Core)
+target_compile_definitions(bitsquash-cli PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 if(APPLE)
     add_dependencies(BitSquash bitsquash-cli)
     add_custom_command(TARGET BitSquash POST_BUILD
@@ -160,9 +168,22 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:bitsquash-preview>
             $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash-preview
         COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
+            $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash
+        COMMAND /usr/bin/codesign --force --sign "${BITSQUASH_CODESIGN_IDENTITY}"
             $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Helpers/bitsquash-preview
         DEPENDS BitSquash bitsquash-preview ${bitsquash_extensions}
     )
+    set(licenses "$<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Resources/Licenses")
+    set(license_files LICENSE BitSquash.txt THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md
+        third_party/libzip/LICENSE libzip.txt third_party/libarchive/COPYING libarchive.txt
+        third_party/brotli/LICENSE Brotli.txt third_party/xz/COPYING XZ.txt third_party/zstd/LICENSE Zstandard.txt)
+    add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${licenses}")
+    while(license_files)
+        list(POP_FRONT license_files source target)
+        add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/${source}" "${licenses}/${target}")
+    endwhile()
     foreach(extension IN LISTS bitsquash_extensions)
         add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:${extension}>
@@ -190,7 +211,7 @@ if(APPLE)
         if(EXISTS "${sevenzip_location}/License.txt")
             add_custom_command(TARGET bitsquash-app-extensions POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sevenzip_location}/License.txt"
-                    $<TARGET_BUNDLE_CONTENT_DIR:BitSquash>/Resources/7-Zip-License.txt
+                    "${licenses}/7-Zip.txt"
             )
         endif()
         add_custom_command(TARGET bitsquash-cli POST_BUILD
