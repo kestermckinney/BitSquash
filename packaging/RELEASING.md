@@ -30,6 +30,19 @@ The update check and the downloads work for other people only while the
 repository is public. The GPL also asks you to offer the source code of each
 release to the people who get it.
 
+## Help
+
+BitSquash Help is `help/index.html`. Its pictures come from the real windows. If a
+pictured window changed, make them again and look at them before you commit:
+
+```bash
+cmake --build build/debug --target help-pictures
+```
+
+This needs a Retina display and Qt 6.8 or later. Windows open and close by
+themselves for about 20 seconds. To add a topic, add an `<article>` to the page.
+If the app opens the topic itself, also add it to `src/ui/HelpWindow.h`.
+
 ## One-time setup
 
 Add these under Settings > Secrets and variables > Actions. They are the same

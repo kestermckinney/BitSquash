@@ -1,5 +1,6 @@
 #include "SaveDialog.h"
 
+#include "HelpWindow.h"
 #include "Preferences.h"
 #include "PasswordSuggestion.h"
 #include "core/ArchiveAccess.h"
@@ -66,6 +67,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     scroll->setWidget(content);
     layout->addWidget(scroll);
     auto* form = new QFormLayout(content);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow); // macOS keeps text fields short
     const auto sourceFolder = QFileInfo(inputs.constFirst()).absolutePath();
     const auto sourceName = !archiveName.isEmpty() ? archiveName : inputs.size() == 1
         ? suggestedArchiveName(inputs.constFirst()) : QDialog::tr("Archive");
@@ -106,6 +108,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     auto* split = new QSpinBox(&dialog);
     split->setRange(0, 1000000);
     split->setSpecialValueText(QDialog::tr("Single file"));
+    split->setMinimumWidth(split->fontMetrics().horizontalAdvance(split->specialValueText()) + 48);
     auto* unit = new QComboBox(&dialog);
     unit->addItems({"KiB", "MiB", "GiB"});
     unit->setCurrentIndex(1);
@@ -273,6 +276,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     updateFormat(format->currentIndex());
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    addHelpButton(buttons, HelpTopic::CreateArchive);
     auto* store = buttons->addButton(QDialog::tr("Save Preset…"), QDialogButtonBox::ActionRole);
     QObject::connect(store, &QPushButton::clicked, &dialog, [&] {
         bool accepted = false;

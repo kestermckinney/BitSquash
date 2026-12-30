@@ -5,6 +5,7 @@
 #include "ArchiveScreen.h"
 #include "ArchiveFilters.h"
 #include "HelpLine.h"
+#include "HelpWindow.h"
 #include "ChecksumsDialog.h"
 #include "OperationsQueue.h"
 #include "Slideshow.h"
@@ -229,7 +230,10 @@ void MainWindow::buildMenus(QMenu* file, QMenu* view) {
     add(window, tr("Next Pane"), "next-pane", QKeySequence("Ctrl+Tab"));
     add(window, tr("Previous Pane"), "previous-pane", QKeySequence("Ctrl+Shift+Tab"));
     auto* help = menuBar()->addMenu(tr("&Help"));
-    add(help, tr("Screen Gallery"), "gallery");
+    add(help, tr("BitSquash Help"), "help", QKeySequence::HelpContents);
+#ifndef NDEBUG
+    add(help, tr("Screen Gallery"), "gallery"); // The design guide, for people who work on BitSquash
+#endif
     add(help, tr("Welcome…"), "welcome");
     add(help, tr("Default Archive Types…"), "archive-types");
     add(help, tr("Install Command-Line Tool…"), "install-cli");
@@ -484,6 +488,7 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         for (const auto& item : filters) filter->addItem(item.name);
         form->addRow(tr("Leave out"), filter);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        addHelpButton(buttons, HelpTopic::ChangeArchive);
         auto* add = buttons->button(QDialogButtonBox::Ok);
         const auto updateAdd = [inputs, add] {
             add->setEnabled(inputs->count() > 0);
@@ -1192,6 +1197,7 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
     if (action == "menu-bar-setting") { updateMenuBarIcon(); return; }
     if (action == "lock-vault") { vault_.lock(); return; }
     if (action == "extensions") { openExtensionSettings(); return; }
+    if (action == "help") { showHelp(this); return; }
     if (action == "filters") { manageArchiveFilters(this); return; }
     if (action == "vault") { showVault(); return; }
     if (action == "change-vault-password") { changeVaultPassword(); return; }

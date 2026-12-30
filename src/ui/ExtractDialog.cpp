@@ -1,5 +1,6 @@
 #include "ExtractDialog.h"
 
+#include "HelpWindow.h"
 #include "Preferences.h"
 #include "ArchiveFilters.h"
 #include "core/ArchiveNames.h"
@@ -195,8 +196,10 @@ bool reviewConflicts(QWidget* parent, const QList<Conflict>& conflicts, ExtractO
         overrides.append(choice);
         update();
     }
+    table->resizeColumnsToContents(); // Dates and choices must be readable. The file name takes the rest.
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(QDialog::tr("Extract"));
+    addHelpButton(buttons, HelpTopic::ExtractFiles);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addRow(buttons);
@@ -219,6 +222,7 @@ std::optional<ExtractionRequest> chooseExtraction(
     dialog.setWindowTitle(QDialog::tr("Extract Archive"));
     dialog.resize(550, 340);
     auto* form = new QFormLayout(&dialog);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     auto* choosePreset = new QComboBox(&dialog);
     choosePreset->addItem(QDialog::tr("Custom"));
     const auto available = presets("extract");
@@ -321,6 +325,7 @@ std::optional<ExtractionRequest> chooseExtraction(
     });
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    addHelpButton(buttons, HelpTopic::ExtractFiles);
     auto* store = buttons->addButton(QDialog::tr("Save Preset…"), QDialogButtonBox::ActionRole);
     buttons->button(QDialogButtonBox::Ok)->setText(QDialog::tr("Extract"));
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

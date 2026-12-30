@@ -17,6 +17,7 @@
 #include "ui/ArchiveFilters.h"
 #include "ui/ChecksumsDialog.h"
 #include "ui/HelpLine.h"
+#include "ui/HelpWindow.h"
 #include "ui/ArchiveScreen.h"
 #include "ui/MainWindow.h"
 #include "ui/OperationsQueue.h"
@@ -27,6 +28,11 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QRegularExpression>
+#include <QSet>
+#include <QSpinBox>
 #include <QEventLoop>
 #include <QTimer>
 #include <QPointer>
@@ -127,6 +133,9 @@ private slots:
     void everySettingsButtonHasHelp();
     void everyDialogButtonHasHelp();
     void helpKeepsOtherMessages();
+    void saveFieldsShowTheirText();
+    void helpPageIsComplete();
+    void helpButtonOpensItsTopic();
     void scrollsAndSearchesLargeListings();
     void benchmarkArchive();
 };
@@ -1678,6 +1687,81 @@ void UiTests::helpKeepsOtherMessages() {
     busy = false;
     help.show({});
     QCOMPARE(bar.currentMessage(), QString());
+}
+
+void UiTests::saveFieldsShowTheirText() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("a.txt"), "a"));
+    bool checked = false;
+    QTimer::singleShot(0, this, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const QString password = "amber-lantern-orchard-river-4f9c21a07b";
+        for (const auto* field : dialog->findChildren<QLineEdit*>()) {
+            if (field->echoMode() != QLineEdit::Password) continue;
+            if (field->width() > field->fontMetrics().horizontalAdvance(password) + 12) checked = true;
+        }
+        const auto* split = dialog->findChild<QSpinBox*>();
+        checked = checked && split->width() >= split->fontMetrics().horizontalAdvance(split->specialValueText()) + 40;
+        dialog->reject();
+    });
+    bs::chooseSave(nullptr, {temp.filePath("a.txt")}, true, true, {});
+    QVERIFY(checked);
+}
+
+void UiTests::helpPageIsComplete() {
+    QFile file(":/bitsquash/help/index.html");
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto page = QString::fromUtf8(file.readAll());
+    const auto all = [&page](const QString& pattern) {
+        QStringList values;
+        auto matches = QRegularExpression(pattern).globalMatch(page);
+        while (matches.hasNext()) values << matches.next().captured(1);
+        return values;
+    };
+    const auto ids = all("<article id=\"([^\"]+)\"");
+    QCOMPARE(QSet<QString>(ids.begin(), ids.end()).size(), ids.size());
+    for (const auto topic : bs::helpTopics) QVERIFY2(ids.contains(bs::helpTopicId(topic)), qPrintable(bs::helpTopicId(topic)));
+    const auto links = all("href=\"([^\"]+)\"");
+    QVERIFY(!links.isEmpty());
+    for (const auto& link : links) QVERIFY2(link.startsWith('#') && ids.contains(link.mid(1)), qPrintable(link));
+    const auto shots = all("data-shot=\"([^\"]+)\"");
+    QVERIFY(!shots.isEmpty());
+    for (const auto& shot : shots) {
+        for (const auto* mode : {"light", "dark"}) {
+            const auto name = QStringLiteral(":/bitsquash/help/images/%1-%2.png").arg(shot, mode);
+            QVERIFY2(QFile::exists(name), qPrintable(name));
+        }
+    }
+    QCOMPARE(QDir(":/bitsquash/help/images").entryList(QDir::Files).size(), 2 * shots.size());
+}
+
+void UiTests::helpButtonOpensItsTopic() {
+    QDialog dialog;
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    bs::addHelpButton(buttons, bs::HelpTopic::ExtractFiles);
+    buttons->button(QDialogButtonBox::Help)->click();
+    auto* window = dialog.findChild<QDialog*>("bitSquashHelp");
+    QVERIFY(window); // A child of the dialog, so that a modal dialog does not block it
+    auto* view = window->findChild<QWebEngineView*>();
+    const QString title = "document.querySelector('article:not([hidden]) h1')?.textContent";
+    QTRY_COMPARE(browserValue(view, title).toString(), "Extract files");
+    QTRY_VERIFY(browserValue(view, "document.fonts.check('700 20px Gabarito') && "
+        "[...document.querySelectorAll('article:not([hidden]) img')].every(i => i.naturalWidth > 0)").toBool());
+
+    // The same window shows the next topic.
+    bs::showHelp(&dialog, bs::HelpTopic::Passwords);
+    QCOMPARE(dialog.findChildren<QDialog*>("bitSquashHelp").size(), 1);
+    QTRY_COMPARE(browserValue(view, title).toString(), "Use passwords");
+
+    const QString topics = "[...document.querySelectorAll('#rail a')].map(a => a.hash).join()";
+    const auto search = [&](const QString& words) {
+        browserValue(view, QStringLiteral("(() => { const s = document.querySelector('#search'); s.value = '%1'; "
+                                          "s.dispatchEvent(new Event('input')); return 1; })()").arg(words));
+        return browserValue(view, topics).toString();
+    };
+    QCOMPARE(search("garbled NAMES"), "#extract-files");
+    QCOMPARE(search("xyzzy"), QString());
 }
 
 void UiTests::scrollsAndSearchesLargeListings() {

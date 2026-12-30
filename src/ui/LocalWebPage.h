@@ -1,0 +1,31 @@
+#pragma once
+
+#include <QWebEnginePage>
+#include <QWebEngineSettings>
+#include <QWebEngineUrlRequestInterceptor>
+
+namespace bs {
+
+// A page from the app's own resources. It never reaches the network or other files.
+class LocalWebPage : public QWebEnginePage {
+public:
+    explicit LocalWebPage(QObject* parent) : QWebEnginePage(parent) {
+        settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
+        settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
+        settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
+        setUrlRequestInterceptor(new LocalResources(this));
+    }
+
+private:
+    class LocalResources final : public QWebEngineUrlRequestInterceptor {
+    public:
+        using QWebEngineUrlRequestInterceptor::QWebEngineUrlRequestInterceptor;
+
+        void interceptRequest(QWebEngineUrlRequestInfo& request) override {
+            const auto scheme = request.requestUrl().scheme();
+            if (scheme != "qrc" && scheme != "data" && scheme != "about" && scheme != "blob") request.block(true);
+        }
+    };
+};
+
+} // namespace bs

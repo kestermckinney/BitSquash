@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "core/EditableArchive.h"
 
+#include "HelpWindow.h"
 #include "Preferences.h"
 #include "PasswordSuggestion.h"
 
@@ -35,6 +36,7 @@ std::optional<QString> promptForVaultPassword(QWidget* parent, const QString& ti
     QDialog dialog(parent);
     dialog.setWindowTitle(title);
     auto* layout = new QFormLayout(&dialog);
+    layout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     auto* lock = new QLabel(&dialog);
     const QSize size(44, 44);
     const auto scale = dialog.devicePixelRatioF();
@@ -63,6 +65,7 @@ std::optional<QString> promptForVaultPassword(QWidget* parent, const QString& ti
     password->setEchoMode(QLineEdit::Password);
     layout->addRow(label, password);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    addHelpButton(buttons, HelpTopic::Passwords);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addRow(buttons);
@@ -144,6 +147,7 @@ void MainWindow::showVault() {
     archives->addItems(vault_.archives());
     layout->addWidget(archives);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    addHelpButton(buttons, HelpTopic::Passwords);
     auto* lock = buttons->addButton(tr("Lock Vault"), QDialogButtonBox::ActionRole);
     auto* change = buttons->addButton(tr("Master Password…"), QDialogButtonBox::ActionRole);
     connect(change, &QPushButton::clicked, &dialog, [&] { changeVaultPassword(); });
@@ -305,6 +309,7 @@ bool MainWindow::askPassword(std::string& password, bool* remember, bool trySave
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Archive Password"));
     auto* layout = new QFormLayout(&dialog);
+    layout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     auto* field = new QLineEdit(&dialog);
     field->setEchoMode(QLineEdit::Password);
     layout->addRow(tr("Password"), field);
@@ -327,6 +332,7 @@ bool MainWindow::askPassword(std::string& password, bool* remember, bool trySave
     save->setChecked(preference("prefs-passwords", "save-every-password-i-type", false).toBool());
     if (remember && policy != 2) layout->addRow(save);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    addHelpButton(buttons, HelpTopic::Passwords);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addRow(buttons);

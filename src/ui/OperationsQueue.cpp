@@ -1,10 +1,12 @@
 #include "OperationsQueue.h"
+#include "HelpWindow.h"
 
 #include "Preferences.h"
 #include "core/ArchiveJob.h"
 #include "core/ArchiveAccess.h"
 #include "platform/DesktopServices.h"
 
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDropEvent>
 #include <QElapsedTimer>
@@ -181,6 +183,9 @@ OperationsQueue::OperationsQueue(QWidget* parent, std::function<void(const QStri
         if (job) QMessageBox::warning(this, tr("Job Failed"), job->message);
     });
     buttons->addStretch();
+    auto* help = new QDialogButtonBox(this);
+    addHelpButton(help, HelpTopic::Queue);
+    buttons->addWidget(help);
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { updateButtons(); });
     auto* badgeTimer = new QTimer(this);
     badgeTimer->setInterval(2500);
