@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -776,6 +777,18 @@ void EngineTests::tarHardLinks() {
     QVERIFY(!fs::exists(root / "outside" / "copy"));
 }
 
+// True when macOS still holds a disk image from the folder.
+bool holdsDiskImage(const QTemporaryDir& folder) {
+#ifdef Q_OS_MACOS
+    QProcess tool;
+    tool.start("/usr/bin/hdiutil", {"info"});
+    tool.waitForFinished();
+    return tool.readAll().contains(QFileInfo(folder.path()).fileName().toUtf8());
+#else
+    return folder.path().isEmpty();
+#endif
+}
+
 void EngineTests::cancelAndProgress_data() {
     linksAndPermissionsRoundTrip_data();
 }
@@ -832,6 +845,7 @@ void EngineTests::cancelAndProgress() {
     }
     checks = 0;
     QVERIFY(!opened.value().test("", {}, [&checks] { return ++checks > 1; }));
+    if (ArchiveFormat(format) == ArchiveFormat::Dmg) QVERIFY(!holdsDiskImage(tmp));
 }
 
 void EngineTests::testsDiskImages() {
@@ -855,6 +869,7 @@ void EngineTests::testsDiskImages() {
     for (int offset = 0; offset < 200; ++offset) bytes[bytes.size() / 2 + offset] ^= 0x55;
     writeFile(image, bytes);
     QVERIFY(!opened.value().test(""));
+    QVERIFY(!holdsDiskImage(tmp));
 }
 
 void EngineTests::extractsIsoTwice() {

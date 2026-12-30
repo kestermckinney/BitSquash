@@ -29,6 +29,9 @@
 #include <sys/mount.h>
 #include <sys/wait.h>
 #include <crt_externs.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <climits>
+#include <cstdio>
 #include <cerrno>
 #endif
 
@@ -293,7 +296,9 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
 }
 
 #ifdef __APPLE__
-bool diskImageCommand(std::vector<std::string> arguments, const std::function<bool()>& shouldCancel = {}) {
+// Errors go to a file when the caller wants to know the reason of a failure.
+bool diskImageCommand(std::vector<std::string> arguments, const std::function<bool()>& shouldCancel = {},
+                      const std::string& errorFile = "/dev/null") {
     std::vector<char*> argv;
     for (auto& argument : arguments) argv.push_back(argument.data());
     argv.push_back(nullptr);
@@ -302,7 +307,7 @@ bool diskImageCommand(std::vector<std::string> arguments, const std::function<bo
     if (posix_spawn_file_actions_init(&actions) != 0) return false;
     const auto input = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     const auto output = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
-    const auto errors = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    const auto errors = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, errorFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     pid_t child;
     const auto launched = input == 0 && output == 0 && errors == 0 &&
         posix_spawn(&child, argv.front(), &actions, nullptr, argv.data(), *_NSGetEnviron()) == 0;
@@ -327,6 +332,54 @@ bool diskImageCommand(std::vector<std::string> arguments, const std::function<bo
     return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+// hdiutil can leave an image attached without a volume when a mount fails or when it is stopped.
+// Such an image blocks the next attempt and stays until a restart. Mounted images are left alone.
+void detachUnmounted(const fs::path& source) {
+    std::string listing;
+    if (auto* pipe = popen("/usr/bin/hdiutil info -plist 2>/dev/null", "r")) {
+        std::array<char, 16384> buffer;
+        while (const auto count = fread(buffer.data(), 1, buffer.size(), pipe)) listing.append(buffer.data(), count);
+        pclose(pipe);
+    }
+    const auto data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(listing.data()), static_cast<CFIndex>(listing.size()));
+    const auto root = CFPropertyListCreateWithData(nullptr, data, kCFPropertyListImmutable, nullptr, nullptr);
+    CFRelease(data);
+    if (!root) return;
+    const auto field = [](CFTypeRef owner, CFStringRef key, CFTypeID type) -> CFTypeRef {
+        if (!owner || CFGetTypeID(owner) != CFDictionaryGetTypeID()) return nullptr;
+        const auto value = CFDictionaryGetValue(static_cast<CFDictionaryRef>(owner), key);
+        return value && CFGetTypeID(value) == type ? value : nullptr;
+    };
+    const auto text = [&field](CFTypeRef owner, CFStringRef key) {
+        std::array<char, PATH_MAX> buffer{};
+        const auto value = static_cast<CFStringRef>(field(owner, key, CFStringGetTypeID()));
+        if (value) CFStringGetFileSystemRepresentation(value, buffer.data(), buffer.size());
+        return std::string(buffer.data());
+    };
+    std::error_code error;
+    const auto wanted = fs::weakly_canonical(source, error);
+    std::vector<std::string> devices;
+    const auto images = static_cast<CFArrayRef>(field(root, CFSTR("images"), CFArrayGetTypeID()));
+    for (CFIndex index = 0; images && index < CFArrayGetCount(images); ++index) {
+        const auto image = CFArrayGetValueAtIndex(images, index);
+        if (fs::weakly_canonical(text(image, CFSTR("image-path")), error) != wanted) continue;
+        const auto parts = static_cast<CFArrayRef>(field(image, CFSTR("system-entities"), CFArrayGetTypeID()));
+        bool mounted = false;
+        std::set<std::string> disks; // The same image can be attached more than once.
+        for (CFIndex part = 0; parts && part < CFArrayGetCount(parts); ++part) {
+            const auto entity = CFArrayGetValueAtIndex(parts, part);
+            mounted |= !text(entity, CFSTR("mount-point")).empty();
+            // "/dev/disk4s1" is a part of "/dev/disk4".
+            const std::string prefix = "/dev/disk";
+            const auto name = text(entity, CFSTR("dev-entry"));
+            if (name.starts_with(prefix)) disks.insert(name.substr(0, name.find_first_not_of("0123456789", prefix.size())));
+        }
+        if (!mounted) devices.insert(devices.end(), disks.begin(), disks.end());
+    }
+    CFRelease(root);
+    for (const auto& device : devices) diskImageCommand({"/usr/bin/hdiutil", "detach", "-force", device});
+}
+
 class MountedImage {
 public:
     static Result<std::unique_ptr<MountedImage>> open(const std::string& source) {
@@ -337,16 +390,33 @@ public:
         auto mount = std::unique_ptr<MountedImage>(new MountedImage(std::move(folder.value()), std::move(lock)));
         const std::vector<std::string> attach{"/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse",
             "-noautoopen", "-mount", "required", "-mountpoint", mount->root().string(), fs::absolute(source).string()};
-        auto attached = diskImageCommand(attach);
-        if (!attached) {
-            // macOS can refuse a valid image for a moment while it is busy with others.
+        auto reasons = TemporaryFolder::create(fs::temp_directory_path());
+        if (!reasons) return reasons.error();
+        const auto reasonFile = (reasons.value()->path / "hdiutil.txt").string();
+        auto attached = diskImageCommand(attach, {}, reasonFile);
+        const auto failure = [&reasonFile] {
+            std::ifstream input(reasonFile);
+            std::string reason;
+            // hdiutil can print warnings before the reason.
+            for (std::string line; std::getline(input, line);) if (!line.empty()) reason = line;
+            return reason;
+        };
+        // macOS can hold a valid image for a few seconds after another job used it.
+        // Other failures, such as damage, get one more try.
+        for (int retry = 0; !attached && retry < 10; ++retry) {
+            if (retry > 0 && failure().find("temporarily unavailable") == std::string::npos) break;
+            detachUnmounted(source);
             std::this_thread::sleep_for(std::chrono::seconds(1));
-            attached = diskImageCommand(attach);
+            attached = diskImageCommand(attach, {}, reasonFile);
         }
         struct statfs filesystem {};
         mount->mounted_ = statfs(mount->root().c_str(), &filesystem) == 0 &&
             mount->root() == fs::path(filesystem.f_mntonname);
-        if (!attached || !mount->mounted_) return Error{1, "Cannot mount disk image for browsing"};
+        if (!mount->mounted_) detachUnmounted(source);
+        if (!attached || !mount->mounted_) {
+            const auto reason = failure();
+            return Error{1, "macOS could not open the disk image" + (reason.empty() ? std::string() : ": " + reason)};
+        }
         return mount;
     }
 
@@ -520,11 +590,12 @@ std::uint64_t inputBytes(const std::vector<fs::path>& inputs) {
 #ifdef __APPLE__
 Status testDiskImage(const std::string& source, const ProgressCallback& progress,
                      const std::function<bool()>& shouldCancel) try {
-    if (!diskImageCommand({"/usr/bin/hdiutil", "imageinfo", source}, shouldCancel)) {
-        return Status::failure(1, shouldCancel && shouldCancel() ? "Archive test cancelled" : "The disk image is damaged");
-    }
+    // This only reads the header. Stopping it halfway would leave the image attached.
+    const bool readable = diskImageCommand({"/usr/bin/hdiutil", "imageinfo", source});
+    if (shouldCancel && shouldCancel()) return Status::failure(1, "Archive test cancelled");
+    if (!readable) return Status::failure(1, "The disk image is damaged");
     auto mount = MountedImage::open(source);
-    if (!mount) return Status::failure(1, "The disk image is damaged or cannot be mounted");
+    if (!mount) return Status::failure(1, mount.error().message);
     const auto& root = mount.value()->root();
     std::uint64_t total = 0;
     std::uint64_t done = 0;
@@ -619,9 +690,12 @@ Status writeDiskImage(const fs::path& output, const std::vector<fs::path>& input
     const auto image = stage / "Disk Image.dmg";
     if (!diskImageCommand({"/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO", "-srcfolder", contents.string(),
                            "-volname", output.stem().string(), "-ov", image.string()}, options.shouldCancel)) {
+        detachUnmounted(image);
         return Status::failure(1, options.shouldCancel && options.shouldCancel() ? "Archive creation cancelled"
                                                                                 : "hdiutil could not create the disk image");
     }
+    // hdiutil sometimes leaves the new image attached. After the rename it could not be opened.
+    detachUnmounted(image);
     fs::rename(image, output);
     return Status::ok();
 #else

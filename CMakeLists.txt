@@ -36,6 +36,9 @@ add_library(bitsquash-engine STATIC
 )
 target_include_directories(bitsquash-engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bitsquash-engine PUBLIC libzip::zip PRIVATE archive_static brotlidec brotlienc)
+if(APPLE)
+    target_link_libraries(bitsquash-engine PRIVATE "-framework CoreFoundation")
+endif()
 
 # ---------------------------------------------------------------------------
 # Core services (Qt Core only): settings, background jobs.
