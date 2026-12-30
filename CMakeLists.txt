@@ -79,6 +79,7 @@ add_library(bitsquash-ui STATIC
     src/ui/Favorites.cpp
     src/ui/FileRules.cpp
     src/ui/HelpLine.cpp
+    src/ui/HelpWindow.cpp
     src/ui/OperationsQueue.cpp
     src/ui/SaveDialog.cpp
     src/ui/Slideshow.cpp
@@ -110,6 +111,10 @@ endif()
 target_include_directories(bitsquash-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bitsquash-ui PUBLIC bitsquash-core Qt6::Widgets Qt6::WebEngineWidgets Qt6::WebChannel Qt6::Pdf Qt6::Network)
 
+# The help page and its pictures, for the app and its tests.
+file(GLOB help_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
+    help/index.html help/Gabarito.woff2 help/images/*.png)
+
 # ---------------------------------------------------------------------------
 # GUI application (BitSquash.app on macOS).
 # ---------------------------------------------------------------------------
@@ -120,7 +125,7 @@ target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-en
 target_compile_definitions(BitSquash PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
 qt_add_resources(BitSquash bitsquash_assets
     PREFIX "/bitsquash"
-    FILES bitsquash-mockup.html assets/BitSquash.png
+    FILES bitsquash-mockup.html assets/BitSquash.png ${help_files}
 )
 if(APPLE)
     target_sources(BitSquash PRIVATE assets/BitSquash.icns src/app/BitSquash.sdef)
@@ -267,7 +272,23 @@ if(APPLE)
 endif()
 qt_add_resources(bitsquash-ui-tests bitsquash_test_assets
     PREFIX "/bitsquash"
-    FILES bitsquash-mockup.html
+    FILES bitsquash-mockup.html ${help_files}
 )
 add_test(NAME ui-tests COMMAND bitsquash-ui-tests)
 set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")
+
+# ---------------------------------------------------------------------------
+# Makes the pictures in help/images from the real windows. Run it by hand:
+# cmake --build build/debug --target help-pictures
+# ---------------------------------------------------------------------------
+if(APPLE AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    add_executable(bitsquash-help-pictures EXCLUDE_FROM_ALL tools/help_pictures.cpp tools/help_quick_look.mm extensions/macos/Preset.mm)
+    target_compile_options(bitsquash-help-pictures PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    target_compile_definitions(bitsquash-help-pictures PRIVATE BITSQUASH_SETTINGS_DOMAIN="org.bitsquash.HelpPictures")
+    target_link_libraries(bitsquash-help-pictures PRIVATE bitsquash-ui
+        "-framework AppKit" "-framework QuickLookUI" "-framework UniformTypeIdentifiers")
+    qt_add_resources(bitsquash-help-pictures bitsquash_help_picture_assets PREFIX "/bitsquash" FILES bitsquash-mockup.html)
+    add_custom_target(help-pictures
+        COMMAND bitsquash-help-pictures "${CMAKE_CURRENT_SOURCE_DIR}/help/images"
+        USES_TERMINAL)
+endif()

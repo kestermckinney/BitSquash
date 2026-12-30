@@ -1,4 +1,5 @@
 #include "ArchiveFilters.h"
+#include "HelpWindow.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -93,6 +94,7 @@ public:
         connect(removeEmpty_, &QCheckBox::toggled, this, [this] { updateSummary(); });
         layout->addWidget(summary_);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+        addHelpButton(buttons, HelpTopic::ChangeArchive);
         auto* save = buttons->addButton(tr("Save Filter"), QDialogButtonBox::ActionRole);
         if (entries_.empty()) {
             auto* duplicate = buttons->addButton(tr("Duplicate"), QDialogButtonBox::ActionRole);

@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<!--
+BitSquash Help. Each <article> is one topic, and its id is the address of the topic: #create-archive.
+The list of topics, the search and the window frames around pictures are made by the script below.
+data-shot names two pictures in images/, for light and dark mode. The bitsquash-help-pictures tool
+makes them from the real windows; see "Help" in packaging/RELEASING.md.
+Topics that the app opens itself are listed in src/ui/HelpWindow.h.
+-->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BitSquash Help</title>
+<style>
+@font-face{font-family:Gabarito;font-weight:400 900;src:url(Gabarito.woff2) format("woff2")}
+:root{color-scheme:light dark;--pg:light-dark(#fff,#1b1a18);--ink:light-dark(#1d1d1f,#f1f0ee);--mut:light-dark(#5c5c62,#b0afb4);--line:light-dark(#dcdce0,#434347);--win:light-dark(#fff,#262629);--alt:light-dark(#f4f4f6,#2e2e32);--cl:light-dark(#c4c4ca,#5a5a60);--link:light-dark(#0a55c4,#83b6ff);--sq:#f49b2c;--sqi:#2b1703;--leaf:#1d4a35}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--pg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",Roboto,sans-serif}
+h1,h2,h3,.logo{font-family:Gabarito,sans-serif;line-height:1.15;margin:0}
+a{color:var(--link)}
+:focus-visible{outline:3px solid light-dark(#2f6fd6,#8dbbff);outline-offset:2px}
+[hidden]{display:none!important}
+.top{background:var(--sq);color:var(--sqi);display:flex;align-items:center;gap:16px;padding:10px 20px;position:sticky;top:0;z-index:2}
+.logo{font-size:24px;font-weight:700;display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;white-space:nowrap}
+#search{margin-left:auto;flex:0 1 280px;font:inherit;font-size:15px;min-height:36px;padding:4px 12px;border:1px solid var(--sqi);border-radius:9px;background:#fff;color:#1d1d1f;color-scheme:light}
+#search::placeholder{color:#5c5c62}
+.lay{display:grid;grid-template-columns:236px minmax(0,1fr)}
+.rail{padding:14px 10px 40px;border-right:1px solid var(--line);height:calc(100vh - 58px);overflow:auto;position:sticky;top:58px}
+.rail h2{font-size:15px;margin:18px 10px 4px}
+.rail a{display:block;padding:6px 10px;border-radius:7px;color:inherit;text-decoration:none;font-size:14px}
+.rail a:hover{background:var(--alt)}.rail a[aria-current]{background:var(--sq);color:var(--sqi);font-weight:600}
+.rail p{margin:12px 10px;color:var(--mut);font-size:14px}
+article{scroll-margin-top:58px}
+.hd{padding:24px 28px 18px}.hd h1{font-size:34px}.hd p{margin:6px 0 0;color:var(--mut);max-width:65ch}
+.desk{background:var(--leaf) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 700' preserveAspectRatio='xMidYMid slice'%3E%3Cpath fill='%23235b41' d='M0 420C260 300 420 520 700 400S1080 200 1200 280V700H0z'/%3E%3Cpath fill='%23f49b2c' d='M880 700c-60-150 30-230 120-250 60-14 60-90 110-150 30-36 90-30 90-30v430z'/%3E%3Cpath fill='%23e2811a' d='M1040 700c-30-120 40-200 100-230 40-20 40-90 60-130v360z'/%3E%3C/svg%3E") center/cover;padding:30px 28px 36px}
+.body{padding:22px 28px 48px;max-width:860px}
+.body h2{font-size:23px;margin:34px 0 10px}.body h2:first-child{margin-top:0}
+.body p{margin:0 0 12px;max-width:68ch}
+.body>ul{margin:0 0 12px;padding-left:22px;max-width:68ch}.body li{padding:2px 0}
+.steps{list-style:none;counter-reset:step;margin:0 0 14px;padding:0;max-width:72ch}
+.steps>li{counter-increment:step;position:relative;padding:3px 0 11px 42px}
+.steps>li::before{content:counter(step);position:absolute;left:0;top:2px;width:28px;height:28px;border-radius:50%;background:var(--sq);color:var(--sqi);display:grid;place-content:center;font:700 16px/1 Gabarito,sans-serif}
+dl{display:grid;grid-template-columns:minmax(140px,max-content) minmax(0,1fr);margin:0;border-top:1px solid var(--line)}
+dt,dd{margin:0;padding:9px 0;border-bottom:1px solid var(--line)}dt{font-weight:600;padding-right:20px;max-width:230px}
+.tip{background:var(--alt);border-radius:9px;padding:12px 16px;margin:16px 0;max-width:72ch}
+kbd{font:inherit;font-size:14px;border:1px solid var(--cl);border-radius:5px;padding:1px 6px;white-space:nowrap}
+.shot{margin:18px 0;width:fit-content;max-width:100%}
+.desk .shot{margin:0 auto}
+.win{background:var(--win);border-radius:12px;box-shadow:0 0 0 1px #0004,0 10px 30px #0004;overflow:hidden}
+.tb{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:13px;font-weight:700;border-bottom:1px solid var(--line)}
+.tb i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.tb i+i{background:#febc2e}.tb i+i+i{background:#28c840;margin-right:6px}
+.shot img{display:block;max-width:100%;height:auto}
+.menus{display:flex;gap:20px;flex-wrap:wrap;margin:16px 0}
+.menus h3{font-size:16px;margin-bottom:7px}
+.menu{list-style:none;margin:0;padding:6px;width:215px;background:var(--win);border-radius:9px;box-shadow:0 0 0 1px #0003,0 6px 18px #0003;font-size:14px}
+.menu li{padding:3px 10px;display:flex;justify-content:space-between}.menu .more::after{content:"›";color:var(--mut)}
+pre{background:#191b1f;color:#e6e8ea;border-radius:12px;padding:16px 18px;margin:12px 0 18px;font:13px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.desk pre{margin:0 auto;max-width:720px;box-shadow:0 0 0 1px #0004,0 10px 30px #0004}pre b{color:#ffc06b;font-weight:400}
+code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.cards a{background:var(--win);color:var(--ink);border-radius:12px;padding:18px;text-decoration:none;box-shadow:0 0 0 1px #0004,0 10px 30px #0004}
+.cards a:hover b{text-decoration:underline}.cards b{display:block;font:700 20px/1.2 Gabarito,sans-serif;margin-bottom:6px}.cards span{color:var(--mut);font-size:15px}
+.pn{display:flex;gap:8px;flex-wrap:wrap;margin-top:34px}.pn a{border:1px solid var(--cl);border-radius:9px;padding:9px 14px;text-decoration:none;color:inherit;font-size:14px}.pn a:hover{background:var(--alt)}
+@media(max-width:760px){.lay{display:block}.rail{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding-bottom:14px}.logo span{display:none}.hd,.desk,.body{padding-inline:18px}dl{display:block}dt{border:0;padding-bottom:0}dd{padding-top:2px}}
+@media print{.top,.rail,.pn{display:none}.lay{display:block}.desk{background:none;padding-block:0}.shot,.steps>li{break-inside:avoid}}
+</style></head><body>
+<header class="top"><a class="logo" href="#start"><svg width="36" height="36" viewBox="0 0 128 128" aria-hidden="true"><rect width="128" height="128" rx="28" fill="#1d4a35"/><g transform="translate(64 62) scale(.88)"><path fill="#f2a03a" d="M-9-38c-8 4-9 20-8 32C-19 4-32 12-32 32c0 18 14 28 32 28s32-10 32-28C32 12 19 4 17-6c1-12 0-28-8-32z"/><path fill="#fff" opacity=".28" d="M-9-30c-4 10-1 22-4 32-3 9-11 14-11 27 2-10 10-14 14-23 4-10 0-24 1-36z"/><path fill="#5d7a35" d="M-6-38c-1-8 1-12 6-16l6 3c-4 4-4 8-3 13z"/></g></svg><span>BitSquash Help</span></a>
+<input type="search" id="search" placeholder="Search help" aria-label="Search help"></header>
+<div class="lay"><nav class="rail" id="rail" aria-label="Topics"></nav><main id="main">
+
+<article id="start" data-group="Welcome" data-title="Start here">
+<div class="hd"><h1>What would you like to do?</h1><p>BitSquash packs files into archives such as ZIP and 7-Zip, and opens the archives that other people send you.</p></div>
+<div class="desk"><div class="cards">
+<a href="#create-archive"><b>Create an archive</b><span>Pack files and folders into one file to send or store.</span></a>
+<a href="#extract-files"><b>Extract files</b><span>Look inside an archive and take out what you need.</span></a>
+<a href="#passwords"><b>Use passwords</b><span>Lock an archive, open a locked one, and remember passwords.</span></a>
+<a href="#change-archive"><b>Change an archive</b><span>Add, rename, edit or delete files without unpacking.</span></a>
+<a href="#queue"><b>Work on several archives</b><span>Extract, compress or test many files in one go.</span></a>
+<a href="#finder"><b>Use BitSquash in Finder</b><span>Right-click to compress, press Space to look inside.</span></a>
+</div></div>
+<div class="body">
+<h2>Find help while you work</h2>
+<ul>
+<li>Choose <b>Help &gt; BitSquash Help</b> or press <kbd>⌘ ?</kbd> to open this window.</li>
+<li>Click <b>Help</b> in a window, where there is one, to go straight to its topic.</li>
+<li>Point at a button or menu item. The bottom of the window says what it does.</li>
+</ul>
+</div></article>
+
+<article id="create-archive" data-group="Everyday tasks" data-title="Create an archive">
+<div class="hd"><h1>Create an archive</h1><p>Pack files and folders into one file that is easy to send or store.</p></div>
+<div class="desk"><figure class="shot" data-shot="new-archive" data-window="New Archive"><img alt="The New Archive window with a name, a list of three items to pack, and buttons to add or remove items."></figure></div>
+<div class="body">
+<h2>Pack your files</h2>
+<ol class="steps">
+<li>Choose <b>File &gt; New Archive</b> or press <kbd>⌘ N</kbd>.</li>
+<li>Type a name. Then drop files and folders on the list, or click <b>Add Files</b> or <b>Add Folder</b>.</li>
+<li>Click <b>Continue</b>.</li>
+<li>Pick a <b>Preset</b>, or choose the <b>Format</b> and other options yourself.</li>
+<li>Check the name and folder in <b>Save as</b>, at the end of the list of options, and click <b>Save</b>.</li>
+</ol>
+<p>BitSquash opens the new archive when it is ready. Your original files stay where they are, unless you choose something else in <b>Originals after saving</b>.</p>
+<div class="tip"><b>Faster:</b> when no archive is open, drop files on the BitSquash window. You go straight to the save options.</div>
+<figure class="shot" data-shot="save-archive" data-window="Save Archive"><img alt="The Save Archive window with the preset, format, compression, password and other options."></figure>
+<h2>Which format should I choose?</h2>
+<dl>
+<dt>ZIP</dt><dd>The best choice for sending files to other people. Macs and Windows PCs open it without extra apps, unless it has a password.</dd>
+<dt>7-Zip</dt><dd>Often smaller than ZIP, and it can hide file names behind the password. The other person needs an app that opens 7-Zip files.</dd>
+<dt>TAR formats</dt><dd>Common on Linux and for source code.</dd>
+<dt>Disk image (DMG)</dt><dd>Opens like a disk on a Mac.</dd>
+</dl>
+<h2>Useful options</h2>
+<dl>
+<dt>Compression</dt><dd><b>Maximum</b> gives the smallest file and takes the longest. <b>Store</b> does not compress. It suits photos and videos, which hardly get smaller.</dd>
+<dt>Split into parts</dt><dd>Cuts a large archive into pieces of the size you set. Keep all parts together to open it again.</dd>
+<dt>Remove Mac-only files</dt><dd>Leaves out files such as .DS_Store that mean nothing on other computers.</dd>
+<dt>Create one archive per input</dt><dd>Makes a separate archive for each item you added.</dd>
+<dt>Save Preset</dt><dd>Keeps the options under a name, so you can pick them again next time.</dd>
+</dl>
+<h2>Related topics</h2>
+<ul><li><a href="#passwords">Use passwords</a></li><li><a href="#extract-files">Extract files</a></li></ul>
+</div></article>
+
+<article id="extract-files" data-group="Everyday tasks" data-title="Extract files">
+<div class="hd"><h1>Extract files</h1><p>Look inside an archive and take out everything, or only the files you need.</p></div>
+<div class="desk"><figure class="shot" data-shot="open-archive" data-window="Garden Project.zip"><img alt="The main window with an open archive: folders and files in a list, and details of the selected photo on the right."></figure></div>
+<div class="body">
+<h2>Take files out of an archive</h2>
+<ol class="steps">
+<li>Choose <b>File &gt; Open Archive</b> or press <kbd>⌘ O</kbd>. You can also drop the archive on the BitSquash window.</li>
+<li>To take out only some files, select them in the list.</li>
+<li>Choose <b>File &gt; Extract</b>.</li>
+<li>Next to <b>Extract</b>, choose <b>Selected items</b> or <b>Entire archive</b>.</li>
+<li>Check the <b>Destination</b> folder and click <b>Extract</b>.</li>
+</ol>
+<p>The archive itself does not change. To move it out of the way afterwards, use <b>After Extracting</b>.</p>
+<div class="tip"><b>Faster:</b> <b>File &gt; Extract To</b> sends files straight to your Desktop, your Downloads folder, or the folder that holds the archive.</div>
+<figure class="shot" data-shot="extract-archive" data-window="Extract Archive"><img alt="The Extract Archive window with the preset, destination, filter, renaming and conflict options."></figure>
+<h2>If a file already exists</h2>
+<p>When <b>If a file exists</b> is set to <b>Ask</b>, BitSquash lists every file that is already in the destination. Choose one rule for all of them at the top, or a different one for a single file in the <b>Keep</b> column. Green marks the version you will have afterwards.</p>
+<figure class="shot" data-shot="file-conflicts" data-window="File Conflicts"><img alt="The File Conflicts window compares the dates of the files in the archive and on disk, and offers a choice for each file."></figure>
+<h2>Useful options</h2>
+<dl>
+<dt>Create an extra folder</dt><dd><b>When Needed</b> puts the files in a new folder if the archive holds several loose items, so they do not scatter.</dd>
+<dt>Leave out</dt><dd>Skips files that match a pattern. For example, <b>*.tmp</b> skips temporary files.</dd>
+<dt>Extract without folders</dt><dd>Puts all files directly in the destination.</dd>
+<dt>Windows ZIP text</dt><dd>Try another choice here if file names from an old ZIP look garbled.</dd>
+</dl>
+<h2>Related topics</h2>
+<ul><li><a href="#passwords">Open an archive that has a password</a></li><li><a href="#create-archive">Create an archive</a></li></ul>
+</div></article>
+
+<article id="passwords" data-group="Everyday tasks" data-title="Use passwords">
+<div class="hd"><h1>Use passwords</h1><p>Lock an archive so that only people with the password can read its files.</p></div>
+<div class="desk"><figure class="shot" data-shot="encrypt-archive" data-window="Save Archive"><img alt="The password options in the Save Archive window: encryption is on and the password is filled in twice."></figure></div>
+<div class="body">
+<h2>Create a locked archive</h2>
+<ol class="steps">
+<li>Start a <a href="#create-archive">new archive</a> and choose <b>ZIP</b> or <b>7-Zip</b> as the format.</li>
+<li>Turn on <b>Encrypt with AES-256</b>. For 7-Zip, the option is called <b>Encrypt file contents and names</b>.</li>
+<li>Type the password twice, or click <b>Suggest Password</b> to get a strong one.</li>
+<li>To let BitSquash keep it for you, turn on <b>Remember in Password Vault</b>.</li>
+<li>Click <b>Save</b>.</li>
+</ol>
+<div class="tip"><b>Keep the password safe.</b> Nobody can open the archive without it, and BitSquash cannot recover it. Send it separately from the archive, for example by phone.</div>
+<ul>
+<li>A locked ZIP still shows its file names. Choose 7-Zip if the names are private too.</li>
+<li>The other person needs an app that opens AES-256 archives, such as BitSquash or 7-Zip.</li>
+</ul>
+<h2>Open a locked archive</h2>
+<p>BitSquash asks for the password when it needs it. Turn on <b>Remember in password vault</b> if you do not want to type it again.</p>
+<figure class="shot" data-shot="archive-password" data-window="Archive Password"><img alt="The Archive Password window with a password field and options to show or remember the password."></figure>
+<h2>Change the password of a ZIP</h2>
+<ol class="steps">
+<li>Open the ZIP and choose <b>File &gt; Change Password</b>.</li>
+<li>Type the old password, then the new one twice.</li>
+<li>Choose <b>File &gt; Save</b>.</li>
+</ol>
+<h2>The password vault</h2>
+<p>The vault keeps archive passwords behind one master password. You choose the master password the first time you save a password. Choose <b>File &gt; Password Vault</b> to see which archives have one.</p>
+<figure class="shot" data-shot="password-vault" data-window="Password Vault"><img alt="The Password Vault window lists three archives with saved passwords, with buttons to lock the vault or remove a password."></figure>
+<p>The vault locks itself after a while. You can change when that happens in <b>Settings</b>, under <b>Passwords</b>.</p>
+<div class="tip"><b>Forgot the master password?</b> You can reset the vault in Settings, under Passwords. This deletes every password in it. Your archives do not change, but you need their passwords to open them.</div>
+<h2>Related topics</h2>
+<ul><li><a href="#create-archive">Create an archive</a></li><li><a href="#extract-files">Extract files</a></li></ul>
+</div></article>
+
+<article id="change-archive" data-group="Everyday tasks" data-title="Change an archive">
+<div class="hd"><h1>Change an archive</h1><p>Add, move, rename, edit or delete files without unpacking the archive first.</p></div>
+<div class="desk"><figure class="shot" data-shot="add-to-archive" data-window="Add to Archive"><img alt="The Add to Archive window lists two photos to add to the Photos folder of the archive."></figure></div>
+<div class="body">
+<h2>Add files</h2>
+<ol class="steps">
+<li>Open the archive. To add to a folder inside it, select that folder.</li>
+<li>Choose <b>File &gt; Add Files</b> or press <kbd>⌘ D</kbd>. You can also drop files on the window.</li>
+<li>Check the list and click the <b>Add</b> button.</li>
+<li>Choose <b>File &gt; Save</b> or press <kbd>⌘ S</kbd>.</li>
+</ol>
+<div class="tip"><b>Nothing is final until you save.</b> Press <kbd>⌘ Z</kbd> to undo a change. If you close the archive without saving, the file on your disk stays as it was.</div>
+<p>You can change ZIP archives and many 7-Zip archives. If BitSquash cannot change an archive, extract its files and create a new one.</p>
+<h2>Organize what is inside</h2>
+<dl>
+<dt>Rename</dt><dd>Select one item and choose <b>Edit &gt; Rename Entry</b>.</dd>
+<dt>Move</dt><dd>Select the items and press <kbd>⌘ X</kbd>. Then select the new folder and press <kbd>⌘ V</kbd>.</dd>
+<dt>New folder</dt><dd>Choose <b>File &gt; New Folder</b> or press <kbd>⇧ ⌘ N</kbd>.</dd>
+<dt>Delete</dt><dd>Select the items and choose <b>Edit &gt; Delete Selected</b>.</dd>
+</dl>
+<h2>Edit a file in another app</h2>
+<ol class="steps">
+<li>In a ZIP, double-click the file. It opens in its usual app.</li>
+<li>Make your changes and save them in that app.</li>
+<li>Go back to BitSquash and click <b>Update Archive</b>.</li>
+<li>Save the archive.</li>
+</ol>
+<h2>Clean up</h2>
+<p>The <b>Edit</b> menu can remove all Mac-only files or all empty folders at once. To delete by name, size or date, choose <b>Delete with Filter</b>. The bottom of the window counts the items that match, and BitSquash asks again before it removes them.</p>
+<figure class="shot" data-shot="delete-with-filter" data-window="Delete with Filter"><img alt="The Delete with Filter window with a rule for names that match *.jpg, and the number of matching items."></figure>
+<h2>Two faster ways to work</h2>
+<dl>
+<dt>Direct Mode</dt><dd>Writes every change to the archive at once, so you do not need to save. You cannot undo changes in this mode. Turn it on or off with <kbd>⌘ M</kbd>.</dd>
+<dt>Collect Mode</dt><dd>Adds every file that you copy in Finder, until you turn it off. Choose <b>File &gt; Toggle Collect Mode</b>. If no archive is open, the files wait for your next new archive.</dd>
+</dl>
+<h2>Related topics</h2>
+<ul><li><a href="#extract-files">Extract files</a></li><li><a href="#passwords">Change the password of a ZIP</a></li></ul>
+</div></article>
+
+<article id="presets" data-group="Save time" data-title="Reuse your options">
+<div class="hd"><h1>Reuse your options with presets</h1><p>A preset remembers a set of options, so you choose them once and use them again.</p></div>
+<div class="desk"><figure class="shot" data-shot="settings-presets" data-window="BitSquash Settings"><img alt="The Presets page in Settings, with a list of save presets and the options of the selected one."></figure></div>
+<div class="body">
+<h2>Make a preset</h2>
+<ol class="steps">
+<li>Start to <a href="#create-archive">create an archive</a> or <a href="#extract-files">extract files</a>, and choose the options you like.</li>
+<li>Click <b>Save Preset</b> and type a name.</li>
+</ol>
+<p>Passwords are not part of a preset.</p>
+<h2>Use a preset</h2>
+<ul>
+<li>Pick it from the <b>Preset</b> list in the Save Archive or Extract Archive window.</li>
+<li>Choose <b>File &gt; Save with Preset</b> or <b>File &gt; Extract To</b>, then <b>Named Presets</b>.</li>
+<li>In Finder, right-click files and choose <b>Compress With</b> or <b>Extract With</b>.</li>
+</ul>
+<h2>Presets that come with BitSquash</h2>
+<dl>
+<dt>Zip for anyone</dt><dd>A ZIP that opens on any computer, without Mac-only files.</dd>
+<dt>Encrypted 7z</dt><dd>A 7-Zip archive that hides both contents and file names.</dd>
+<dt>Split for upload</dt><dd>A ZIP in parts of 500 MiB.</dd>
+<dt>One zip per item</dt><dd>A separate ZIP for each file or folder.</dd>
+<dt>Small backup</dt><dd>A TAR archive with Zstandard compression.</dd>
+<dt>Unpack and tidy</dt><dd>Extracts next to the archive, and makes a folder if there are several items.</dd>
+<dt>Unpack and trash archive</dt><dd>Does the same, then moves the archive to the Trash.</dd>
+<dt>Install app</dt><dd>Extracts to your Applications folder and opens the result.</dd>
+<dt>Flat to Desktop</dt><dd>Puts all files on your Desktop, without their folders.</dd>
+</dl>
+<h2>Change your presets</h2>
+<p>Open <b>Settings</b> with <kbd>⌘ ,</kbd> and click <b>Presets</b>. Choose <b>Save</b> or <b>Extract</b> at the top, then select a preset to change it. <b>Use as default</b> picks it for you every time. The star puts it on the <a href="#queue">Drop Bar</a>.</p>
+<h2>Related topics</h2>
+<ul><li><a href="#queue">Work on several archives</a></li><li><a href="#finder">Use BitSquash in Finder</a></li></ul>
+</div></article>
+
+<article id="queue" data-group="Save time" data-title="Work on several archives">
+<div class="hd"><h1>Work on several archives</h1><p>Extract, compress or test many files in one go, and keep working while they run.</p></div>
+<div class="desk"><figure class="shot" data-shot="queue" data-window="Operations Queue"><img alt="The Operations Queue with four jobs. Three are complete, and one waits for a password."></figure></div>
+<div class="body">
+<h2>Use the queue</h2>
+<ol class="steps">
+<li>Choose <b>Window &gt; Operations Queue</b> or press <kbd>⌘ U</kbd>.</li>
+<li>Click <b>Extract</b>, <b>Compress</b> or <b>Test</b>, and choose your files.</li>
+<li>To extract or compress, choose a folder for the results.</li>
+</ol>
+<p>Each archive you extract gets a folder of its own. Each file you compress becomes its own ZIP. BitSquash never replaces a result that already exists.</p>
+<h2>Manage jobs</h2>
+<p>Select a job to use the buttons below the list.</p>
+<dl>
+<dt>Pause</dt><dd>Stops for now. Click <b>Resume</b> to continue.</dd>
+<dt>Enter Password</dt><dd>Use this when the status is <b>Waiting for password</b>. The other jobs do not wait for it.</dd>
+<dt>Show Result</dt><dd>Shows the new files in Finder.</dd>
+<dt>View Error</dt><dd>Explains why a job failed.</dd>
+</dl>
+<h2>Test archives</h2>
+<p><b>Test</b> reads every file in an archive to find damage. It is a good check after a long download, or before you delete the originals.</p>
+<h2>Drop files on the Drop Bar</h2>
+<p>The Drop Bar is a small window that stays within reach. Choose <b>Window &gt; Drop Bar</b>, then drop files on the action you want.</p>
+<figure class="shot" data-shot="drop-bar" data-window="Drop Bar"><img alt="The Drop Bar with areas for a new archive, testing, and the starred presets."></figure>
+<ul>
+<li>It shows your starred <a href="#presets">presets</a>. Add or remove stars in Settings, under Presets.</li>
+<li>Right-click an area to change its name or color.</li>
+</ul>
+<h2>Related topics</h2>
+<ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#command-line">Use the command line</a></li></ul>
+</div></article>
+
+<article id="finder" data-group="Save time" data-title="Use BitSquash in Finder">
+<div class="hd"><h1>Use BitSquash in Finder</h1><p>Compress, extract and look inside archives without opening BitSquash first.</p></div>
+<div class="desk"><figure class="shot" data-shot="quick-look" data-window="Garden Project.zip"><img alt="A Quick Look preview lists the files of an archive, with buttons to extract them or open the archive in BitSquash."></figure></div>
+<div class="body">
+<h2>Turn on the extensions</h2>
+<ol class="steps">
+<li>Choose <b>Help &gt; Welcome</b> in BitSquash.</li>
+<li>Click <b>Enable Finder and Quick Look Extensions</b>. System Settings opens.</li>
+<li>Turn on the BitSquash extensions there.</li>
+</ol>
+<figure class="shot" data-shot="welcome" data-window="Welcome to BitSquash"><img alt="The Welcome window with buttons to choose archive types and to enable the extensions."></figure>
+<h2>Look inside an archive</h2>
+<p>Select an archive in Finder and press <kbd>Space</kbd>. Click a column title to sort. Select items and use <b>Extract Selected</b> to take out only those, or click <b>Open in BitSquash</b>.</p>
+<h2>Right-click files or archives</h2>
+<p>The menu depends on what you select:</p>
+<div class="menus">
+<div><h3>Files and folders</h3><ul class="menu"><li>Compress…</li><li class="more">Compress With</li><li>Add to New Archive…</li><li>Start Collecting</li><li>Checksums…</li></ul></div>
+<div><h3>Archives</h3><ul class="menu"><li>Open in BitSquash</li><li>Extract…</li><li class="more">Extract To</li><li class="more">Extract With</li><li>Test Archives…</li><li>Checksums…</li></ul></div>
+</div>
+<p><b>Compress With</b> and <b>Extract With</b> list your <a href="#presets">presets</a>.</p>
+<div class="tip"><b>No BitSquash menu?</b> It works in Desktop, Documents and Downloads. To add another folder, choose <b>View &gt; Favorite Folders</b> in BitSquash, add the folder and keep <b>Extract Menu</b> ticked for it.</div>
+<h2>Choose what Finder shows</h2>
+<p>Open <b>Settings</b>, click <b>Extensions</b> and then <b>Finder</b>. You can make the menu shorter or limit it to certain folders. The <b>Quick Look</b> page has the columns of the preview.</p>
+<figure class="shot" data-shot="settings-finder" data-window="BitSquash Settings"><img alt="The Finder page in Settings, with options for the menu, the icon, progress and folders."></figure>
+<h2>Shortcuts and sharing</h2>
+<ul>
+<li>The <b>Shortcuts</b> app has BitSquash actions to compress, extract, test, list and open archives.</li>
+<li>In other apps, use the <b>Share</b> menu to send files to BitSquash and compress them.</li>
+</ul>
+<h2>Related topics</h2>
+<ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
+</div></article>
+
+<article id="command-line" data-group="Save time" data-title="Use the command line">
+<div class="hd"><h1>Use the command line</h1><p>Work with archives in Terminal and in scripts.</p></div>
+<div class="desk"><pre>$ <b>bitsquash compress Photos --out Photos.zip</b>
+Created Photos.zip
+
+$ <b>bitsquash test Photos.zip</b>
+OK: archive passed the integrity test
+
+$ <b>bitsquash extract Photos.zip --to ~/Desktop</b></pre></div>
+<div class="body">
+<h2>Install the tool</h2>
+<ol class="steps">
+<li>Choose <b>Help &gt; Install Command-Line Tool</b> in BitSquash.</li>
+<li>If Terminal does not find <code>bitsquash</code>, run this once and open a new Terminal window:
+<pre>echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; ~/.zshrc</pre></li>
+</ol>
+<h2>Commands</h2>
+<dl>
+<dt><code>compress</code></dt><dd>Creates an archive. Name the files, then <code>--out</code> and the new archive.</dd>
+<dt><code>extract</code></dt><dd>Extracts to the folder after <code>--to</code>. Add <code>--files</code> and paths to take out only some items.</dd>
+<dt><code>list</code></dt><dd>Shows the items in an archive.</dd>
+<dt><code>info</code></dt><dd>Shows the format, sizes and number of items.</dd>
+<dt><code>test</code></dt><dd>Checks an archive for damage.</dd>
+<dt><code>open</code></dt><dd>Opens an archive in the BitSquash app.</dd>
+<dt><code>help</code></dt><dd>Lists every option.</dd>
+</dl>
+<div class="tip"><b>Extracting replaces files with the same name.</b> Add <code>--no-overwrite</code> to prevent this.</div>
+<h2>Examples</h2>
+<p>Create a 7-Zip archive:</p>
+<pre>bitsquash compress Photos --out Photos.7z --format 7z</pre>
+<p>Use one of your <a href="#presets">presets</a>:</p>
+<pre>bitsquash compress Photos --out Photos.zip --preset "Zip for anyone"</pre>
+<p>Make one ZIP for each file, in the folder Zips:</p>
+<pre>bitsquash compress *.pdf --one-per-file --out Zips</pre>
+<p>Get the contents in a form that scripts can read:</p>
+<pre>bitsquash list Photos.zip --json</pre>
+<h2>Passwords</h2>
+<p>Use <code>--password-stdin</code> in scripts. A password after <code>--password</code> can end up in your Terminal history. This example reads the password from the login keychain:</p>
+<pre>security find-generic-password -s "Photos archive" -w | bitsquash test Photos.zip --password-stdin</pre>
+<h2>Related topics</h2>
+<ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
+</div></article>
+
+<article id="settings" data-group="Make it yours" data-title="Change the settings">
+<div class="hd"><h1>Change the settings</h1><p>Choose <b>Settings</b> in the BitSquash menu or press <kbd>⌘ ,</kbd>. Changes apply at once.</p></div>
+<div class="desk"><figure class="shot" data-shot="settings-general" data-window="BitSquash Settings"><img alt="The General page in Settings, with options for starting, opening archives, conflicts and updates."></figure></div>
+<div class="body">
+<h2>What is where</h2>
+<dl>
+<dt>General</dt><dd>What opens at the start, the menu bar icon, updates, and what happens if a file already exists.</dd>
+<dt>Presets</dt><dd>Your <a href="#presets">sets of options</a> for saving and extracting.</dd>
+<dt>Filtering</dt><dd>Filters that leave out files, such as Mac-only files.</dd>
+<dt>Archive types</dt><dd>Which archives open in BitSquash when you double-click them in Finder.</dd>
+<dt>Files</dt><dd>What a double-click on a file inside an archive does: open, preview, extract or ignore.</dd>
+<dt>Passwords</dt><dd>When the <a href="#passwords">password vault</a> locks, and how suggested passwords look.</dd>
+<dt>Places</dt><dd>Your favorite folders, and the menus that show them.</dd>
+<dt>Extensions</dt><dd>What <a href="#finder">Finder and Quick Look</a> show.</dd>
+<dt>Advanced</dt><dd>Speed, logs, temporary files and notifications.</dd>
+</dl>
+<h2>Popular changes</h2>
+<dl>
+<dt>Extract at once</dt><dd>In <b>General</b>, turn on <b>Extract at once when opened from Finder</b>. A double-click then extracts an archive instead of showing it.</dd>
+<dt>Stop the conflict questions</dt><dd>In <b>General</b>, set <b>If a file exists</b> and <b>If a folder exists</b> to the answer you always give.</dd>
+<dt>Never forget a password</dt><dd>In <b>Passwords</b>, turn on <b>Save every password I type</b>.</dd>
+<dt>Keep the Mac responsive</dt><dd>In <b>Advanced</b>, turn on <b>Run at low priority</b>.</dd>
+</dl>
+<h2>Related topics</h2>
+<ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#finder">Use BitSquash in Finder</a></li></ul>
+</div></article>
+
+</main></div>
+<script>
+const topics = [...document.querySelectorAll('article')];
+const rail = document.querySelector('#rail');
+const search = document.querySelector('#search');
+const link = topic => Object.assign(document.createElement('a'), {href: '#' + topic.id, textContent: topic.dataset.title});
+
+// Pictures come in a light and a dark version, twice as large as shown.
+for (const shot of document.querySelectorAll('[data-shot]')) {
+    const image = shot.querySelector('img');
+    const picture = document.createElement('picture');
+    const dark = document.createElement('source');
+    dark.media = '(prefers-color-scheme: dark)';
+    dark.srcset = `images/${shot.dataset.shot}-dark.png 2x`;
+    image.srcset = `images/${shot.dataset.shot}-light.png 2x`;
+    picture.append(dark, image);
+    const bar = document.createElement('div');
+    bar.className = 'tb';
+    bar.setAttribute('aria-hidden', 'true');
+    bar.append(...[1, 2, 3].map(() => document.createElement('i')), shot.dataset.window);
+    const frame = document.createElement('div');
+    frame.className = 'win';
+    frame.append(bar, picture);
+    shot.append(frame);
+}
+
+topics.forEach((topic, index) => {
+    const steps = document.createElement('nav');
+    steps.className = 'pn';
+    steps.setAttribute('aria-label', 'More topics');
+    for (const [label, other] of [['Previous', topics[index - 1]], ['Next', topics[index + 1]]]) {
+        if (!other) continue;
+        const target = link(other);
+        target.prepend(label + ': ');
+        steps.append(target);
+    }
+    topic.querySelector('.body').append(steps);
+});
+
+function list() {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = topics.filter(topic => {
+        const text = topic.textContent.toLowerCase();
+        return words.every(word => text.includes(word));
+    });
+    rail.replaceChildren();
+    let group = '';
+    for (const topic of found) {
+        if (topic.dataset.group !== group) {
+            group = topic.dataset.group;
+            rail.append(Object.assign(document.createElement('h2'), {textContent: group}));
+        }
+        const item = link(topic);
+        if (!topic.hidden) item.setAttribute('aria-current', 'page');
+        rail.append(item);
+    }
+    if (!found.length) rail.append(Object.assign(document.createElement('p'), {textContent: 'No topic contains these words.'}));
+    return found;
+}
+
+function show() {
+    const current = topics.find(topic => topic.id === location.hash.slice(1)) || topics[0];
+    for (const topic of topics) topic.hidden = topic !== current;
+    document.title = current.dataset.title + ' - BitSquash Help';
+    list();
+    scrollTo(0, 0);
+}
+
+search.addEventListener('input', list);
+search.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    const [first] = list();
+    if (first) location.hash = first.id;
+});
+addEventListener('hashchange', show);
+show();
+</script></body></html>

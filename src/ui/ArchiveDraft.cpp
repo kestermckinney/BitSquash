@@ -1,5 +1,7 @@
 #include "ArchiveDraft.h"
 
+#include "HelpWindow.h"
+
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
@@ -55,6 +57,7 @@ std::optional<ArchiveDraft> prepareArchive(QWidget* parent, const QStringList& i
     dialog.setWindowTitle(QDialog::tr("New Archive"));
     dialog.resize(590, 355);
     auto* form = new QFormLayout(&dialog);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     auto* name = new QLineEdit(&dialog);
     name->setPlaceholderText(QDialog::tr("Archive"));
     form->addRow(QDialog::tr("Name"), name);
@@ -85,6 +88,7 @@ std::optional<ArchiveDraft> prepareArchive(QWidget* parent, const QStringList& i
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     auto* next = buttons->button(QDialogButtonBox::Ok);
     next->setText(QDialog::tr("Continue…"));
+    addHelpButton(buttons, HelpTopic::CreateArchive);
     const auto validate = [&] {
         const auto title = name->text().trimmed();
         next->setEnabled(list->count() > 0 && !title.contains('/') && !title.contains('\\') &&

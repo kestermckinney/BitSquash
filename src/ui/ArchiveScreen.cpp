@@ -1,5 +1,6 @@
 #include "ArchiveScreen.h"
 #include "HelpLine.h"
+#include "LocalWebPage.h"
 #include "core/Presets.h"
 #include "PreferencesDialog.h"
 #include "Preferences.h"
@@ -16,35 +17,17 @@
 #include <QSettings>
 #include <QUrlQuery>
 #include <QVBoxLayout>
-#include <QWebEnginePage>
 #include <QWebEngineScript>
 #include <QWebEngineScriptCollection>
-#include <QWebEngineSettings>
-#include <QWebEngineUrlRequestInterceptor>
 
 namespace bs {
 namespace {
 
 const QUrl mockup(QStringLiteral("qrc:/bitsquash/bitsquash-mockup.html"));
 
-class LocalResources final : public QWebEngineUrlRequestInterceptor {
+class MockupPage final : public LocalWebPage {
 public:
-    using QWebEngineUrlRequestInterceptor::QWebEngineUrlRequestInterceptor;
-
-    void interceptRequest(QWebEngineUrlRequestInfo& request) override {
-        const auto scheme = request.requestUrl().scheme();
-        if (scheme != "qrc" && scheme != "data" && scheme != "about" && scheme != "blob") request.block(true);
-    }
-};
-
-class MockupPage final : public QWebEnginePage {
-public:
-    explicit MockupPage(QObject* parent) : QWebEnginePage(parent) {
-        settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
-        settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
-        settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
-        setUrlRequestInterceptor(new LocalResources(this));
-    }
+    using LocalWebPage::LocalWebPage;
 
     std::function<void(const QUrl&)> action;
     std::function<void(const QString&)> help; // Receives the key of the control under the pointer.
