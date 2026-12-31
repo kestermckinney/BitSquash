@@ -2,13 +2,14 @@ Unicode true
 RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "x64.nsh"
 
 !ifndef BITSQUASH_BUILD
     !error "Pass the configured CMake build folder as BITSQUASH_BUILD."
 !endif
 !include "${BITSQUASH_BUILD}\installer-version.nsh"
 !define PREVIEW_CLSID "{5B18E27E-BAC7-4D1C-BEA3-EBD3918593AD}"
-!define ZIP_PREVIEW "Software\Classes\.zip\shellex\{8895B1C6-B41F-4C1C-A562-0D564250836F}"
+!define PREVIEW_KEY "shellex\{8895B1C6-B41F-4C1C-A562-0D564250836F}"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BitSquash"
 
 Name "BitSquash"
@@ -170,18 +171,53 @@ explorerDone:
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
-Section /o "ZIP previews in File Explorer"
+; Remembers the preview that each type had, so that uninstalling can bring it back.
+!macro PreviewType mode extension previous
+    ReadRegStr $0 HKCU "Software\Classes\${extension}\${PREVIEW_KEY}" ""
+    !if "${mode}" == "install"
+        ${If} $0 != "${PREVIEW_CLSID}"
+            WriteRegStr HKCU "Software\BitSquash\Install" "${previous}" "$0"
+        ${EndIf}
+        WriteRegStr HKCU "Software\Classes\${extension}\${PREVIEW_KEY}" "" "${PREVIEW_CLSID}"
+    !else
+        ${If} $0 == "${PREVIEW_CLSID}"
+            ReadRegStr $0 HKCU "Software\BitSquash\Install" "${previous}"
+            ${If} $0 == ""
+                DeleteRegValue HKCU "Software\Classes\${extension}\${PREVIEW_KEY}" ""
+                DeleteRegKey /ifempty HKCU "Software\Classes\${extension}\${PREVIEW_KEY}"
+            ${Else}
+                WriteRegStr HKCU "Software\Classes\${extension}\${PREVIEW_KEY}" "" "$0"
+            ${EndIf}
+        ${EndIf}
+    !endif
+!macroend
+
+!macro PreviewTypes mode
+    !insertmacro PreviewType "${mode}" ".zip" "PreviousZipPreview"
+    !insertmacro PreviewType "${mode}" ".7z" "PreviousPreview.7z"
+    !insertmacro PreviewType "${mode}" ".tar" "PreviousPreview.tar"
+    !insertmacro PreviewType "${mode}" ".tgz" "PreviousPreview.tgz"
+    !insertmacro PreviewType "${mode}" ".gz" "PreviousPreview.gz"
+    !insertmacro PreviewType "${mode}" ".tbz2" "PreviousPreview.tbz2"
+    !insertmacro PreviewType "${mode}" ".bz2" "PreviousPreview.bz2"
+    !insertmacro PreviewType "${mode}" ".txz" "PreviousPreview.txz"
+    !insertmacro PreviewType "${mode}" ".xz" "PreviousPreview.xz"
+!macroend
+
+Section /o "Archive previews in File Explorer"
     SetRegView 64
-    ReadRegStr $0 HKCU "${ZIP_PREVIEW}" ""
-    ${If} $0 != "${PREVIEW_CLSID}"
-        WriteRegStr HKCU "Software\BitSquash\Install" "PreviousZipPreview" "$0"
-    ${EndIf}
-    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "" "BitSquash ZIP Preview"
+    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "" "BitSquash Archive Preview"
     WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "AppID" "{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}"
-    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}\InprocServer32" "" "$INSTDIR\app\BitSquashExplorerPreview.dll"
+    ; Explorer on Arm PCs cannot use the x64 preview.
+    StrCpy $1 "BitSquashExplorerPreview.dll"
+    ${If} ${IsNativeARM64}
+    ${AndIf} ${FileExists} "$INSTDIR\app\BitSquashExplorerPreviewArm64.dll"
+        StrCpy $1 "BitSquashExplorerPreviewArm64.dll"
+    ${EndIf}
+    WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}\InprocServer32" "" "$INSTDIR\app\$1"
     WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers" "${PREVIEW_CLSID}" "BitSquash ZIP Preview"
-    WriteRegStr HKCU "${ZIP_PREVIEW}" "" "${PREVIEW_CLSID}"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers" "${PREVIEW_CLSID}" "BitSquash Archive Preview"
+    !insertmacro PreviewTypes "install"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
@@ -203,16 +239,7 @@ Section "Uninstall"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
     DeleteRegKey HKCU "Software\Classes\Applications\BitSquash.exe"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
-    ReadRegStr $0 HKCU "${ZIP_PREVIEW}" ""
-    ${If} $0 == "${PREVIEW_CLSID}"
-        ReadRegStr $0 HKCU "Software\BitSquash\Install" "PreviousZipPreview"
-        ${If} $0 == ""
-            DeleteRegValue HKCU "${ZIP_PREVIEW}" ""
-            DeleteRegKey /ifempty HKCU "${ZIP_PREVIEW}"
-        ${Else}
-            WriteRegStr HKCU "${ZIP_PREVIEW}" "" "$0"
-        ${EndIf}
-    ${EndIf}
+    !insertmacro PreviewTypes "remove"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\PreviewHandlers" "${PREVIEW_CLSID}"
     DeleteRegKey HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}"
     DeleteRegKey HKCU "Software\BitSquash\Install"

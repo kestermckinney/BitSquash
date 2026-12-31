@@ -29,6 +29,9 @@ int main(int argc, char** argv) {
     const std::string suffix = argc >= 2 ? argv[1] : "";
     const bool includeHidden = argc >= 3 && std::string_view(argv[2]) == "1";
     const bool openPackages = argc >= 5 && std::string_view(argv[4]) == "1";
+    // With an entry name, the helper prints that file instead of the listing.
+    const std::string entry = argc >= 6 ? argv[5] : "";
+    const std::uint64_t entryLimit = argc >= 7 ? std::strtoull(argv[6], nullptr, 10) : 0;
     const std::uint64_t tarLimit = argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : 0;
     if (suffix.size() > 12 || !std::ranges::all_of(suffix, [](unsigned char c) { return std::isalnum(c); })) return 2;
     auto stage = bs::TemporaryFolder::create(fs::temp_directory_path());
@@ -49,6 +52,12 @@ int main(int argc, char** argv) {
     if (!std::cin.eof() || !input) return 2;
     auto archive = bs::ArchiveReader::open(bs::native::pathUtf8(source));
     if (!archive) return 1;
+    if (!entry.empty()) {
+        const auto data = archive.value().readEntry(entry, entryLimit);
+        if (!data) return 1;
+        std::cout.write(reinterpret_cast<const char*>(data.value().data()), static_cast<std::streamsize>(data.value().size()));
+        return std::cout.flush() ? 0 : 2;
+    }
     auto listed = archive.value().entries();
     if (!listed) return 1;
 
@@ -93,6 +102,7 @@ int main(int argc, char** argv) {
                   << ",\"modified\":" << item.modified << ",\"directory\":"
                   << (item.isDirectory ? "true" : "false") << ",\"attributes\":";
         writeString(std::cout, item.isDirectory ? "Directory" : "File");
+        std::cout << ",\"encrypted\":" << (item.isEncrypted ? "true" : "false");
         std::cout << '}';
     }
     std::cout << "]}\n";

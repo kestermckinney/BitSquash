@@ -113,7 +113,8 @@ option, any later version.
 
 ### Windows x64
 
-Install Visual Studio 2022 with Desktop development with C++, CMake 3.25 or
+Install Visual Studio 2022 with Desktop development with C++ and the MSVC ARM64
+build tools (or configure with `-DBITSQUASH_ARM64_PREVIEW=OFF`), CMake 3.25 or
 later, and the Qt 6 MSVC 2022 x64 kit with Qt WebEngine, PDF, and WebChannel.
 Bootstrap vcpkg and set `VCPKG_ROOT` to its checkout. Set `BITSQUASH_QT_ROOT`
 to the Qt kit directory, then run the following in PowerShell.

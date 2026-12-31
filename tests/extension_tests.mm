@@ -80,6 +80,58 @@ void testFinderMenu() {
     set(@"preferences/prefs-finder/menu-when-i-right-click", nil);
 }
 
+void testSlides(NSURL* folder) {
+    auto* input = [folder URLByAppendingPathComponent:@"slides"];
+    auto* files = NSFileManager.defaultManager;
+    [files createDirectoryAtURL:[input URLByAppendingPathComponent:@"a/b"] withIntermediateDirectories:YES attributes:nil error:nil];
+    const auto write = [input](NSString* name, NSData* data) {
+        [data writeToURL:[input URLByAppendingPathComponent:name] atomically:NO];
+    };
+    auto* bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:4 pixelsHigh:4 bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    write(@"a/b/dot.png", [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]);
+    write(@"a/note.txt", [@"hello slide" dataUsingEncoding:NSUTF8StringEncoding]);
+    write(@"big.txt", [NSMutableData dataWithLength:5000]);
+    write(@"data.bin", [NSMutableData dataWithLength:5]);
+    write(@"empty.txt", [NSData data]);
+    auto* archive = [folder URLByAppendingPathComponent:@"slides.zip"];
+    auto* zip = [[NSTask alloc] init];
+    zip.executableURL = [NSURL fileURLWithPath:@"/usr/bin/zip"];
+    zip.currentDirectoryURL = input;
+    zip.arguments = @[@"-qr", archive.path, @"."];
+    CHECK([zip launchAndReturnError:nil]);
+    [zip waitUntilExit];
+
+    auto* preview = [[BSQuickLook alloc] init];
+    [preview view];
+    preview.largestSlide = 4000;
+    __block bool finished = false;
+    [preview preparePreviewOfFileAtURL:archive completionHandler:^(NSError*) { finished = true; }];
+    CHECK(waitFor(^{ return finished; }));
+    CHECK([names(preview) isEqualToString:@"a,a/b,a/b/dot.png,a/note.txt,big.txt,data.bin,empty.txt"]);
+    // The slides start by themselves, in folder order.
+    CHECK(preview.playing);
+    CHECK([preview.caption.stringValue isEqualToString:@"a/b/dot.png"] && [preview.counter.stringValue isEqualToString:@"1 of 3"]);
+    CHECK(waitFor(^{ return static_cast<bool>(!preview.picture.hidden && preview.picture.image != nil); }));
+    [preview nextSlide:nil];
+    CHECK(!preview.playing);
+    CHECK(waitFor(^{ return static_cast<bool>(!preview.textArea.hidden); }));
+    CHECK([preview.text.string isEqualToString:@"hello slide"]);
+    [preview nextSlide:nil];
+    CHECK(!preview.notice.hidden && !preview.noticeIcon.hidden && !preview.noticeBadge.hidden);
+    CHECK([preview.noticeText.stringValue hasPrefix:@"This file is too large to preview."]);
+    [preview nextSlide:nil];
+    CHECK([preview.caption.stringValue isEqualToString:@"a/b/dot.png"]);
+    // Choosing a row shows that file.
+    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+    CHECK([preview.caption.stringValue isEqualToString:@"data.bin"] && preview.noticeBadge.hidden && !preview.noticeIcon.hidden);
+    CHECK([preview.noticeText.stringValue isEqualToString:@"Unsupported format"]);
+    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:6] byExtendingSelection:NO];
+    CHECK([preview.noticeText.stringValue isEqualToString:@"This file is empty."]);
+    [preview previousSlide:nil];
+    CHECK([preview.caption.stringValue isEqualToString:@"big.txt"]);
+}
+
 void testQuickLook(NSURL* folder) {
     auto* input = [folder URLByAppendingPathComponent:@"in"];
     auto* files = NSFileManager.defaultManager;
@@ -113,19 +165,28 @@ void testQuickLook(NSURL* folder) {
     preview.openLink = ^(NSURL* link) { opened = link; };
 
     CHECK([preview.summary.stringValue hasPrefix:@"5 items, "]);
-    CHECK([[[preview.table.tableColumns valueForKey:@"title"] componentsJoinedByString:@","] isEqualToString:@"Name,Size,Ratio"]);
-    CHECK([names(preview) isEqualToString:@"docs,a & b+c.txt,docs/z.txt,item9.txt,item10.txt"]);
+    CHECK([[[preview.table.tableColumns valueForKey:@"title"] componentsJoinedByString:@","] isEqualToString:@"Name,Size,Ratio,Folder"]);
+    // Rows follow the folders and show the folder of each file in its own column.
+    CHECK([names(preview) isEqualToString:@"docs,docs/z.txt,a & b+c.txt,item9.txt,item10.txt"]);
+    const auto cell = [preview](NSInteger column, NSInteger row) {
+        return static_cast<NSTableCellView*>([preview tableView:preview.table
+            viewForTableColumn:preview.table.tableColumns[static_cast<NSUInteger>(column)] row:row]);
+    };
+    CHECK([cell(0, 1).textField.stringValue isEqualToString:@"z.txt"] && cell(0, 1).imageView.image != nil);
+    CHECK([cell(3, 1).textField.stringValue isEqualToString:@"docs"] && cell(3, 2).textField.stringValue.length == 0);
 
     // Sorting moves the rows and keeps the same item selected.
-    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
     preview.table.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"size" ascending:YES]];
     CHECK([names(preview) isEqualToString:@"docs,docs/z.txt,item10.txt,item9.txt,a & b+c.txt"]);
     CHECK([preview.selectedPaths isEqualToArray:@[@"a & b+c.txt"]]);
     CHECK([preview.extract.title isEqualToString:@"Extract Selected"]);
     preview.table.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"path" ascending:NO]];
-    CHECK([names(preview) isEqualToString:@"docs,item10.txt,item9.txt,docs/z.txt,a & b+c.txt"]);
+    CHECK([names(preview) isEqualToString:@"docs,docs/z.txt,item10.txt,item9.txt,a & b+c.txt"]);
     [preview toggleFolders:nil];
-    CHECK([names(preview) isEqualToString:@"item10.txt,item9.txt,docs/z.txt,docs,a & b+c.txt"]);
+    CHECK([names(preview) isEqualToString:@"docs/z.txt,item10.txt,item9.txt,docs,a & b+c.txt"]);
+    preview.table.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"folder" ascending:YES]];
+    CHECK([names(preview) isEqualToString:@"a & b+c.txt,docs,item9.txt,item10.txt,docs/z.txt"]);
     [preview toggleFolders:nil];
 
     [preview extractItems:[preview.extract.menu itemWithTitle:@"Unpack and tidy"]];
@@ -177,6 +238,7 @@ int main() {
         auto* folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
         testFinderMenu();
         testQuickLook(folder);
+        testSlides(folder);
         [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
         clear();
         std::printf(failures ? "%d checks failed\n" : "All extension checks passed\n", failures);

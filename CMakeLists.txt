@@ -386,6 +386,13 @@ if(WIN32)
                 COMMAND ${CMAKE_COMMAND} -E copy "${source}" "${bitsquash_deploy_licenses}/${dependency}.txt")
         endif()
     endforeach()
+    set(bitsquash_arm64_preview_command)
+    set(bitsquash_arm64_preview_target)
+    if(BITSQUASH_ARM64_PREVIEW)
+        set(bitsquash_arm64_preview_command
+            COMMAND ${CMAKE_COMMAND} -E copy "${BITSQUASH_ARM64_PREVIEW_FILE}" "${bitsquash_deploy_dir}")
+        set(bitsquash_arm64_preview_target bitsquash-explorer-preview-arm64)
+    endif()
     add_custom_target(deploy
         COMMAND ${CMAKE_COMMAND} -E make_directory "${bitsquash_deploy_dir}"
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:BitSquash>" "$<TARGET_FILE:bitsquash-cli>" "$<TARGET_FILE:bitsquash-explorer>" "$<TARGET_FILE:bitsquash-explorer-preview>"
@@ -398,6 +405,7 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${bitsquash_deploy_licenses}"
         ${bitsquash_license_commands}
         ${bitsquash_windows_helper_commands}
-        DEPENDS BitSquash bitsquash-cli bitsquash-explorer bitsquash-explorer-preview
+        ${bitsquash_arm64_preview_command}
+        DEPENDS BitSquash bitsquash-cli bitsquash-explorer bitsquash-explorer-preview ${bitsquash_arm64_preview_target}
         VERBATIM)
 endif()

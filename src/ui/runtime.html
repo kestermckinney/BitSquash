@@ -884,7 +884,7 @@ window.installBitSquashPreferences = () => {
                 stage.querySelector('.pb').innerHTML = Ft('File Explorer',
                     toggle('show-presets', 'Show archive presets') +
                     toggle('show-extra-actions', 'Show test and checksum commands')) +
-                    Ft('ZIP previews', '<span>Choose ZIP previews when you run the BitSquash installer.</span>');
+                    Ft('Archive previews', '<span>Choose archive previews when you run the BitSquash installer.</span>');
             }
             const absent = new Set(unavailable[cur.id] || []);
             for (const field of stage.querySelectorAll('input, select, textarea')) {

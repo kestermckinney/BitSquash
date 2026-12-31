@@ -14,6 +14,7 @@ if defined BITSQUASH_SIGNING_THUMBPRINT (
     if not defined WindowsSdkVerBinPath exit /b 1
     "%WindowsSdkVerBinPath%x64\makeappx.exe" pack /o /nv /d "%BITSQUASH_BUILD%\explorer-package" /p "%BITSQUASH_BUILD%\BitSquashExplorer.msix" || exit /b 1
     "%WindowsSdkVerBinPath%x64\signtool.exe" sign /fd SHA256 /sha1 "%BITSQUASH_SIGNING_THUMBPRINT%" /tr http://timestamp.digicert.com /td SHA256 "%BITSQUASH_BUILD%\BitSquashExplorer.msix" "%BITSQUASH_BUILD%\deploy\Release\BitSquash.exe" "%BITSQUASH_BUILD%\deploy\Release\bitsquash-cli.exe" "%BITSQUASH_BUILD%\deploy\Release\BitSquashExplorer.dll" "%BITSQUASH_BUILD%\deploy\Release\BitSquashExplorerPreview.dll" || exit /b 1
+    if exist "%BITSQUASH_BUILD%\deploy\Release\BitSquashExplorerPreviewArm64.dll" "%WindowsSdkVerBinPath%x64\signtool.exe" sign /fd SHA256 /sha1 "%BITSQUASH_SIGNING_THUMBPRINT%" /tr http://timestamp.digicert.com /td SHA256 "%BITSQUASH_BUILD%\deploy\Release\BitSquashExplorerPreviewArm64.dll" || exit /b 1
     set "BITSQUASH_NSIS_MSIX=/DBITSQUASH_SIGNED_MSIX"
 )
 makensis %BITSQUASH_NSIS_MSIX% "/DBITSQUASH_BUILD=%BITSQUASH_BUILD%" "%~dp0setupscript.nsi" || exit /b 1

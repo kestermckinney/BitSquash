@@ -2,6 +2,8 @@
 
 #import "../extensions/macos/QuickLook.mm"
 
+#include "engine/ArchiveReader.h"
+
 #include <QImage>
 
 QImage quickLookPicture(const std::string& archive, const std::vector<bs::ArchiveEntry>& entries) {
@@ -16,11 +18,23 @@ QImage quickLookPicture(const std::string& archive, const std::vector<bs::Archiv
     preview.file = [NSURL fileURLWithPath:@(archive.c_str())];
     auto* view = preview.view;
     [preview showListing:@{@"entries": list, @"totalCount": @(list.count), @"totalSize": @(total)}];
-    auto* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 330) styleMask:NSWindowStyleMaskTitled
+    // This tool has no helper beside it, so it reads the first slide itself.
+    preview.playing = NO;
+    ++preview.slideRequest;
+    const auto opened = bs::ArchiveReader::open(archive);
+    if (opened && preview.shownPath) {
+        const auto bytes = opened.value().readEntry(preview.shownPath.UTF8String, preview.largestSlide);
+        if (bytes) {
+            auto* data = [NSData dataWithBytes:bytes.value().data() length:bytes.value().size()];
+            auto* image = [[NSImage alloc] initWithData:data];
+            [preview showImage:image text:image ? nil : slideText(data)];
+        }
+    }
+    auto* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 560) styleMask:NSWindowStyleMaskTitled
                                                  backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     window.contentView = view;
-    [window setContentSize:NSMakeSize(760, 330)];
+    [window setContentSize:NSMakeSize(760, 560)];
     [window layoutIfNeeded];
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
     auto* bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];

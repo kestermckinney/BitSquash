@@ -94,6 +94,7 @@ certificate subject and set `BITSQUASH_SIGNING_THUMBPRINT` in the packaging
 environment for signed builds. The signing certificate must be available to
 SignTool and trusted on the test system. The signed build includes the Windows 11
 Explorer identity package. An unsigned development installer uses classic menu
-verbs. ZIP previews are a separate installer option. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
+verbs. Archive previews (ZIP, 7z and TAR) are a separate installer option. Explorer on Arm PCs needs an Arm64
+preview handler, so the build makes one next to the x64 handler and the installer registers the one that fits the PC. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
 `BITSQUASH_7ZZ_EXECUTABLE` to a Windows x64 console executable and place its
 companion `7z.dll` and license next to it as applicable.

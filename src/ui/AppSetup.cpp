@@ -38,7 +38,7 @@ void MainWindow::showWelcome() {
     auto* title = new QLabel(tr("<h2>Welcome to BitSquash</h2>"), &welcome);
 #ifdef Q_OS_WIN
     auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
-                               "File Explorer commands and ZIP previews are installer options."), &welcome);
+                               "File Explorer commands and archive previews are installer options."), &welcome);
 #else
     auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
                                "macOS may ask for access when you first open or save in a protected folder."), &welcome);
