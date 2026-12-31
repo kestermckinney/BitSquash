@@ -99,9 +99,9 @@ Set `BITSQUASH_WINDOWS_PUBLISHER` at CMake configure time to the signing
 certificate subject and set `BITSQUASH_SIGNING_THUMBPRINT` in the packaging
 environment for signed builds. The signing certificate must be available to
 SignTool and trusted on the test system. The signed build includes the Windows 11
-Explorer identity package. An unsigned development installer uses classic menu
-verbs. The installer calls these options **Explorer Menus** and **Explorer Previews** (ZIP, 7z and TAR). **Command Line** is off by default and puts the `bitsquash` command on the PATH of the user. Explorer on Arm PCs needs an Arm64
-preview handler, so the build makes one next to the x64 handler and the installer registers the one that fits the PC. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
+Explorer identity package. An unsigned development installer puts the same menu
+under **Show more options**. Explorer loads that menu itself, so the installer keeps its DLL in the `menu` folder, away from the app files that an update replaces. The installer calls these options **Explorer Menus** and **Explorer Previews** (ZIP, 7z and TAR). **Command Line** is off by default and puts the `bitsquash` command on the PATH of the user. Explorer on Arm PCs needs an Arm64
+menu and preview handler, so the build makes them next to the x64 ones and the installer registers the ones that fit the PC. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
 `BITSQUASH_7ZZ_EXECUTABLE` to a Windows x64 console executable and place its
 companion `7z.dll` and license next to it as applicable.
 

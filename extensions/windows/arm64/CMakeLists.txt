@@ -1,5 +1,5 @@
-# Explorer on Arm PCs only loads an Arm64 preview handler, even beside the x64 app.
-# The main project builds this one as an external project with the Arm64 compiler.
+# Explorer on Arm PCs only loads an Arm64 menu and preview handler, even beside the x64 app.
+# The main project builds these as an external project with the Arm64 compiler.
 cmake_minimum_required(VERSION 3.25)
 
 # The installer only carries the x64 C++ runtime, so everything here links it statically.
@@ -19,6 +19,12 @@ foreach(feature ENABLE_GNUTLS ENABLE_OPENSSL ENABLE_WINDOWS_CRYPTO ENABLE_LIBXML
 endforeach()
 set(POSIX_REGEX_LIB NONE CACHE STRING "" FORCE)
 include(../../../cmake/ArchiveDependencies.cmake)
+
+add_library(bitsquash-explorer SHARED ../ExplorerCommand.cpp ../ExplorerCommand.def)
+target_compile_definitions(bitsquash-explorer PRIVATE UNICODE _UNICODE NOMINMAX)
+target_compile_options(bitsquash-explorer PRIVATE /utf-8)
+target_link_libraries(bitsquash-explorer PRIVATE ole32 shlwapi runtimeobject advapi32)
+set_target_properties(bitsquash-explorer PROPERTIES OUTPUT_NAME "BitSquashExplorerArm64")
 
 add_library(bitsquash-explorer-preview SHARED ../ArchivePreview.cpp ../PreviewArchive.cpp ../PreviewPdf.cpp ../PreviewSlide.cpp ../ArchivePreview.rc ../ExplorerCommand.def)
 target_compile_definitions(bitsquash-explorer-preview PRIVATE UNICODE _UNICODE NOMINMAX ISOLATION_AWARE_ENABLED=1)

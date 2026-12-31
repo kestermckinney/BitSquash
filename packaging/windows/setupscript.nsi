@@ -10,6 +10,7 @@ RequestExecutionLevel user
     !error "Pass the configured CMake build folder as BITSQUASH_BUILD."
 !endif
 !include "${BITSQUASH_BUILD}\installer-version.nsh"
+!define MENU_CLSID "{C529EFFD-70CC-4F80-8F41-DAAC3D5F3DF3}"
 !define PREVIEW_CLSID "{5B18E27E-BAC7-4D1C-BEA3-EBD3918593AD}"
 !define PREVIEW_KEY "shellex\{8895B1C6-B41F-4C1C-A562-0D564250836F}"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BitSquash"
@@ -147,7 +148,29 @@ SectionEnd
     !insertmacro ClassicArchiveVerbs "${mode}" ".tgz"
 !macroend
 
+; The menu that also works for several files and folders. It comes from a DLL that Explorer loads.
+!macro ClassicMenu target
+    WriteRegStr HKCU "Software\Classes\${target}\shell\BitSquash" "MUIVerb" "BitSquash"
+    WriteRegStr HKCU "Software\Classes\${target}\shell\BitSquash" "MultiSelectModel" "Player"
+    WriteRegStr HKCU "Software\Classes\${target}\shell\BitSquash" "ExplorerCommandHandler" "${MENU_CLSID}"
+!macroend
+
+; Explorer can keep the DLL loaded. Windows does not delete such a file, but lets it move out of the way.
+!macro RemoveMenuFile folder
+    Delete "$INSTDIR\menu\*.tmp"
+    Delete "$INSTDIR\menu\BitSquashExplorer.dll"
+    ${If} ${FileExists} "$INSTDIR\menu\BitSquashExplorer.dll"
+        GetTempFileName $0 "${folder}"
+        Delete "$0"
+        Rename "$INSTDIR\menu\BitSquashExplorer.dll" "$0"
+    ${EndIf}
+    RMDir "$INSTDIR\menu"
+!macroend
+
 !macro RemoveClassicVerbs
+    DeleteRegKey HKCU "Software\Classes\*\shell\BitSquash"
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\BitSquash"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${MENU_CLSID}"
     DeleteRegKey HKCU "Software\Classes\*\shell\BitSquash.compress"
     DeleteRegKey HKCU "Software\Classes\*\shell\BitSquash.checksums"
     DeleteRegKey HKCU "Software\Classes\Directory\shell\BitSquash.compress"
@@ -162,14 +185,36 @@ Section "Explorer Menus" SecMenus
     ExecWait '$\"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe$\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $\"$INSTDIR\app\ExplorerPackage.ps1$\" -Mode Install' $0
     ${If} $0 == 0
         !insertmacro RemoveClassicVerbs
+        !insertmacro RemoveMenuFile "$INSTDIR\menu"
         Goto explorerDone
     ${EndIf}
     DetailPrint "Modern Explorer registration failed. Installing classic Explorer commands."
 !endif
-    !insertmacro ExplorerVerb "*" "compress" "Compress with BitSquash..."
-    !insertmacro ExplorerVerb "Directory" "compress" "Compress with BitSquash..."
-    !insertmacro ExplorerVerb "*" "checksums" "Calculate checksums with BitSquash..."
-    !insertmacro ClassicArchiveTypes "install"
+    !insertmacro RemoveClassicVerbs
+    !insertmacro RemoveMenuFile "$INSTDIR\menu"
+    ; Explorer on Arm PCs cannot use the x64 menu.
+    StrCpy $1 "BitSquashExplorer.dll"
+    ${If} ${IsNativeARM64}
+        StrCpy $1 "BitSquashExplorerArm64.dll"
+    ${EndIf}
+    ; Outside the app folder, so that a loaded menu does not stop the next update.
+    CreateDirectory "$INSTDIR\menu"
+    ClearErrors
+    CopyFiles /SILENT "$INSTDIR\app\$1" "$INSTDIR\menu\BitSquashExplorer.dll"
+    ${If} ${Errors}
+    ${OrIfNot} ${FileExists} "$INSTDIR\menu\BitSquashExplorer.dll"
+        DetailPrint "Could not install the Explorer menu. Installing commands for single files instead."
+        !insertmacro ExplorerVerb "*" "compress" "Compress with BitSquash..."
+        !insertmacro ExplorerVerb "Directory" "compress" "Compress with BitSquash..."
+        !insertmacro ExplorerVerb "*" "checksums" "Calculate checksums with BitSquash..."
+        !insertmacro ClassicArchiveTypes "install"
+    ${Else}
+        WriteRegStr HKCU "Software\Classes\CLSID\${MENU_CLSID}" "" "BitSquash Explorer Menu"
+        WriteRegStr HKCU "Software\Classes\CLSID\${MENU_CLSID}\InprocServer32" "" "$INSTDIR\menu\BitSquashExplorer.dll"
+        WriteRegStr HKCU "Software\Classes\CLSID\${MENU_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
+        !insertmacro ClassicMenu "*"
+        !insertmacro ClassicMenu "Directory"
+    ${EndIf}
 !ifdef BITSQUASH_SIGNED_MSIX
 explorerDone:
 !endif
@@ -285,6 +330,7 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\BitSquash\Uninstall.lnk"
     RMDir "$SMPROGRAMS\BitSquash"
     !insertmacro RemoveClassicVerbs
+    !insertmacro RemoveMenuFile "$TEMP"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
     DeleteRegKey HKCU "Software\Classes\Applications\BitSquash.exe"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"

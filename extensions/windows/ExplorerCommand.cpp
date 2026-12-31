@@ -126,10 +126,11 @@ HRESULT selectionState(IShellItemArray* items, const Action& action, EXPCMDSTATE
         Microsoft::WRL::ComPtr<IShellItem> item;
         if (FAILED(items->GetItemAt(index, &item))) return S_OK;
         SFGAOF attributes = 0;
-        if (FAILED(item->GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER, &attributes)) ||
+        if (FAILED(item->GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER | SFGAO_STREAM, &attributes)) ||
             !(attributes & SFGAO_FILESYSTEM)) return S_OK;
         if (!action.archivesOnly) continue;
-        if (attributes & SFGAO_FOLDER) return S_OK;
+        // Explorer can browse ZIP files, so it calls them folders too. Only files have a stream.
+        if ((attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM)) return S_OK;
         PWSTR name = nullptr;
         if (FAILED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &name))) return S_OK;
         const bool supported = supportsArchive(name);
@@ -176,7 +177,10 @@ HRESULT invoke(IShellItemArray* items, const Action& action) {
     const auto length = GetModuleFileNameW(moduleHandle, modulePath.data(), static_cast<DWORD>(modulePath.size()));
     if (!length || length == modulePath.size()) return E_FAIL;
     modulePath.resize(length);
-    const auto executable = std::filesystem::path(modulePath).parent_path() / L"BitSquash.exe";
+    // The Windows package keeps this DLL next to the app. The classic menu has it in a folder of its own beside "app".
+    const auto folder = std::filesystem::path(modulePath).parent_path();
+    auto executable = folder / L"BitSquash.exe";
+    if (!PathFileExistsW(executable.c_str())) executable = folder.parent_path() / L"app" / L"BitSquash.exe";
     auto arguments = quote(executable.native()) + L" --explorer " + action.verb;
     if (!action.preset.empty()) arguments += L" --preset " + quote(action.preset);
     arguments += L" --";

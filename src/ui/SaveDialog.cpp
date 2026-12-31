@@ -331,7 +331,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             const auto now = QDateTime::currentDateTime();
             name = presetValue("save", available[index - 1], "file-name", sourceName).toString().trimmed();
             name.replace("[name]", sourceName).replace("[date]", now.date().toString(Qt::ISODate))
-                .replace("[time]", now.time().toString("HH-mm-ss")).replace("[user]", qEnvironmentVariable("USER"));
+                .replace("[time]", now.time().toString("HH-mm-ss")).replace("[user]", qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME")));
             if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) name = sourceName;
         }
         return name + '.' + QLatin1String(formats[format->currentIndex()].suffix);
@@ -432,6 +432,8 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         } else if (!perItem->isChecked() && (!QDir::isAbsolutePath(path) || !QFileInfo(path).dir().exists() ||
                    QFileInfo(path).isDir() || !path.endsWith(suffix, Qt::CaseInsensitive))) {
             problem = QDialog::tr("Choose an archive path ending in %1.").arg(suffix);
+        } else if (!perItem->isChecked() && QFileInfo(path).fileName().chopped(suffix.size()).trimmed().isEmpty()) {
+            problem = QDialog::tr("Type a name before %1.").arg(suffix);
         } else if (encrypt->isEnabled() && encrypt->isChecked() &&
                    (password->text().isEmpty() || password->text() != confirmation->text())) {
             problem = QDialog::tr("Type the same nonempty password twice.");

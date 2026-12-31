@@ -2,7 +2,9 @@ add_library(bitsquash-explorer SHARED ExplorerCommand.cpp ExplorerCommand.def)
 target_compile_definitions(bitsquash-explorer PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(bitsquash-explorer PRIVATE /utf-8)
 target_link_libraries(bitsquash-explorer PRIVATE ole32 shlwapi runtimeobject advapi32)
-set_target_properties(bitsquash-explorer PROPERTIES OUTPUT_NAME "BitSquashExplorer")
+# File Explorer loads this one itself, where the C++ runtime of the app is out of reach.
+set_target_properties(bitsquash-explorer PROPERTIES OUTPUT_NAME "BitSquashExplorer"
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_library(bitsquash-explorer-preview SHARED ArchivePreview.cpp PreviewArchive.cpp PreviewPdf.cpp PreviewSlide.cpp ArchivePreview.rc ExplorerCommand.def)
 target_compile_definitions(bitsquash-explorer-preview PRIVATE UNICODE _UNICODE NOMINMAX ISOLATION_AWARE_ENABLED=1)
@@ -10,7 +12,7 @@ target_compile_options(bitsquash-explorer-preview PRIVATE /utf-8)
 target_link_libraries(bitsquash-explorer-preview PRIVATE libzip::zip archive_static ole32 oleaut32 runtimeobject user32 gdi32 comctl32 shell32 shlwapi uxtheme advapi32 windowscodecs)
 set_target_properties(bitsquash-explorer-preview PROPERTIES OUTPUT_NAME "BitSquashExplorerPreview")
 
-option(BITSQUASH_ARM64_PREVIEW "Build the archive preview for Arm PCs. Needs the Visual Studio ARM64 build tools." ON)
+option(BITSQUASH_ARM64_PREVIEW "Build the Explorer menu and archive preview for Arm PCs. Needs the Visual Studio ARM64 build tools." ON)
 if(BITSQUASH_ARM64_PREVIEW)
     include(ExternalProject)
     set(bitsquash_arm64_generator "Visual Studio 17 2022")
@@ -27,8 +29,9 @@ if(BITSQUASH_ARM64_PREVIEW)
         CMAKE_GENERATOR "${bitsquash_arm64_generator}"
         CMAKE_GENERATOR_PLATFORM ARM64
         ${bitsquash_arm64_toolchain}
-        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --config Release --target bitsquash-explorer-preview
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --config Release --target bitsquash-explorer bitsquash-explorer-preview
         BUILD_ALWAYS ON
         INSTALL_COMMAND "")
-    set(BITSQUASH_ARM64_PREVIEW_FILE "${bitsquash_arm64_dir}/Release/BitSquashExplorerPreviewArm64.dll" PARENT_SCOPE)
+    set(BITSQUASH_ARM64_FILES "${bitsquash_arm64_dir}/Release/BitSquashExplorerArm64.dll"
+        "${bitsquash_arm64_dir}/Release/BitSquashExplorerPreviewArm64.dll" PARENT_SCOPE)
 endif()

@@ -406,11 +406,22 @@ if(WIN32)
     target_sources(BitSquash PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.rc")
     target_sources(bitsquash-cli PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BitSquash.rc")
     add_subdirectory(extensions/windows)
+    add_executable(bitsquash-windows-tests tests/windows_tests.cpp)
+    target_link_libraries(bitsquash-windows-tests PRIVATE bitsquash-ui Qt6::Test ole32 shell32 shlwapi advapi32 user32)
+    target_compile_definitions(bitsquash-windows-tests PRIVATE
+        BITSQUASH_EXPLORER_DLL="$<TARGET_FILE:bitsquash-explorer>"
+        BITSQUASH_PREVIEW_DLL="$<TARGET_FILE:bitsquash-explorer-preview>")
+    add_dependencies(bitsquash-windows-tests bitsquash-explorer bitsquash-explorer-preview)
+    add_test(NAME windows-tests COMMAND bitsquash-windows-tests)
+    # The offscreen platform of the other UI tests has no light and dark colors.
+    add_test(NAME ui-colors COMMAND bitsquash-ui-tests colorsFollowTheSystem)
+    set_tests_properties(ui-colors PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")
+    set_tests_properties(windows-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/installer-version.nsh"
         "!define BITSQUASH_VERSION \"${PROJECT_VERSION}\"\n")
     get_target_property(bitsquash_qmake Qt6::qmake IMPORTED_LOCATION)
     get_filename_component(bitsquash_qt_bin "${bitsquash_qmake}" DIRECTORY)
-    set_tests_properties(engine-tests cli-tests ui-tests PROPERTIES
+    set_tests_properties(engine-tests cli-tests ui-tests windows-tests ui-colors PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${bitsquash_qt_bin}")
     find_program(BITSQUASH_WINDEPLOYQT windeployqt HINTS "${bitsquash_qt_bin}" REQUIRED)
     set(bitsquash_deploy_dir "${CMAKE_CURRENT_BINARY_DIR}/deploy/$<CONFIG>")
@@ -477,7 +488,7 @@ if(WIN32)
     set(bitsquash_arm64_preview_target)
     if(BITSQUASH_ARM64_PREVIEW)
         set(bitsquash_arm64_preview_command
-            COMMAND ${CMAKE_COMMAND} -E copy "${BITSQUASH_ARM64_PREVIEW_FILE}" "${bitsquash_deploy_dir}")
+            COMMAND ${CMAKE_COMMAND} -E copy ${BITSQUASH_ARM64_FILES} "${bitsquash_deploy_dir}")
         set(bitsquash_arm64_preview_target bitsquash-explorer-preview-arm64)
     endif()
     add_custom_target(deploy

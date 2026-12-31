@@ -158,6 +158,7 @@ private slots:
     void colorsFollowTheSystem();
     void recentArchivesCanBeRemoved();
     void folderNamesTheArchive();
+    void newArchiveNeedsAName();
     void menusShowTheirState();
     void newArchiveTakesFilesInOneWindow();
     void settingsPageShowsStoredValues();
@@ -889,7 +890,6 @@ void UiTests::colorsFollowTheSystem() {
 #else
     const auto palette = QApplication::palette();
     bs::followColorScheme(*qApp);
-#ifdef Q_OS_LINUX
     // The offscreen platform plugin cannot switch QStyleHints::colorScheme.
     qApp->styleHints()->setColorScheme(Qt::ColorScheme::Light);
     if (qApp->styleHints()->colorScheme() == Qt::ColorScheme::Unknown) {
@@ -898,7 +898,6 @@ void UiTests::colorsFollowTheSystem() {
         qApp->setPalette(palette);
         QSKIP("The offscreen platform plugin cannot change the color scheme");
     }
-#endif
     bs::ArchiveScreen screen;
     screen.show();
     QTRY_VERIFY(browserValue(&screen, "Boolean(document.querySelector('.start'))").toBool());
@@ -953,6 +952,65 @@ void UiTests::recentArchivesCanBeRemoved() {
     findMenuAction(window, "Clear Recent Archives")->trigger();
     QTRY_VERIFY(QSettings().value("recentArchives").toStringList().isEmpty());
     QTRY_VERIFY(browserValue(screen, "!document.querySelector('[data-recent]')").toBool());
+}
+
+void UiTests::newArchiveNeedsAName() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("Summer Photos/a.txt"), "a"));
+    QVERIFY(writeText(temp.filePath("Winter/b.txt"), "b"));
+    QVERIFY(writeText(temp.filePath("one.txt"), "1"));
+    QVERIFY(writeText(temp.filePath("two.txt"), "2"));
+    const auto suggested = [&](const QStringList& names, const QString& preset) {
+        QStringList inputs;
+        for (const auto& name : names) inputs << temp.filePath(name);
+        QTimer::singleShot(0, qApp, [] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->accept();
+        });
+        const auto request = bs::chooseSave(nullptr, inputs, true, false, preset);
+        return request ? QFileInfo(request->path).fileName() : QString();
+    };
+    for (const auto* preset : {"builtin-0", "builtin-2"}) {
+        QCOMPARE(suggested({"Summer Photos"}, preset), "Summer Photos.zip");
+        QCOMPARE(suggested({"Summer Photos", "Winter"}, preset), "Archive.zip");
+        QCOMPARE(suggested({"one.txt", "two.txt"}, preset), "Archive.zip");
+        QCOMPARE(suggested({"Summer Photos", "one.txt"}, preset), "Archive.zip");
+    }
+
+    // Name patterns never leave a gap where the user belongs, or an empty name.
+    QSettings settings;
+    const QString key = "preferences/prefs-save-presets/builtin-0/file-name";
+    const auto user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME"));
+    QVERIFY(!user.isEmpty());
+    settings.setValue(key, "[name] by [user]");
+    QCOMPARE(suggested({"Summer Photos"}, "builtin-0"), "Summer Photos by " + user + ".zip");
+    settings.setValue(key, "  ");
+    QCOMPARE(suggested({"Summer Photos"}, "builtin-0"), "Summer Photos.zip");
+    settings.remove(key);
+
+    // Clearing the name must not create a file that is called only ".zip".
+    for (const auto& name : {".zip", " .zip"}) {
+        QString problem;
+        bool stayedOpen = false;
+        QTimer::singleShot(0, qApp, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            for (auto* field : dialog->findChildren<QLineEdit*>()) {
+                if (field->text().endsWith("Summer Photos.zip")) field->setText(temp.filePath(name));
+            }
+            QTimer::singleShot(0, dialog, [&] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    problem = box->text();
+                    box->accept();
+                }
+            });
+            findButton(dialog, "Create")->click();
+            stayedOpen = dialog->isVisible();
+            dialog->reject();
+        });
+        QVERIFY(!bs::chooseSave(nullptr, {temp.filePath("Summer Photos")}, true, false, "builtin-0"));
+        QCOMPARE(problem, "Type a name before .zip.");
+        QVERIFY(stayedOpen);
+    }
 }
 
 void UiTests::folderNamesTheArchive() {
@@ -3334,9 +3392,12 @@ void UiTests::operationsQueuePauseResumeAndCancelRunning() {
     QTRY_VERIFY(!queue.hasWork());
     QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Complete"));
     QVERIFY(QFileInfo::exists(target));
-    auto archive = bs::ArchiveReader::open(target.toStdString());
-    QVERIFY(archive);
-    QVERIFY(archive.value().test(""));
+    {
+        // Close the reader before removing the file: Windows will not delete an open file.
+        auto archive = bs::ArchiveReader::open(target.toStdString());
+        QVERIFY(archive);
+        QVERIFY(archive.value().test(""));
+    }
     QVERIFY(QDir(temp.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
     QVERIFY(QFile::remove(target));
 
