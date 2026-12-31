@@ -422,7 +422,8 @@ if(WIN32)
     get_target_property(bitsquash_qmake Qt6::qmake IMPORTED_LOCATION)
     get_filename_component(bitsquash_qt_bin "${bitsquash_qmake}" DIRECTORY)
     set_tests_properties(engine-tests cli-tests ui-tests windows-tests ui-colors PROPERTIES
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${bitsquash_qt_bin}")
+        # Without a console, Qt sends test results to the debugger and the log stays empty.
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${bitsquash_qt_bin};QT_FORCE_STDERR_LOGGING=set:1")
     find_program(BITSQUASH_WINDEPLOYQT windeployqt HINTS "${bitsquash_qt_bin}" REQUIRED)
     set(bitsquash_deploy_dir "${CMAKE_CURRENT_BINARY_DIR}/deploy/$<CONFIG>")
     get_filename_component(bitsquash_msvc_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
