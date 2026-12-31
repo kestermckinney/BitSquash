@@ -67,6 +67,7 @@ add_library(bitsquash-core STATIC
     src/core/ArchiveLayout.cpp
     src/core/ArchiveNames.cpp
     src/core/PresetRules.cpp
+    src/core/KdeIntegration.cpp
     src/core/AppLink.cpp
     src/core/EditableArchive.cpp
     src/core/ArchiveJob.cpp
@@ -371,6 +372,8 @@ if(UNIX AND NOT APPLE)
         DESTINATION lib/sushi/plugins-1)
     install(FILES LICENSE THIRD_PARTY_NOTICES.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/bitsquash)
+    install(FILES packaging/linux/kde-integration
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bitsquash)
     if(BITSQUASH_7ZZ_EXECUTABLE)
         install(PROGRAMS "${BITSQUASH_7ZZ_EXECUTABLE}"
             DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/bitsquash)

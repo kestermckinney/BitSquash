@@ -263,8 +263,23 @@ def main() -> int:
         gnome_deb = output / f"bitsquash-gnome_{version}-1_all.deb"
         make_deb(gnome_deb, gnome_root)
 
+        kde_root = temp_path / "kde"
+        copy_into(stage, kde_root, [
+            "usr/share/bitsquash/kde-integration",
+        ])
+        add_metadata(
+            kde_root, "bitsquash-kde", version, "all",
+            "Dolphin integration for BitSquash\n"
+            " Adds BitSquash actions and presets to the Dolphin context menu.",
+            f"bitsquash (= {version}-1), dolphin",
+            None, section="kde",
+        )
+        kde_deb = output / f"bitsquash-kde_{version}-1_all.deb"
+        make_deb(kde_deb, kde_root)
+
     print(f"Built {main_deb}")
     print(f"Built {gnome_deb}")
+    print(f"Built {kde_deb}")
     return 0
 
 

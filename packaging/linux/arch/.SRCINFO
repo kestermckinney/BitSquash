@@ -27,6 +27,7 @@ pkgname = bitsquash
 	depends = 7zip
 	depends = hicolor-icon-theme
 	optdepends = bitsquash-gnome: GNOME Files menu and Sushi archive previews
+	optdepends = bitsquash-kde: Dolphin context menu
 
 pkgname = bitsquash-gnome
 	pkgdesc = GNOME Files and Sushi integration for BitSquash
@@ -34,3 +35,8 @@ pkgname = bitsquash-gnome
 	depends = nautilus
 	depends = nautilus-python
 	optdepends = sushi: archive previews in GNOME Sushi 51+
+
+pkgname = bitsquash-kde
+	pkgdesc = Dolphin integration for BitSquash
+	depends = bitsquash
+	depends = dolphin

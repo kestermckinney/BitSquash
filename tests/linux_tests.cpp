@@ -1,4 +1,5 @@
 #include "platform/LinuxIntegration.h"
+#include "core/KdeIntegration.h"
 #include "core/PresetRules.h"
 
 #include <QCoreApplication>
@@ -101,6 +102,77 @@ private slots:
         QVERIFY(updated.open(QIODevice::ReadOnly));
         QCOMPARE(QJsonDocument::fromJson(updated.readAll()).object().value("menuLevel").toInt(), 0);
         settings.remove("preferences");
+    }
+
+    void formatsKdeServiceMenuDirectories() {
+        QCOMPARE(bs::kdeServiceMenuDirectory(QStringLiteral("/home/user/.local/share"), 5),
+                 QStringLiteral("/home/user/.local/share/kservices5/ServiceMenus"));
+        QCOMPARE(bs::kdeServiceMenuDirectory(QStringLiteral("/home/user/.local/share"), 6),
+                 QStringLiteral("/home/user/.local/share/kio/servicemenus"));
+    }
+
+    void writesKdeServiceMenus() {
+        QTemporaryDir menus;
+        QVERIFY(menus.isValid());
+        qputenv("BITSQUASH_KDE_SERVICE_MENU_DIR", menus.path().toUtf8());
+        QSettings settings;
+        const auto archivePath = QDir(menus.path()).filePath(QStringLiteral("bitsquash-archive.desktop"));
+        const auto compressPath = QDir(menus.path()).filePath(QStringLiteral("bitsquash-compress.desktop"));
+        const auto readFile = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+
+        settings.setValue("preferences/prefs-finder/right-click-menu", 1);
+        bs::publishPresets();
+        QVERIFY(QFileInfo::exists(archivePath));
+        QVERIFY(QFileInfo::exists(compressPath));
+        const auto basicArchive = readFile(archivePath);
+        QVERIFY(basicArchive.contains(QStringLiteral("ServiceTypes=KonqPopupMenu/Plugin")));
+        QVERIFY(basicArchive.contains(QStringLiteral("Name=BitSquash")));
+        QVERIFY(basicArchive.contains(QStringLiteral("MimeType=application/zip;")));
+        QVERIFY(basicArchive.contains(QStringLiteral("Actions=open;extract;extractHere;")));
+        QVERIFY(basicArchive.contains(QStringLiteral("X-KDE-Submenu=BitSquash")));
+        QVERIFY(basicArchive.contains(QStringLiteral("--bitsquash-action extract-here -- %F")));
+        QVERIFY(!basicArchive.contains(QStringLiteral("extract-desktop")));
+        QVERIFY(!basicArchive.contains(QStringLiteral("--bitsquash-action test")));
+        QVERIFY(!basicArchive.contains(QStringLiteral("extractPreset")));
+        const auto basicCompress = readFile(compressPath);
+        QVERIFY(basicCompress.contains(QStringLiteral("MimeType=all/all;inode/directory;")));
+        QVERIFY(basicCompress.contains(QStringLiteral("Actions=compress;")));
+        QVERIFY(basicCompress.contains(QStringLiteral("--bitsquash-action compress -- %F")));
+        QVERIFY(!basicCompress.contains(QStringLiteral("--bitsquash-action checksums")));
+
+        settings.setValue("preferences/prefs-finder/right-click-menu", 2);
+        settings.setValue("preferences/prefs-save-presets/builtin-0/name", QStringLiteral("My \"quote\"\npreset"));
+        bs::publishPresets();
+        const auto advancedArchive = readFile(archivePath);
+        QVERIFY(advancedArchive.contains(QStringLiteral("extractDesktop")));
+        QVERIFY(advancedArchive.contains(QStringLiteral("--bitsquash-action extract-desktop -- %F")));
+        QVERIFY(advancedArchive.contains(QStringLiteral("Extract with “Unpack and tidy”")));
+        QVERIFY(advancedArchive.contains(QStringLiteral("--bitsquash-action extract --preset \"builtin-0\" -- %F")));
+        QVERIFY(advancedArchive.contains(QStringLiteral("--bitsquash-action test -- %F")));
+        const auto advancedCompress = readFile(compressPath);
+        QVERIFY(advancedCompress.contains(QStringLiteral("compressPreset0")));
+        QVERIFY(advancedCompress.contains(QStringLiteral("--bitsquash-action compress --preset \"builtin-0\" -- %F")));
+        QVERIFY(advancedCompress.contains(QStringLiteral("--bitsquash-action checksums -- %F")));
+        QString presetLine;
+        for (const auto& line : advancedCompress.split('\n')) {
+            if (line.startsWith(QStringLiteral("Name=Compress with “My"))) {
+                presetLine = line;
+                break;
+            }
+        }
+        QCOMPARE(presetLine, QStringLiteral("Name=Compress with “My \"quote\" preset”"));
+
+        settings.setValue("preferences/prefs-finder/right-click-menu", 0);
+        bs::publishPresets();
+        QVERIFY(!QFileInfo::exists(archivePath));
+        QVERIFY(!QFileInfo::exists(compressPath));
+
+        settings.remove("preferences/prefs-finder");
+        settings.remove("preferences/prefs-save-presets");
+        qunsetenv("BITSQUASH_KDE_SERVICE_MENU_DIR");
     }
 
     void dispatchesLocalActions() {

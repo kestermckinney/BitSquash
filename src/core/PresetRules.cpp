@@ -1,4 +1,5 @@
 #include "PresetRules.h"
+#include "KdeIntegration.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -422,6 +423,7 @@ void publishPresets() {
     QSaveFile file(QDir(folder).filePath(QStringLiteral("nautilus.json")));
     const auto content = QJsonDocument(state).toJson(QJsonDocument::Indented);
     if (file.open(QIODevice::WriteOnly) && file.write(content) == content.size()) file.commit();
+    publishKdeServiceMenus(state);
 #endif
 }
 

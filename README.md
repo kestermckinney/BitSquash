@@ -33,11 +33,12 @@ BitSquash needs macOS 13 or later, on Apple silicon or Intel.
 
 For instructions, choose **Help > BitSquash Help** in the app or press **⌘?**.
 
-### Linux / GNOME (Fedora, Debian, Ubuntu, Arch)
+### Linux / GNOME and KDE (Fedora, Debian, Ubuntu, Arch)
 
 Native packages install the app, CLI, D-Bus activation, MIME associations and
-GNOME Files (Nautilus) integration. Linux builds update through the OS package
-manager; BitSquash does not check for updates inside the app on Linux.
+GNOME Files (Nautilus) or Dolphin integration. Linux builds update through the
+OS package manager; BitSquash does not check for updates inside the app on
+Linux.
 
 - Ubuntu 24.04 derivatives, Debian 13, Fedora 44/45, and Arch Linux: run the
   [one-command installer](packaging/linux/README.md#updates-from-the-package-manager-and-github-repositories):
@@ -46,12 +47,12 @@ manager; BitSquash does not check for updates inside the app on Linux.
   curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash
   ```
 
-  It adds the hosted repository and lets you choose the GNOME or future KDE
+  It adds the hosted repository and lets you choose the GNOME or KDE
   integration package.
 - Or build manually:
   - Fedora: `packaging/linux/build_rpm.sh`, then install `bitsquash-*.rpm`.
   - Debian/Ubuntu: `dpkg-buildpackage -us -uc -b` at the repository root, then
-    install `bitsquash_*.deb` and `bitsquash-gnome_*.deb`.
+    install `bitsquash_*.deb`, `bitsquash-gnome_*.deb` or `bitsquash-kde_*.deb`.
   - Arch Linux: `packaging/linux/build_arch.sh`, then install
     `build/packages/bitsquash-*.pkg.tar.zst`.
 
@@ -60,7 +61,10 @@ BitSquash** right-click menu in GNOME Files, and Sushi 51+ gets a read-only
 Space-bar archive preview that shows image, text and PDF files inside the
 archive in turn, with Previous/Play/Next controls and the archive file list.
 Ubuntu 24.04 ships GNOME Sushi 46, so the right-click menu works there but the
-Space-bar preview needs Sushi 51+. See
+Space-bar preview needs Sushi 51+.
+
+The `bitsquash-kde` package adds the BitSquash submenu to Dolphin with
+compress, extract, presets, tests and checksums. See
 [Linux / GNOME packaging](packaging/linux/README.md) for requirements and
 build details.
 

@@ -56,7 +56,7 @@ jobs:
         run: |
           dpkg-buildpackage -us -uc -b
           mkdir -p site/apt-debs
-          cp ../bitsquash_*.deb ../bitsquash-gnome_*.deb site/apt-debs/
+          cp ../bitsquash_*.deb ../bitsquash-gnome_*.deb ../bitsquash-kde_*.deb site/apt-debs/
 
       - name: Build signed APT repository
         env:
@@ -131,7 +131,7 @@ jobs:
               cd /home/builder/src
               dpkg-buildpackage -us -uc -b
               mkdir -p /tmp/debs
-              cp ../bitsquash_*.deb ../bitsquash-gnome_*.deb /tmp/debs/
+              cp ../bitsquash_*.deb ../bitsquash-gnome_*.deb ../bitsquash-kde_*.deb /tmp/debs/
               export GNUPGHOME=/tmp/gnupg
               install -d -m700 "$GNUPGHOME"
               gpg --batch --import /run/package-key.asc

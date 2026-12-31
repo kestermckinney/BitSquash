@@ -47,5 +47,16 @@ Depends: ${misc:Depends},
 Recommends: gnome-sushi
 Enhances: nautilus
 Description: GNOME Files integration for BitSquash
+
+Package: bitsquash-kde
+Section: kde
+Priority: optional
+Architecture: all
+Depends: ${misc:Depends},
+         bitsquash (= ${binary:Version}),
+         dolphin
+Enhances: dolphin
+Description: Dolphin integration for BitSquash
+ Adds BitSquash actions and presets to the Dolphin context menu.
  Adds BitSquash actions to the GNOME Files (Nautilus) context menu. The
  archive preview plugin for GNOME Sushi is included with the main package.

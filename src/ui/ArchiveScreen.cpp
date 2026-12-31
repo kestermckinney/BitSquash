@@ -2,6 +2,7 @@
 #include "HelpLine.h"
 #include "LocalWebPage.h"
 #include "core/Presets.h"
+#include "core/KdeIntegration.h"
 #include "PreferencesDialog.h"
 #include "Preferences.h"
 #include <QFile>
@@ -166,7 +167,8 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
 #ifdef Q_OS_WIN
     mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashWindows = true;"));
 #elif defined(Q_OS_LINUX)
-    mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashLinux = true;"));
+    mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashLinux = true;") +
+                       (bs::runningOnKdeDesktop() ? QStringLiteral(" window.bitSquashKde = true;") : QString()));
 #else
     mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true;"));
 #endif

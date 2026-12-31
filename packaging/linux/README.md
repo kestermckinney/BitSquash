@@ -1,10 +1,11 @@
 # Linux / GNOME packaging
 
-BitSquash supports GNOME on Fedora, Debian, Ubuntu (including Ubuntu 24.04
-derivatives) and Arch Linux with native RPM, DEB and Pacman packages. Flatpak,
-Snap and AppImage are intentionally not provided: GNOME Files (Nautilus) and
-GNOME Sushi load their plugins from directories owned by the host desktop,
-which a self-contained app bundle cannot install into.
+BitSquash supports GNOME and KDE on Fedora, Debian, Ubuntu (including Ubuntu
+24.04 derivatives) and Arch Linux with native RPM, DEB and Pacman packages.
+Flatpak, Snap and AppImage are intentionally not provided: GNOME Files
+(Nautilus), GNOME Sushi and Dolphin load their extensions from directories
+owned by the host desktop, which a self-contained app bundle cannot install
+into.
 
 ## What the packages install
 
@@ -18,6 +19,7 @@ which a self-contained app bundle cannot install into.
 | `/usr/share/metainfo/org.bitsquash.BitSquash.metainfo.xml` | `bitsquash` | AppStream metadata for GNOME Software |
 | `/usr/lib/sushi/plugins-1/bitsquash-sushi.js` | `bitsquash` | Sushi 51+ Space-bar archive preview |
 | `/usr/share/nautilus-python/extensions/bitsquash-nautilus.py` | `bitsquash-gnome` | GNOME Files right-click menu |
+| `/usr/share/bitsquash/kde-integration` | `bitsquash-kde` | Enables Dolphin menu and preset generation in the user's data directory |
 
 Runtime requirements:
 
@@ -25,6 +27,7 @@ Runtime requirements:
 - Debian/Ubuntu: `7zip` or `p7zip-full`, `python3-nautilus`, `gnome-sushi`
   (recommended; Sushi 51+ is required for the Space-bar preview)
 - Arch Linux: `7zip`, `nautilus-python`, `sushi` (optional, 51+ for previews)
+- KDE: `dolphin` (the `bitsquash-kde` package depends on it)
 
 The Nautilus extension is thin: it detects archives and sends actions to
 `bitsquash-gui` over the same `bitsquash://` / D-Bus action protocol used by
@@ -124,7 +127,7 @@ choose which desktop integration packages to install:
 
 - `bitsquash` — the app and command-line tool (always installed)
 - `bitsquash-gnome` — GNOME Files menu and Sushi preview
-- `bitsquash-kde` — KDE integration (found automatically when published)
+- `bitsquash-kde` — Dolphin context menu, presets and menu levels
 
 For non-interactive use, or to choose packages in advance:
 
@@ -135,10 +138,10 @@ curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash -s -- --
 ```
 
 `--all` installs every available `bitsquash-<desktop>` integration package.
-The script adds repository packages whose names follow that pattern, so a
-future `bitsquash-kde` package is offered without changing the installer.
-On Arch Linux the installer runs `pacman -Syu` so adding the repository does
-not cause a partial upgrade.
+The script discovers packages whose names follow that pattern, so new desktop
+integrations are offered without changing the installer. On Arch Linux the
+installer runs `pacman -Syu` so adding the repository does not cause a partial
+upgrade.
 
 The `Linux Packages` workflow (`.github/workflows/packages.yml`) builds signed
 repositories on each published GitHub release, or when run by hand, and
@@ -301,6 +304,27 @@ The settings are published to `$XDG_CONFIG_HOME/BitSquash/nautilus.json`
 together with the current preset names, so changes reach Files immediately.
 Only local `file://` selections are shown; actions on GVfs URIs (`sftp://`,
 `smb://`, etc.) are hidden in this release.
+
+## KDE (Dolphin)
+
+Install the `bitsquash-kde` package (or choose it in `install.sh`). BitSquash
+generates its Dolphin service menus from the same integration settings as the
+GNOME Files menu:
+
+- **No Menus** — remove generated BitSquash menus.
+- **Basic Menus** — Open in BitSquash, Compress, Extract and Extract Here.
+- **Advanced Menus** — add presets, Extract to Desktop, Test and Checksums.
+
+The menus are written to the user directory for the running Plasma version:
+
+- Plasma 6: `$XDG_DATA_HOME/kio/servicemenus/bitsquash-archive.desktop` and
+  `bitsquash-compress.desktop`
+- Plasma 5: `$XDG_DATA_HOME/kservices5/ServiceMenus/...`
+
+`publishPresets()` rewrites these files on startup and whenever presets,
+archive types or the right-click menu level change, then refreshes the menu
+cache with `kbuildsycoca6`/`kbuildsycoca5` when available. No root access is
+needed for menu updates; the package only installs the integration marker.
 
 ## Overrides for packaging
 

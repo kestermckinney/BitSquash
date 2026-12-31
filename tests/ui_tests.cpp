@@ -187,6 +187,7 @@ private slots:
     void vaultPasswordChangesAndResets();
     void everyMenuItemHasHelp();
     void linuxUsesPackageManagerForUpdates();
+    void kdeShowsDolphinIntegration();
     void everyArchiveButtonHasHelp();
     void everySettingsButtonHasHelp();
     void everyDialogButtonHasHelp();
@@ -1926,6 +1927,36 @@ void UiTests::linuxUsesPackageManagerForUpdates() {
     bs::MainWindow window;
     window.show();
     QVERIFY(findMenuAction(window, QStringLiteral("Check for Updates…")));
+#endif
+}
+
+void UiTests::kdeShowsDolphinIntegration() {
+#ifdef Q_OS_LINUX
+    struct SavedEnvironment {
+        QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+        QByteArray session = qgetenv("XDG_SESSION_DESKTOP");
+        bool hadDesktop = qEnvironmentVariableIsSet("XDG_CURRENT_DESKTOP");
+        bool hadSession = qEnvironmentVariableIsSet("XDG_SESSION_DESKTOP");
+        ~SavedEnvironment() {
+            if (hadDesktop) qputenv("XDG_CURRENT_DESKTOP", desktop);
+            else qunsetenv("XDG_CURRENT_DESKTOP");
+            if (hadSession) qputenv("XDG_SESSION_DESKTOP", session);
+            else qunsetenv("XDG_SESSION_DESKTOP");
+        }
+    } saved;
+    qputenv("XDG_CURRENT_DESKTOP", "KDE");
+    qputenv("XDG_SESSION_DESKTOP", "KDE");
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-finder");
+    QVERIFY(view);
+    const bool hasDolphinNote = browserValue(
+        view, "document.body.textContent.includes('Dolphin reads the right-click menu and presets from BitSquash')").toBool();
+    const bool hasDolphinTab = browserValue(
+        view, "Array.from(document.querySelectorAll('.seg a')).some(a => a.textContent.includes('Dolphin'))").toBool();
+    QVERIFY(hasDolphinNote);
+    QVERIFY(hasDolphinTab);
+#else
+    QSKIP("KDE integration is Linux-only");
 #endif
 }
 

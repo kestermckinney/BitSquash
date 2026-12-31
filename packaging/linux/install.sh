@@ -228,7 +228,7 @@ available_integrations() {
 integration_label() {
     case "$1" in
         gnome) printf 'GNOME Files menu and Sushi preview' ;;
-        kde) printf 'KDE integration' ;;
+        kde) printf 'Dolphin context menu and presets' ;;
         *) printf '%s integration' "$1" ;;
     esac
 }

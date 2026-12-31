@@ -18,6 +18,7 @@ BuildRequires:  appstream
 Requires:       7zip
 Requires:       hicolor-icon-theme
 Recommends:     %{name}-gnome
+Recommends:     %{name}-kde
 
 %description
 BitSquash creates, opens and edits ZIP and 7-Zip archives, and opens or
@@ -35,6 +36,15 @@ Supplements:    nautilus
 %description gnome
 Adds BitSquash actions to the GNOME Files (Nautilus) context menu and a
 read-only archive preview to GNOME Sushi 51+.
+
+%package kde
+Summary:        Dolphin integration for BitSquash
+Requires:       %{name} = %{version}-%{release}
+Requires:       dolphin
+Supplements:    dolphin
+
+%description kde
+Adds BitSquash actions and presets to the Dolphin context menu.
 
 %prep
 %autosetup
@@ -69,6 +79,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/org.bitsquash.Bi
 %files gnome
 %{_datadir}/nautilus-python/extensions/bitsquash-nautilus.py
 %{_prefix}/lib/sushi/plugins-1/bitsquash-sushi.js
+
+%files kde
+%{_datadir}/bitsquash/kde-integration
 
 %changelog
 * Wed Dec 30 2026 Paul McKinney <paul.mckinney@me.com> - 0.1.0-1
