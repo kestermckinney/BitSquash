@@ -170,11 +170,13 @@ static int menuLevel() {
 }
 
 - (NSMenu*)menuForFiles:(NSArray<NSURL*>*)selected kind:(FIMenuKind)kind {
-    auto* menu = [[NSMenu alloc] initWithTitle:@"BitSquash"];
-    if (selected.count == 0) return menu;
+    auto* root = [[NSMenu alloc] initWithTitle:@"BitSquash"];
+    if (selected.count == 0) return root;
     const int level = menuLevel();
     // People add the toolbar button themselves, so it keeps its menu.
-    if (level == NoMenus && kind != FIMenuKindToolbarItemMenu) return menu;
+    if (level == NoMenus && kind != FIMenuKindToolbarItemMenu) return root;
+    const BOOL contextual = kind != FIMenuKindToolbarItemMenu;
+    auto* menu = contextual ? [[NSMenu alloc] initWithTitle:@"BitSquash"] : root;
     const BOOL advanced = level != BasicMenus;
     auto* archives = [NSSet setWithArray:@[@"zip", @"7z", @"rar", @"tar", @"gz", @"tgz", @"bz2", @"xz",
         @"tbz", @"txz", @"zst", @"xar", @"iso", @"cbz", @"cbr", @"001"]];
@@ -210,7 +212,11 @@ static int menuLevel() {
         }
     }
     if (advanced) [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
-    return menu;
+    if (!contextual || menu.numberOfItems == 0) return root;
+    auto* group = [root addItemWithTitle:@"BitSquash" action:nil keyEquivalent:@""];
+    group.image = [self toolbarItemImage];
+    group.submenu = menu;
+    return root;
 }
 
 - (void)addAction:(NSString*)title selector:(SEL)selector toMenu:(NSMenu*)menu {

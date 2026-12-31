@@ -134,14 +134,20 @@ private slots:
         QVERIFY(basicArchive.contains(QStringLiteral("Actions=open;extract;extractHere;")));
         QVERIFY(basicArchive.contains(QStringLiteral("X-KDE-Submenu=BitSquash")));
         QVERIFY(basicArchive.contains(QStringLiteral("--bitsquash-action extract-here -- %F")));
+        for (const auto& line : basicArchive.split('\n')) {
+            if (line.startsWith(QStringLiteral("Exec="))) QVERIFY(line.endsWith(QStringLiteral("-- %F")));
+        }
         QVERIFY(!basicArchive.contains(QStringLiteral("extract-desktop")));
         QVERIFY(!basicArchive.contains(QStringLiteral("--bitsquash-action test")));
         QVERIFY(!basicArchive.contains(QStringLiteral("extractPreset")));
         const auto basicCompress = readFile(compressPath);
-        QVERIFY(basicCompress.contains(QStringLiteral("MimeType=all/all;inode/directory;")));
+        QVERIFY(basicCompress.contains(QStringLiteral("MimeType=all/allfiles;inode/directory;")));
         QVERIFY(basicCompress.contains(QStringLiteral("Actions=compress;")));
         QVERIFY(basicCompress.contains(QStringLiteral("--bitsquash-action compress -- %F")));
         QVERIFY(!basicCompress.contains(QStringLiteral("--bitsquash-action checksums")));
+        for (const auto& line : basicCompress.split('\n')) {
+            if (line.startsWith(QStringLiteral("Exec="))) QVERIFY(line.endsWith(QStringLiteral("-- %F")));
+        }
 
         settings.setValue("preferences/prefs-finder/right-click-menu", 2);
         settings.setValue("preferences/prefs-save-presets/builtin-0/name", QStringLiteral("My \"quote\"\npreset"));

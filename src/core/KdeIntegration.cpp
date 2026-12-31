@@ -209,7 +209,7 @@ void publishKdeServiceMenus(const QJsonObject& state) {
         QStringList compressIds;
         for (const auto& action : compress) compressIds << action.id;
         archiveContent = menuFile(archiveMimeTypes(state), archiveIds, gui, archive);
-        compressContent = menuFile(QStringLiteral("all/all;inode/directory;"), compressIds, gui, compress);
+        compressContent = menuFile(QStringLiteral("all/allfiles;inode/directory;"), compressIds, gui, compress);
     }
 
     const auto archivePathName = QStringLiteral("bitsquash-archive.desktop");

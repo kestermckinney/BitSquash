@@ -1730,7 +1730,9 @@ void UiTests::cancelsMainWindowExtraction() {
 void UiTests::parsesLinks() {
     QTemporaryDir temp;
     const auto file = temp.filePath("my photos & 100% a+b #1.zip");
+    const auto second = temp.filePath("notes.txt");
     QVERIFY(writeText(file, "x"));
+    QVERIFY(writeText(second, "y"));
     // A link writes C:/folder as /C:/folder.
     const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(file.startsWith('/') ? file : '/' + file, "/"));
     const auto parse = [](const QString& text) { return bs::parseAppLink(QUrl(text)); };
@@ -1764,6 +1766,11 @@ void UiTests::parsesLinks() {
     QVERIFY(!parse(form).trusted);
     // A link must not count as a document that Finder opened.
     QCOMPARE(parse("bitsquash://document?file=" + fileValue).action, "open");
+    // A grouped selection sends one file parameter for each selected item.
+    const auto secondValue = QString::fromLatin1(QUrl::toPercentEncoding(QUrl::fromLocalFile(second).toString(QUrl::FullyEncoded)));
+    const auto grouped = parse("bitsquash://compress?file=" + fileValue + "&file=" + secondValue + "&key=" + bs::appLinkKey());
+    QCOMPARE(grouped.action, "compress");
+    QCOMPARE(grouped.files, (QStringList{file, second}));
 
     QCOMPARE(bs::findPreset("extract", "unpack AND tidy")->id, "builtin-0");
     QCOMPARE(bs::findPreset("save", "builtin-1")->name, "Encrypted 7z");

@@ -23,6 +23,13 @@ void set(NSString* key, id value) {
 
 NSString* titles(NSMenu* menu) { return [[menu.itemArray valueForKey:@"title"] componentsJoinedByString:@","]; }
 
+// Context menus group the actions under one BitSquash submenu; toolbar menus keep them flat.
+NSMenu* menuActions(NSMenu* menu) {
+    if (menu.numberOfItems == 1 && [menu.itemArray.firstObject.title isEqualToString:@"BitSquash"])
+        return menu.itemArray.firstObject.submenu ?: menu;
+    return menu;
+}
+
 NSString* value(NSURL* link, NSString* name) {
     auto* parts = [NSURLComponents componentsWithURL:link resolvingAgainstBaseURL:NO];
     auto* found = [NSMutableArray array];
@@ -44,20 +51,35 @@ void testFinderMenu() {
     auto* finder = [BSFinder alloc];
     auto* archive = @[[NSURL fileURLWithPath:@"/tmp/a.zip"]];
     auto* text = @[[NSURL fileURLWithPath:@"/tmp/a.txt"]];
+    auto* secondText = [NSURL fileURLWithPath:@"/tmp/b.txt"];
+    auto* secondArchive = [NSURL fileURLWithPath:@"/tmp/b.7z"];
     const auto menu = [finder](NSArray* files, FIMenuKind kind = FIMenuKindContextualMenuForItems) {
         return [finder menuForFiles:files kind:kind];
     };
-    // Before the app has run there are no presets to show.
-    CHECK([titles(menu(text)) isEqualToString:@"Compress…,Add to New Archive…,Start Collecting,Checksums…"]);
+    const auto actions = [&menu](NSArray* files) { return menuActions(menu(files)); };
+    // Context menus are grouped under BitSquash; toolbar menus keep their actions flat.
+    CHECK([titles(menu(text)) isEqualToString:@"BitSquash"]);
+    CHECK([titles(menuActions(menu(text))) isEqualToString:@"Compress…,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(menu(text, FIMenuKindToolbarItemMenu)) hasPrefix:@"Compress…"]);
 
     set(@"extensions/save-presets", @[@"builtin-0|Zip for anyone", @"custom-1|A|B", @"custom-2|A|B"]);
     set(@"extensions/extract-presets", @"builtin-0|Unpack and tidy"); // QSettings form of a list with one item
-    CHECK([titles(menu(text)) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
-    CHECK([titles(menu(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To,Extract With,Test Archives…,Checksums…"]);
-    CHECK([titles([menu(archive) itemWithTitle:@"Extract With"].submenu) isEqualToString:@"Unpack and tidy"]);
-    CHECK([titles([menu(archive) itemWithTitle:@"Extract To"].submenu) isEqualToString:@"This Folder,Desktop"]);
+    CHECK([titles(actions(text)) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(actions(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To,Extract With,Test Archives…,Checksums…"]);
+    CHECK([titles([actions(archive) itemWithTitle:@"Extract With"].submenu) isEqualToString:@"Unpack and tidy"]);
+    CHECK([titles([actions(archive) itemWithTitle:@"Extract To"].submenu) isEqualToString:@"This Folder,Desktop"]);
 
-    auto* compress = [menu(text) itemWithTitle:@"Compress With"].submenu;
+    // Groups of files compress into one archive; mixed selections only offer compress.
+    CHECK([titles(actions(@[text[0], secondText])) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(actions(@[archive[0], text[0]])) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(actions(@[archive[0], secondArchive])) isEqualToString:@"Open in BitSquash,Extract…,Extract To,Extract With,Test Archives…,Checksums…"]);
+    auto* groupLink = BSAppLink(@"compress", @[text[0], secondText], nil, nil);
+    auto* components = [NSURLComponents componentsWithURL:groupLink resolvingAgainstBaseURL:NO];
+    NSUInteger fileCount = 0;
+    for (NSURLQueryItem* item in components.queryItems) if ([item.name isEqualToString:@"file"]) ++fileCount;
+    CHECK(fileCount == 2);
+
+    auto* compress = [actions(text) itemWithTitle:@"Compress With"].submenu;
     CHECK([titles(compress) isEqualToString:@"Zip for anyone,A|B,A|B"]);
     CHECK([[finder presetForItem:[compress itemAtIndex:2] kind:@"save"] isEqualToString:@"custom-2"]);
     // Finder may send a copy of the item without its tag.
@@ -67,8 +89,8 @@ void testFinderMenu() {
     CHECK([finder presetForItem:copy kind:@"save"] == nil);
 
     set(@"preferences/prefs-finder/right-click-menu", @1);
-    CHECK([titles(menu(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To"]);
-    CHECK([titles(menu(text)) isEqualToString:@"Compress…"]);
+    CHECK([titles(actions(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To"]);
+    CHECK([titles(actions(text)) isEqualToString:@"Compress…"]);
     set(@"preferences/prefs-finder/right-click-menu", @0);
     CHECK(menu(text).numberOfItems == 0);
     CHECK(menu(text, FIMenuKindToolbarItemMenu).numberOfItems > 0);

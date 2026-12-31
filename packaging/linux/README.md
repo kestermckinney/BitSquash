@@ -302,8 +302,11 @@ Settings → **Integration** → **GNOME Files** controls the right-click menu:
 
 The settings are published to `$XDG_CONFIG_HOME/BitSquash/nautilus.json`
 together with the current preset names, so changes reach Files immediately.
-Only local `file://` selections are shown; actions on GVfs URIs (`sftp://`,
-`smb://`, etc.) are hidden in this release.
+The actions are grouped under a **BitSquash** submenu. Selecting several files
+and folders offers **Compress** for the whole group, and selecting several
+archives offers the extract and test actions for each archive. Only local
+`file://` selections are shown; actions on GVfs URIs (`sftp://`, `smb://`,
+etc.) are hidden in this release.
 
 ## KDE (Dolphin)
 
@@ -325,6 +328,9 @@ The menus are written to the user directory for the running Plasma version:
 archive types or the right-click menu level change, then refreshes the menu
 cache with `kbuildsycoca6`/`kbuildsycoca5` when available. No root access is
 needed for menu updates; the package only installs the integration marker.
+The menu is a **BitSquash** submenu and passes every selected file to the
+action (`%F`), so selecting several files and folders compresses them into one
+archive, and selecting several archives can extract or test the group.
 
 ## Overrides for packaging
 

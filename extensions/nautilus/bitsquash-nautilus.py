@@ -407,11 +407,26 @@ if Nautilus is not None and GObject is not None:
         def _items(self, specs: Iterable[MenuSpec]) -> list[Any]:
             return [self._make_item(spec) for spec in specs]
 
+        def _grouped_items(self, specs: Iterable[MenuSpec]) -> list[Any]:
+            items = self._items(specs)
+            if not items:
+                return []
+            parent = Nautilus.MenuItem(
+                name="BitSquashNautilus::Menu",
+                label="BitSquash",
+                tip="BitSquash archive actions",
+            )
+            submenu = Nautilus.Menu()
+            for item in items:
+                submenu.append_item(item)
+            parent.set_submenu(submenu)
+            return [parent]
+
         def get_file_items(self, files: Iterable[Any]) -> list[Any]:
-            return self._items(build_file_menu(files, load_state()))
+            return self._grouped_items(build_file_menu(files, load_state()))
 
         def get_background_items(self, current_folder: Any) -> list[Any]:
-            return self._items(build_background_menu(current_folder, load_state()))
+            return self._grouped_items(build_background_menu(current_folder, load_state()))
 
 
 def main() -> int:

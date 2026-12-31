@@ -242,12 +242,16 @@ class NautilusExtensionTests(unittest.TestCase):
             with mock.patch.object(self.mod, "load_state", return_value=state):
                 items = provider.get_file_items([FakeFileInfo("/tmp/a.zip")])
                 background = provider.get_background_items(FakeFileInfo("/tmp/folder", is_dir=True))
-            self.assertTrue(items)
-            self.assertEqual(len(background), 1)
-            labels = [item.props.label for item in items]
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0].props.label, "BitSquash")
+            self.assertTrue(items[0].props.name.startswith("BitSquashNautilus::"))
+            labels = [item.props.label for item in items[0].props.menu.get_items()]
             self.assertIn("Open in BitSquash", labels)
             self.assertIn("Extract Here", labels)
-            self.assertTrue(items[0].props.name.startswith("BitSquashNautilus::"))
+            self.assertEqual(len(background), 1)
+            self.assertEqual(background[0].props.label, "BitSquash")
+            background_labels = [item.props.label for item in background[0].props.menu.get_items()]
+            self.assertEqual(background_labels, ["Compress this Folder with BitSquash…"])
 
 
 if __name__ == "__main__":
