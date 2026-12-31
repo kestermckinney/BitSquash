@@ -1,4 +1,5 @@
 #include "ZipArchive.h"
+#include "NativeFile.h"
 #include "ExtractionPath.h"
 #include "ExtractionWriter.h"
 #include "SourceFilter.h"
@@ -85,13 +86,28 @@ zip_int64_t locateEntry(zip_t* zip, const std::string& rawPath) {
     return idx;
 }
 
-std::string absolutePath(const std::string& path) {
-    std::error_code ec;
-    const fs::path result = fs::absolute(fs::path(path), ec);
-    return (ec ? fs::path(path) : result).string();
+zip_t* openZipFile(const std::string& path, int flags, int* code) {
+#ifdef _WIN32
+    zip_error_t error;
+    zip_error_init(&error);
+    auto* source = zip_source_win32w_create(fs::u8path(path).c_str(), 0, -1, &error);
+    auto* archive = source ? zip_open_from_source(source, flags, &error) : nullptr;
+    if (!archive && source) zip_source_free(source);
+    *code = zip_error_code_zip(&error);
+    zip_error_fini(&error);
+    return archive;
+#else
+    return zip_open(path.c_str(), flags, code);
+#endif
 }
 
-std::int64_t mtimeOfPath(const std::string& path) {
+std::string absolutePath(const std::string& path) {
+    std::error_code ec;
+    const fs::path result = fs::absolute(fs::u8path(path), ec);
+    return ec ? path : native::pathUtf8(result);
+}
+
+std::int64_t mtimeOfPath(const fs::path& path) {
     std::error_code ec;
     const auto ft = fs::last_write_time(path, ec);
     if (ec) return 0;
@@ -168,7 +184,7 @@ ZipArchive& ZipArchive::operator=(ZipArchive&& other) noexcept = default;
 
 Result<ZipArchive> ZipArchive::open(const std::string& path) {
     int err = 0;
-    zip_t* zip = zip_open(path.c_str(), ZIP_RDONLY, &err);
+    zip_t* zip = openZipFile(path, ZIP_RDONLY, &err);
     if (!zip) return Error{err, errorFromCode(err)};
     ZipArchive archive;
     archive.impl_->zip = zip;
@@ -179,7 +195,7 @@ Result<ZipArchive> ZipArchive::open(const std::string& path) {
 
 Result<ZipArchive> ZipArchive::openWritable(const std::string& path) {
     int err = 0;
-    zip_t* zip = zip_open(path.c_str(), 0, &err);
+    zip_t* zip = openZipFile(path, 0, &err);
     if (!zip) return Error{err, errorFromCode(err)};
     ZipArchive archive;
     archive.impl_->zip = zip;
@@ -190,7 +206,7 @@ Result<ZipArchive> ZipArchive::openWritable(const std::string& path) {
 
 Result<ZipArchive> ZipArchive::create(const std::string& path) {
     int err = 0;
-    zip_t* zip = zip_open(path.c_str(), ZIP_CREATE | ZIP_TRUNCATE, &err);
+    zip_t* zip = openZipFile(path, ZIP_CREATE | ZIP_TRUNCATE, &err);
     if (!zip) return Error{err, errorFromCode(err)};
     ZipArchive archive;
     archive.impl_->zip = zip;
@@ -278,7 +294,7 @@ Result<std::vector<ArchiveEntry>> ZipArchive::entries() const {
             (system == ZIP_OPSYS_UNIX || system == ZIP_OPSYS_OS_X)) {
             const auto mode = attributes >> 16;
             entry.mode = mode & 0777;
-            entry.isSymlink = !entry.isDirectory && (mode & S_IFMT) == S_IFLNK;
+            entry.isSymlink = !entry.isDirectory && (mode & 0170000) == 0120000;
         }
         zip_uint32_t commentLen = 0;
         const char* comment = zip_file_get_comment(impl_->zip, i, &commentLen, 0);
@@ -368,6 +384,7 @@ Status ZipArchive::extractEntryTo(const std::string& entryPath, const std::strin
                                   const std::string& password) const {
     if (!isOpen()) return Status::failure(ZIP_ER_INVAL, "Archive is not open");
     const std::string wanted = normalized(entryPath);
+    if (isZoneIdentifierPath(wanted)) return Status::failure(ZIP_ER_INVAL, "Metadata stream is not extracted: " + wanted);
     const zip_int64_t idx = locateEntry(impl_->zip, wanted);
     if (idx < 0) return Status::failure(ZIP_ER_NOENT, "Entry not found: " + wanted);
 
@@ -398,15 +415,15 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
     if (!list) return Status::failure(list.error().code, list.error().message);
 
     std::error_code rootEc;
-    fs::create_directories(destDir, rootEc);
+    fs::create_directories(fs::u8path(destDir), rootEc);
     if (rootEc) return Status::failure(ZIP_ER_OPEN, "Cannot create folder: " + destDir);
-    const auto root = fs::canonical(destDir, rootEc);
+    const auto root = fs::canonical(fs::u8path(destDir), rootEc);
     if (rootEc) return Status::failure(ZIP_ER_OPEN, "Cannot resolve folder: " + destDir);
-    const auto archive = fs::weakly_canonical(path(), rootEc);
+    const auto archive = fs::weakly_canonical(fs::u8path(path()), rootEc);
     if (rootEc) return Status::failure(ZIP_ER_OPEN, "Cannot resolve archive: " + path());
     std::error_code ec;
     const auto included = [&](const ArchiveEntry& entry) {
-        return matchesOnly(options.onlyPaths, entry.path) &&
+        return !isZoneIdentifierPath(entry.path) && matchesOnly(options.onlyPaths, entry.path) &&
                (!options.includeEntry || options.includeEntry(entry));
     };
 
@@ -426,7 +443,7 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
         // A link has no meaning once its folder is dropped.
         if (e.isSymlink && !options.keepDirectoryStructure) continue;
         const auto mapped = options.renameEntry ? options.renameEntry(e.path) : e.path;
-        const auto rel = safeRelative(options.keepDirectoryStructure ? mapped : fs::path(mapped).filename().string());
+        const auto rel = safeRelative(options.keepDirectoryStructure ? mapped : native::pathUtf8(fs::u8path(mapped).filename()));
         if (!rel || !safeRelative(e.path)) return Status::failure(ZIP_ER_INVAL, "Refusing unsafe archive path: " + e.path);
         if (e.isSymlink) {
             if (e.size > 4096) return Status::failure(ZIP_ER_INVAL, "Invalid link: " + e.path);
@@ -436,7 +453,7 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
             done += e.size;
             continue;
         }
-        const auto output = extractionPath(root, *rel, e, options);
+        const auto output = extractionPath(root, fs::u8path(*rel), e, options);
         if (!output) return Status::failure(output.error().code, output.error().message);
         if (!output.value()) {
             done += e.size;
@@ -477,13 +494,21 @@ Status ZipArchive::addFile(const std::string& archivePath, const std::string& so
 
     const std::string dest = normalized(archivePath);
     if (!safeRelative(dest)) return Status::failure(ZIP_ER_INVAL, "Unsafe archive path: " + dest);
+    if (isZoneIdentifierPath(dest) || isZoneIdentifierPath(native::pathUtf8(fs::u8path(sourcePath).filename()))) {
+        return Status::ok();
+    }
     std::error_code ec;
-    if (!fs::is_regular_file(sourcePath, ec)) {
+    if (!fs::is_regular_file(fs::u8path(sourcePath), ec)) {
         return Status::failure(ZIP_ER_NOENT, "Source file not found: " + sourcePath);
     }
 
-    zip_source_t* src =
-        zip_source_file(impl_->zip, sourcePath.c_str(), 0, -1);
+#ifdef _WIN32
+    const auto resolved = fs::canonical(fs::u8path(sourcePath), ec);
+    if (ec) return Status::failure(ZIP_ER_READ, "Cannot resolve source: " + sourcePath);
+    auto* src = zip_source_win32w(impl_->zip, resolved.c_str(), 0, -1);
+#else
+    auto* src = zip_source_file(impl_->zip, sourcePath.c_str(), 0, -1);
+#endif
     if (!src) return Status::failure(ZIP_ER_READ, lastError(impl_->zip));
 
     const zip_int64_t idx = zip_file_add(impl_->zip, dest.c_str(), src,
@@ -498,7 +523,7 @@ Status ZipArchive::addFile(const std::string& archivePath, const std::string& so
         zip_set_file_compression(impl_->zip, static_cast<zip_uint64_t>(idx), ZIP_CM_DEFLATE,
                                  static_cast<zip_uint32_t>(options.compressionLevel));
     }
-    const std::int64_t mtime = mtimeOfPath(sourcePath);
+    const std::int64_t mtime = mtimeOfPath(fs::u8path(sourcePath));
     if (mtime > 0) {
         zip_file_set_mtime(impl_->zip, static_cast<zip_uint64_t>(idx),
                            static_cast<time_t>(mtime), 0);
@@ -517,7 +542,7 @@ Status ZipArchive::addLink(const std::string& archivePath, const std::string& so
     const std::string dest = normalized(archivePath);
     if (!safeRelative(dest)) return Status::failure(ZIP_ER_INVAL, "Unsafe archive path: " + dest);
     std::error_code ec;
-    const auto target = fs::read_symlink(sourcePath, ec).string();
+    const auto target = native::pathUtf8(fs::read_symlink(fs::u8path(sourcePath), ec));
     if (ec) return Status::failure(ZIP_ER_READ, "Cannot read link: " + sourcePath);
     auto* content = std::malloc(target.size());
     if (!content) return Status::failure(ZIP_ER_MEMORY, "Out of memory");
@@ -534,10 +559,12 @@ Status ZipArchive::addLink(const std::string& archivePath, const std::string& so
         return Status::failure(ZIP_ER_INTERNAL, lastNameError(impl_->zip, dest));
     }
     const auto item = static_cast<zip_uint64_t>(index);
+#ifndef _WIN32
     struct stat info {};
     if (lstat(sourcePath.c_str(), &info) == 0) zip_file_set_mtime(impl_->zip, item, info.st_mtime, 0);
+#endif
     if (zip_file_set_external_attributes(impl_->zip, item, 0, ZIP_OPSYS_UNIX,
-                                        static_cast<zip_uint32_t>(S_IFLNK | 0755) << 16) != 0 ||
+                                        static_cast<zip_uint32_t>(0120000 | 0755) << 16) != 0 ||
         (!options.password.empty() && zip_file_set_encryption(impl_->zip, item, ZIP_EM_AES_256,
                                                               options.password.c_str()) != 0)) {
         return Status::failure(ZIP_ER_INTERNAL, lastNameError(impl_->zip, dest));
@@ -562,16 +589,17 @@ Status ZipArchive::addDirectoryEntry(const std::string& archivePath, std::int64_
 Status ZipArchive::addPath(const std::string& sourcePath, const std::string& archivePrefix,
                            const AddOptions& options) {
     std::error_code ec;
+    const auto source = fs::u8path(sourcePath);
     if (options.linkRoot.empty()) {
         auto rooted = options;
-        rooted.linkRoot = sourcePath;
+        rooted.linkRoot = source;
         return addPath(sourcePath, archivePrefix, rooted);
     }
-    if (!fs::exists(fs::symlink_status(sourcePath, ec))) {
+    if (!fs::exists(fs::symlink_status(source, ec))) {
         return Status::failure(ZIP_ER_NOENT, "Source not found: " + sourcePath);
     }
     const std::string prefix = normalized(archivePrefix);
-    if (!includeSource(options, sourcePath, prefix.empty() ? fs::path(sourcePath).filename().string() : prefix)) {
+    if (!includeSource(options, source, prefix.empty() ? native::pathUtf8(source.filename()) : prefix)) {
         return Status::ok();
     }
     if (!prefix.empty() && !safeRelative(prefix)) {
@@ -591,26 +619,26 @@ Status ZipArchive::addPath(const std::string& sourcePath, const std::string& arc
         return Status::ok();
     };
 
-    const auto link = sourceLink(sourcePath, options.linkRoot);
+    const auto link = sourceLink(source, options.linkRoot);
     if (link == SourceLink::Skip) return Status::ok();
     if (link == SourceLink::Keep) {
-        const auto name = prefix.empty() ? fs::path(sourcePath).filename().string() : prefix;
+        const auto name = prefix.empty() ? native::pathUtf8(source.filename()) : prefix;
         const auto parents = ensureParentDirs(name);
         return parents ? addLink(name, sourcePath, options) : parents;
     }
 
-    if (fs::is_directory(sourcePath, ec)) {
+    if (fs::is_directory(source, ec)) {
         if (!prefix.empty()) {
             const std::size_t slash = prefix.find_last_of('/');
             if (slash != std::string::npos) {
                 Status st = ensureParentDirs(prefix);
                 if (!st) return st;
             }
-            Status st = addDirectoryEntry(prefix, mtimeOfPath(sourcePath));
+            Status st = addDirectoryEntry(prefix, mtimeOfPath(fs::u8path(sourcePath)));
             if (!st) return st;
         }
         std::vector<fs::path> children;
-        for (fs::directory_iterator it(sourcePath, fs::directory_options::skip_permission_denied, ec), end;
+        for (fs::directory_iterator it(source, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
             children.push_back(it->path());
         }
@@ -618,19 +646,19 @@ Status ZipArchive::addPath(const std::string& sourcePath, const std::string& arc
         for (const auto& child : children) {
             if (!options.excludedOutput.empty() &&
                 fs::weakly_canonical(child, ec) == options.excludedOutput) continue;
-            const std::string childName = child.filename().string();
+            const std::string childName = native::pathUtf8(child.filename());
             if (!options.includeHidden && !childName.empty() && childName[0] == '.') continue;
             const std::string childArchive =
                 prefix.empty() ? childName : prefix + "/" + childName;
-            Status st = addPath(child.string(), childArchive, options);
+            Status st = addPath(native::pathUtf8(child), childArchive, options);
             if (!st) return st;
         }
         return Status::ok();
     }
 
-    if (fs::is_regular_file(sourcePath, ec)) {
+    if (fs::is_regular_file(fs::u8path(sourcePath), ec)) {
         const std::string dest =
-            prefix.empty() ? fs::path(sourcePath).filename().string() : prefix;
+            prefix.empty() ? native::pathUtf8(source.filename()) : prefix;
         Status st = ensureParentDirs(dest);
         if (!st) return st;
         return addFile(dest, sourcePath, options);

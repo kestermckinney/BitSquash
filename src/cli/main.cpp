@@ -1,5 +1,6 @@
 #include "core/ArchiveAccess.h"
 #include "core/PresetRules.h"
+#include "engine/NativeFile.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -52,6 +53,7 @@ struct Args {
     bool flat = false;
     bool noOverwrite = false;
     bool includeHidden = false;
+    bool removeSystemClutter = false;
 };
 
 void printUsage() {
@@ -67,6 +69,7 @@ void printUsage() {
         "                    [--flat] [--no-overwrite] [--preset NAME]\n"
         "  bitsquash compress <path>... --out <archive> [--level 0-9]\n"
         "                    [--password P] [--include-hidden] [--preset NAME]\n"
+        "                    [--remove-system-clutter-files]\n"
         "                    [--format FORMAT] [--one-per-file] [--split-size BYTES]\n"
         "  With --one-per-file, --out names an output folder.\n"
         "  Use --password-stdin to read a password from standard input.\n"
@@ -107,7 +110,11 @@ std::string isoTime(std::int64_t epochSeconds) {
     if (epochSeconds <= 0) return {};
     std::time_t t = static_cast<std::time_t>(epochSeconds);
     std::tm tm{};
+#ifdef Q_OS_WIN
+    gmtime_s(&tm, &t);
+#else
     gmtime_r(&t, &tm);
+#endif
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm);
     return buf;
@@ -130,9 +137,7 @@ std::string humanSize(std::uint64_t bytes) {
     return buf;
 }
 
-int parseArgs(int argc, char** argv, Args& args) {
-    std::vector<std::string> tokens;
-    for (int i = 1; i < argc; ++i) tokens.emplace_back(argv[i]);
+int parseArgs(const std::vector<std::string>& tokens, Args& args) {
     if (tokens.empty()) return -1;
 
     std::size_t i = 0;
@@ -179,6 +184,8 @@ int parseArgs(int argc, char** argv, Args& args) {
             args.noOverwrite = true;
         } else if (t == "--include-hidden") {
             args.includeHidden = true;
+        } else if (t == "--remove-system-clutter-files" || t == "--remove-mac-only-files") {
+            args.removeSystemClutter = true;
         } else if (t == "--one-per-file") {
             args.onePerFile = true;
         } else if (t == "--split-size") {
@@ -399,7 +406,7 @@ int cmdExtract(const Args& args) {
     auto destination = args.to;
     const auto source = QString::fromStdString(args.positionals[0]);
     const auto folder = extraFolderName(args.extraFolder, source, entries.value(), opts);
-    if (!folder.isEmpty()) destination = (fs::path(destination) / folder.toStdString()).string();
+    if (!folder.isEmpty()) destination = native::pathUtf8(fs::u8path(destination) / fs::u8path(folder.toStdString()));
     Status st = archive.value().extract(destination, opts);
     if (!st) {
         std::cerr << "Extract failed: " << st.error.message << "\n";
@@ -430,12 +437,12 @@ int cmdCompress(const Args& args) {
         std::cerr << "compress requires --out <archive>\n";
         return 2;
     }
-    const fs::path outPath(args.out);
+    const auto outPath = fs::u8path(args.out);
     if (outPath.has_parent_path()) {
         std::error_code ec;
         fs::create_directories(outPath.parent_path(), ec);
     }
-    std::string outputName = args.format.empty() && !args.onePerFile ? outPath.filename().string()
+    std::string outputName = args.format.empty() && !args.onePerFile ? native::pathUtf8(outPath.filename())
         : "archive." + (args.format.empty() ? std::string("zip") : args.format);
     std::transform(outputName.begin(), outputName.end(), outputName.begin(),
                    [](unsigned char character) { return std::tolower(character); });
@@ -465,11 +472,12 @@ int cmdCompress(const Args& args) {
     add.compressionLevel = args.level;
     add.extraParameters = args.extraParameters;
     add.includeHidden |= args.includeHidden;
+    add.removeSystemClutter |= args.removeSystemClutter;
     add.password = args.password;
     add.splitBytes = args.splitBytes;
     std::vector<fs::path> inputs;
     for (const auto& input : args.positionals) {
-        auto path = fs::path(input).lexically_normal();
+        auto path = fs::u8path(input).lexically_normal();
         if (path.filename().empty()) path = path.parent_path();
         if (path.filename() == ".") path = fs::absolute(path).parent_path();
         inputs.push_back(std::move(path));
@@ -486,7 +494,7 @@ int cmdCompress(const Args& args) {
         std::string extension = args.format.empty() ? "zip" : args.format;
         if (!extension.empty() && extension.front() == '.') extension.erase(0, 1);
         for (const auto& input : inputs) {
-            auto output = outPath / (input.filename().string() + "." + extension);
+            auto output = outPath / fs::u8path(native::pathUtf8(input.filename()) + "." + extension);
             if (fs::exists(output) || std::find(outputs.begin(), outputs.end(), output) != outputs.end()) {
                 std::cerr << "An output already exists: " << output << "\n";
                 return 1;
@@ -499,7 +507,7 @@ int cmdCompress(const Args& args) {
                 std::cerr << "Cannot write archive: " << result.error.message << "\n";
                 return 1;
             }
-            std::cout << "Created " << outputs[index].string() << (args.splitBytes ? ".001" : "") << "\n";
+            std::cout << "Created " << native::pathUtf8(outputs[index]) << (args.splitBytes ? ".001" : "") << "\n";
         }
         return 0;
     }
@@ -518,7 +526,7 @@ int cmdOpen(const Args& args) {
         return 2;
     }
     std::error_code error;
-    const auto archive = fs::absolute(args.positionals[0], error);
+    const auto archive = fs::absolute(fs::u8path(args.positionals[0]), error);
     if (error || !fs::is_regular_file(archive, error)) {
         std::cerr << "Archive not found\n";
         return 1;
@@ -537,8 +545,21 @@ int cmdOpen(const Args& args) {
     }
     command << QString::fromStdString(archive.string());
     return QProcess::execute("/usr/bin/open", command) == 0 ? 0 : 1;
+#elif defined(Q_OS_WIN)
+    const auto gui = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("BitSquash.exe"));
+    if (QProcess::startDetached(gui, {QString::fromStdString(native::pathUtf8(archive))})) return 0;
+    std::cerr << "Cannot launch BitSquash.exe\n";
+    return 1;
 #else
-    std::cerr << "The BitSquash desktop launcher currently requires macOS\n";
+    QStringList candidates;
+    const auto sibling = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("bitsquash-gui"));
+    if (QFileInfo(sibling).isExecutable()) candidates << sibling;
+    const auto found = QStandardPaths::findExecutable(QStringLiteral("bitsquash-gui"));
+    if (!found.isEmpty()) candidates << found;
+    for (const auto& gui : candidates) {
+        if (QProcess::startDetached(gui, {QString::fromStdString(native::pathUtf8(archive))})) return 0;
+    }
+    std::cerr << "Cannot launch bitsquash-gui\n";
     return 1;
 #endif
 }
@@ -585,7 +606,7 @@ bool applyPreset(Args& args) {
         args.layout.respectGitIgnore = value("follow-gitignore-files", false).toBool();
         args.layout.dateFromNewestFile = value("date-the-archive-like-its-newest-file", false).toBool();
         args.add.includeHidden = value("include-hidden-files", false).toBool();
-        args.add.removeMacFiles = value("remove-mac-only-files").toBool();
+        args.add.removeSystemClutter = value("remove-system-clutter-files").toBool();
         if (args.format == "zip") args.add.archiveComment = value("archive-comment").toString().toStdString();
         if (const auto index = presetFilterIndex(kind, *found)) {
             applySaveFilter(archiveFilters()[index - 1], args.add, args.layout);
@@ -609,7 +630,7 @@ bool applyPreset(Args& args) {
         args.skipEmpty = value("skip-empty-folders", false).toBool();
         if (args.to.empty() && !args.positionals.empty()) {
             const auto location = value("extract-to").toInt();
-            if (location == 0) args.to = fs::absolute(args.positionals.front()).parent_path().string();
+            if (location == 0) args.to = bs::native::pathUtf8(fs::absolute(fs::u8path(args.positionals.front())).parent_path());
             if (location == 1) args.to = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation).toStdString();
             if (location == 2) args.to = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation).toStdString();
             if (location == 4) args.to = value("chosen-folder").toString().toStdString();
@@ -630,7 +651,13 @@ int main(int argc, char** argv) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, folder);
     }
     Args args;
-    const int parseResult = parseArgs(argc, argv, args);
+    std::vector<std::string> tokens;
+#ifdef Q_OS_WIN
+    for (const auto& argument : app.arguments().mid(1)) tokens.push_back(argument.toStdString());
+#else
+    for (int i = 1; i < argc; ++i) tokens.emplace_back(argv[i]);
+#endif
+    const int parseResult = parseArgs(tokens, args);
     if (parseResult == -1) {
         printUsage();
         return 2;

@@ -7,6 +7,9 @@
 
 namespace bs {
 
+// Whether a part of the archive view shows, such as "sidebar", "inspector", "path-bar" or "hidden".
+bool viewChoice(const QString& name);
+
 class ArchiveScreen final : public QWebEngineView {
     Q_OBJECT
 
@@ -17,10 +20,10 @@ public:
     void setEntryPreview(const QJsonObject& preview);
     void setThumbnails(const QJsonObject& thumbnails);
     void setFavorites(const QJsonArray& favorites);
+    void setRecent(const QJsonArray& paths);
 
 signals:
     void archiveAction(const QString& action, const QString& path);
-    void previewRequested(const QString& screen);
     void helpRequested(const QString& text);
 
 private:
@@ -33,6 +36,5 @@ private:
 
 void showPreferences(QWidget* parent, const QString& screen,
                      std::function<void(const QString&)> action = {});
-void showScreenGallery(QWidget* parent, const QString& screen = {});
 
 } // namespace bs

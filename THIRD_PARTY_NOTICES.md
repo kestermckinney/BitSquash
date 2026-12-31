@@ -17,6 +17,9 @@ The app also contains the software below. In the app, the license texts are in
 | [XZ Utils](https://tukaani.org/xz/) (liblzma) | 0BSD | `third_party/xz/COPYING` |
 | [Zstandard](https://facebook.github.io/zstd/) | BSD-3-Clause | `third_party/zstd/LICENSE` |
 | [7-Zip](https://www.7-zip.org) (`7zz`, a separate program) | LGPL-2.1-or-later, BSD, and the unRAR restriction | `License.txt` of the 7-Zip release |
+| [zlib](https://zlib.net/) (Windows build) | zlib | vcpkg `share/zlib/copyright` |
+| [bzip2](https://sourceware.org/bzip2/) (Windows build) | bzip2-1.0.6 | vcpkg `share/bzip2/copyright` |
+| [libxml2](https://gitlab.gnome.org/GNOME/libxml2/) (Windows build) | MIT | vcpkg `share/libxml2/copyright` |
 | [Gabarito](https://github.com/naipefoundry/gabarito) (title font) | OFL-1.1 | [Open Font License](https://openfontlicense.org) |
 
 The other folders in `third_party` hold source code that is not part of the app

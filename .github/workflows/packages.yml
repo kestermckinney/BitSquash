@@ -1,0 +1,325 @@
+name: Linux Packages
+
+# Builds the Arch, Ubuntu 24.04, Debian 13 and Fedora RPM repositories for each
+# published release and deploys them to GitHub Pages. One-time setup (signing
+# secrets and Pages) is described in packaging/linux/README.md.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch: {}
+
+concurrency:
+  group: linux-packages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+env:
+  FEDORA_RELEASES: "44 45"
+
+jobs:
+  ubuntu-2404:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check release version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(sed -n 's/^project(BitSquash VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          [ "$TAG" = "v$version" ] || { echo "Tag $TAG does not match version $version"; exit 1; }
+          package_version="$(sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p' debian/changelog)"
+          [ "$package_version" = "$version-1" ] || {
+            echo "Update debian/changelog to $version-1 before publishing packages"
+            exit 1
+          }
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential fakeroot dpkg-dev debhelper cmake ninja-build pkg-config \
+            qt6-base-dev qt6-webengine-dev qt6-pdf-dev qt6-webchannel-dev \
+            qt6-webengine-dev-tools qml6-module-qtwebengine \
+            libssl-dev zlib1g-dev libbz2-dev libxml2-dev liblzma-dev libzstd-dev \
+            libgl1-mesa-dev desktop-file-utils appstream \
+            python3-nautilus 7zip apt-utils gnupg
+
+      - name: Build Debian packages
+        run: |
+          dpkg-buildpackage -us -uc -b
+          mkdir -p site/apt-debs
+          cp ../bitsquash_*.deb ../bitsquash-gnome_*.deb ../bitsquash-kde_*.deb site/apt-debs/
+
+      - name: Build signed APT repository
+        env:
+          PACKAGE_GPG_PRIVATE_KEY: ${{ secrets.PACKAGE_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.PACKAGE_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$PACKAGE_GPG_PRIVATE_KEY" ]; then
+            echo "Set the PACKAGE_GPG_PRIVATE_KEY repository secret first"
+            exit 1
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$PACKAGE_GPG_PRIVATE_KEY" | gpg --batch --import
+          export GPG_KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}')"
+          [ -n "$GPG_KEY_ID" ] || { echo "No signing key imported"; exit 1; }
+          packaging/linux/build_apt_repo.sh "$PWD/site" noble amd64 "$PWD/site/apt-debs"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apt-noble-site
+          path: site/apt/noble
+          retention-days: 3
+
+  debian-13:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check release version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(sed -n 's/^project(BitSquash VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          [ "$TAG" = "v$version" ] || { echo "Tag $TAG does not match version $version"; exit 1; }
+          package_version="$(sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p' debian/changelog)"
+          [ "$package_version" = "$version-1" ] || {
+            echo "Update debian/changelog to $version-1 before publishing packages"
+            exit 1
+          }
+
+      - name: Build signed APT repository in Debian 13
+        env:
+          PACKAGE_GPG_PRIVATE_KEY: ${{ secrets.PACKAGE_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.PACKAGE_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$PACKAGE_GPG_PRIVATE_KEY" ]; then
+            echo "Set the PACKAGE_GPG_PRIVATE_KEY repository secret first"
+            exit 1
+          fi
+          printf '%s\n' "$PACKAGE_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/package-key.asc"
+          chmod 600 "$RUNNER_TEMP/package-key.asc"
+          mkdir -p site
+          docker run --rm \
+            -v "$PWD:/host:ro" \
+            -v "$PWD/site:/site" \
+            -v "$RUNNER_TEMP/package-key.asc:/run/package-key.asc:ro" \
+            -e GPG_PASSPHRASE \
+            debian:trixie bash -eu -o pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                build-essential fakeroot dpkg-dev debhelper cmake ninja-build pkg-config \
+                qt6-base-dev qt6-webengine-dev qt6-pdf-dev qt6-webchannel-dev \
+                qt6-webengine-dev-tools qml6-module-qtwebengine \
+                libssl-dev zlib1g-dev libbz2-dev libxml2-dev liblzma-dev libzstd-dev \
+                libgl1-mesa-dev desktop-file-utils appstream \
+                python3-nautilus 7zip apt-utils gnupg
+              mkdir -p /home/builder/src
+              cp -a /host/. /home/builder/src/
+              cd /home/builder/src
+              dpkg-buildpackage -us -uc -b
+              mkdir -p /tmp/debs
+              cp ../bitsquash_*.deb ../bitsquash-gnome_*.deb ../bitsquash-kde_*.deb /tmp/debs/
+              export GNUPGHOME=/tmp/gnupg
+              install -d -m700 "$GNUPGHOME"
+              gpg --batch --import /run/package-key.asc
+              export GPG_KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: "/^sec/{print \$5; exit}")"
+              [ -n "$GPG_KEY_ID" ] || { echo "No signing key imported"; exit 1; }
+              bash packaging/linux/build_apt_repo.sh /site trixie amd64 /tmp/debs
+            '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apt-trixie-site
+          path: site/apt/trixie
+          retention-days: 3
+
+  fedora:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check release version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(sed -n 's/^project(BitSquash VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          [ "$TAG" = "v$version" ] || { echo "Tag $TAG does not match version $version"; exit 1; }
+
+      - name: Build signed DNF repositories
+        env:
+          PACKAGE_GPG_PRIVATE_KEY: ${{ secrets.PACKAGE_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.PACKAGE_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$PACKAGE_GPG_PRIVATE_KEY" ]; then
+            echo "Set the PACKAGE_GPG_PRIVATE_KEY repository secret first"
+            exit 1
+          fi
+          printf '%s\n' "$PACKAGE_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/package-key.asc"
+          chmod 600 "$RUNNER_TEMP/package-key.asc"
+          mkdir -p site
+          for release in $FEDORA_RELEASES; do
+            echo "Building Fedora $release packages"
+            docker run --rm \
+              -v "$PWD:/host:ro" \
+              -v "$PWD/site:/site" \
+              -v "$RUNNER_TEMP/package-key.asc:/run/package-key.asc:ro" \
+              -e GPG_PASSPHRASE \
+              -e FEDORA_RELEASE="$release" \
+              "fedora:$release" bash -eu -o pipefail -c '
+                dnf install -y --setopt=install_weak_deps=False \
+                  rpm-build rpm-sign createrepo_c gnupg2 git tar gzip
+                useradd -m builder
+                mkdir -p /home/builder/src
+                cp -a /host/. /home/builder/src/
+                dnf --setopt=install_weak_deps=False builddep -y \
+                  /home/builder/src/packaging/linux/fedora/bitsquash.spec
+                chown -R builder:builder /home/builder/src
+                su -s /bin/bash builder -c "cd /home/builder/src && HOME=/home/builder packaging/linux/build_rpm.sh"
+                export GNUPGHOME=/tmp/gnupg
+                install -d -m700 "$GNUPGHOME"
+                gpg --batch --import /run/package-key.asc
+                export GPG_KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: "/^sec/{print \$5; exit}")"
+                [ -n "$GPG_KEY_ID" ] || { echo "No signing key imported"; exit 1; }
+                bash /home/builder/src/packaging/linux/build_dnf_repo.sh \
+                  /site "$FEDORA_RELEASE" x86_64 /home/builder/src/build/packages
+              '
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dnf-site
+          path: site/rpm
+          retention-days: 3
+
+  arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build signed Pacman repository
+        env:
+          PACKAGE_GPG_PRIVATE_KEY: ${{ secrets.PACKAGE_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.PACKAGE_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$PACKAGE_GPG_PRIVATE_KEY" ]; then
+            echo "Set the PACKAGE_GPG_PRIVATE_KEY repository secret first"
+            exit 1
+          fi
+          printf '%s\n' "$PACKAGE_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/package-key.asc"
+          chmod 600 "$RUNNER_TEMP/package-key.asc"
+          mkdir -p site
+          docker run --rm \
+            -v "$PWD:/host:ro" \
+            -v "$PWD/site:/site" \
+            -v "$RUNNER_TEMP/package-key.asc:/run/package-key.asc:ro" \
+            -e GPG_PASSPHRASE \
+            archlinux:latest bash -eu -o pipefail -c '
+              pacman -Syu --noconfirm
+              pacman -S --needed --noconfirm \
+                base-devel cmake ninja git qt6-base qt6-webengine qt6-webchannel \
+                qt6-declarative openssl zlib bzip2 xz zstd libxml2 brotli \
+                nautilus-python sushi 7zip gnupg
+              useradd -m builder
+              mkdir -p /home/builder/src
+              cp -a /host/. /home/builder/src/
+              chown -R builder:builder /home/builder/src
+              su -s /bin/bash builder -c "cd /home/builder/src && HOME=/home/builder packaging/linux/build_arch.sh"
+              export GNUPGHOME=/tmp/gnupg
+              install -d -m700 "$GNUPGHOME"
+              gpg --batch --import /run/package-key.asc
+              export GPG_KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: "/^sec/{print \$5; exit}")"
+              [ -n "$GPG_KEY_ID" ] || { echo "No signing key imported"; exit 1; }
+              bash /home/builder/src/packaging/linux/build_pacman_repo.sh \
+                /site x86_64 /home/builder/src/build/packages
+            '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-site
+          path: site/arch/x86_64
+          retention-days: 3
+
+  deploy:
+    needs: [ubuntu-2404, debian-13, fedora, arch]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: apt-noble-site
+          path: public/apt/noble
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apt-trixie-site
+          path: public/apt/trixie
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dnf-site
+          path: public/rpm
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: arch-site
+          path: public/arch/x86_64
+
+      - name: Add public key and index
+        env:
+          PACKAGE_GPG_PRIVATE_KEY: ${{ secrets.PACKAGE_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$PACKAGE_GPG_PRIVATE_KEY" ]; then
+            echo "Set the PACKAGE_GPG_PRIVATE_KEY repository secret first"
+            exit 1
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$PACKAGE_GPG_PRIVATE_KEY" | gpg --batch --import
+          key_id="$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}')"
+          gpg --batch --armor --export "$key_id" > public/key.asc
+          gpg --batch --export "$key_id" > public/key.gpg
+          cp packaging/linux/install.sh public/install.sh
+          chmod 0755 public/install.sh
+          cat > public/index.html <<'HTML'
+          <!doctype html>
+          <meta charset="utf-8">
+          <title>BitSquash packages</title>
+          <h1>BitSquash packages</h1>
+          <p>Install BitSquash with one command on Ubuntu 24.04 derivatives, Debian 13, Fedora 44/45 and Arch Linux:</p>
+          <pre>curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash</pre>
+          <ul>
+            <li><a href="install.sh">install.sh</a></li>
+            <li><a href="key.asc">Package signing key (ASCII armored)</a></li>
+            <li><a href="apt/noble/">APT repository (Ubuntu 24.04 / noble, amd64)</a></li>
+            <li><a href="apt/trixie/">APT repository (Debian 13 / trixie, amd64)</a></li>
+            <li><a href="rpm/">DNF repository (Fedora 44/45, x86_64)</a></li>
+            <li><a href="arch/x86_64/">Pacman repository (Arch Linux, x86_64)</a></li>
+          </ul>
+          <p>Setup instructions are in packaging/linux/README.md in the BitSquash repository.</p>
+          HTML
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4

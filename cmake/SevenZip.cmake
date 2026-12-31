@@ -1,4 +1,4 @@
-option(BITSQUASH_FETCH_7ZIP "Download the pinned 7-Zip console tool for macOS" OFF)
+option(BITSQUASH_FETCH_7ZIP "Download the pinned 7-Zip console tool" OFF)
 set(BITSQUASH_7ZZ_EXECUTABLE "" CACHE FILEPATH "Path to a 7-Zip 7zz executable to bundle")
 if(APPLE AND BITSQUASH_FETCH_7ZIP AND NOT BITSQUASH_7ZZ_EXECUTABLE)
     # 7-Zip publishes one download for each processor type. A universal app needs both.
@@ -33,4 +33,29 @@ if(APPLE AND BITSQUASH_FETCH_7ZIP AND NOT BITSQUASH_7ZZ_EXECUTABLE)
         set(sevenzip_tools "${sevenzip_root}/universal/7zz")
     endif()
     set(BITSQUASH_7ZZ_EXECUTABLE "${sevenzip_tools}")
+endif()
+
+if(WIN32 AND BITSQUASH_FETCH_7ZIP AND NOT BITSQUASH_7ZZ_EXECUTABLE)
+    set(sevenzip_root "${CMAKE_BINARY_DIR}/../dependencies/7zip-26.06/windows-x64")
+    file(MAKE_DIRECTORY "${sevenzip_root}")
+    file(DOWNLOAD "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe"
+        "${sevenzip_root}/7zr.exe"
+        EXPECTED_HASH SHA256=e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc
+        TLS_VERIFY ON TIMEOUT 60)
+    file(DOWNLOAD "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe"
+        "${sevenzip_root}/7z2606-x64.exe"
+        EXPECTED_HASH SHA256=9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec
+        TLS_VERIFY ON TIMEOUT 60)
+    if(NOT EXISTS "${sevenzip_root}/7z.exe" OR NOT EXISTS "${sevenzip_root}/7z.dll" OR
+       NOT EXISTS "${sevenzip_root}/License.txt")
+        execute_process(COMMAND "${sevenzip_root}/7zr.exe" e "${sevenzip_root}/7z2606-x64.exe"
+            "-o${sevenzip_root}" -y 7z.exe 7z.dll License.txt
+            COMMAND_ERROR_IS_FATAL ANY OUTPUT_QUIET)
+    endif()
+    foreach(file 7z.exe 7z.dll License.txt)
+        if(NOT EXISTS "${sevenzip_root}/${file}")
+            message(FATAL_ERROR "Could not stage ${file} from the pinned Windows 7-Zip installer")
+        endif()
+    endforeach()
+    set(BITSQUASH_7ZZ_EXECUTABLE "${sevenzip_root}/7z.exe")
 endif()

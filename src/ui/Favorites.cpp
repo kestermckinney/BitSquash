@@ -2,7 +2,6 @@
 
 #include "ArchiveScreen.h"
 #include "Preferences.h"
-#include "platform/DesktopServices.h"
 
 #include <QCheckBox>
 #include <QDialog>
@@ -171,7 +170,6 @@ void MainWindow::manageFavorites() {
     settings.sync();
     settings.setValue(QStringLiteral("preferences/prefs-places/") + trashKey, trash->isChecked());
     updateFavorites();
-    notifyFinderSettings();
 }
 
 } // namespace bs

@@ -74,7 +74,7 @@ void writeTar(const fs::path& path, const std::vector<TarItem>& items) {
 }
 
 void writeZipLinks(const fs::path& path, const std::vector<TarItem>& items) {
-    zip_t* zip = zip_open(path.c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
+    zip_t* zip = zip_open(path.string().c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
     for (const auto& item : items) {
         const auto index = zip_file_add(zip, item.name.c_str(),
             zip_source_buffer(zip, item.content.data(), item.content.size(), 0), ZIP_FL_ENC_UTF_8);
@@ -87,7 +87,7 @@ void writeZipLinks(const fs::path& path, const std::vector<TarItem>& items) {
 std::vector<std::string> filesIn(const fs::path& folder) {
     std::vector<std::string> names;
     for (const auto& item : fs::recursive_directory_iterator(folder)) {
-        names.push_back(item.path().lexically_relative(folder).string());
+        names.push_back(item.path().lexically_relative(folder).generic_string());
     }
     std::sort(names.begin(), names.end());
     return names;
@@ -131,6 +131,9 @@ private slots:
     void testsDiskImages();
     void extractsIsoTwice();
     void unusualZipNames();
+    void rejectsWindowsDevicePaths();
+    void skipsSystemClutter();
+    void omitsZoneIdentifierStreams();
     void entryParents();
 };
 
@@ -140,7 +143,7 @@ void EngineTests::createAddExtractRoundTrip() {
     const fs::path root = tmp.path().toStdString();
 
     writeFile(root / "source" / "a.txt", "hello world\n");
-    writeFile(root / "source" / "sub" / "b.bin", std::string("\0\1\2\3binary\0", 13));
+    writeFile(root / "source" / "sub" / "b.bin", std::string("\0\1\2\3binary\0", 11));
     writeFile(root / "source" / ".hidden", "secret");
     fs::create_directories(root / "source" / "empty");
     const auto lastMonth = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
@@ -198,7 +201,7 @@ void EngineTests::createAddExtractRoundTrip() {
     QVERIFY2(ex, ex.error.message.c_str());
     QCOMPARE(readFile(extractDir / "Folder" / "a.txt"), std::string("hello world\n"));
     QCOMPARE(readFile(extractDir / "Folder" / "sub" / "b.bin"),
-             std::string("\0\1\2\3binary\0", 13));
+             std::string("\0\1\2\3binary\0", 11));
     QVERIFY(fs::is_directory(extractDir / "Folder" / "empty"));
 
     // Extract only selected entries.
@@ -645,10 +648,10 @@ void EngineTests::linksAndPermissionsRoundTrip() {
     fs::create_directories(root / "outside-folder");
     fs::create_symlink("real.txt", input / "file-link");
     fs::create_symlink("../real.txt", input / "bin" / "parent-link");
-    fs::create_symlink("bin", input / "folder-link");
+    fs::create_directory_symlink("bin", input / "folder-link");
     fs::create_symlink("missing", input / "dangling-link");
     fs::create_symlink(root / "outside.txt", input / "outside-link");
-    fs::create_symlink(root / "outside-folder", input / "outside-folder-link");
+    fs::create_directory_symlink(root / "outside-folder", input / "outside-folder-link");
 
     const auto archive = root / name.toStdString();
     const auto created = createArchiveFile(archive, {input}, ArchiveFormat(format));
@@ -675,9 +678,11 @@ void EngineTests::linksAndPermissionsRoundTrip() {
     QVERIFY(!fs::is_symlink(output / "outside-link"));
     QCOMPARE(readFile(output / "outside-link"), std::string("outside"));
     QVERIFY(!fs::exists(fs::symlink_status(output / "outside-folder-link")));
+#ifndef Q_OS_WIN
     QCOMPARE(permissions(output / "bin" / "run.sh") & 0111, permissions(input / "bin" / "run.sh") & 0111);
     // ISO images are read-only by design and mark every file executable.
     if (ArchiveFormat(format) != ArchiveFormat::Iso) QCOMPARE(permissions(output / "real.txt") & 0111, 0u);
+#endif
 }
 
 void EngineTests::escapingLinksAreSkipped_data() {
@@ -908,6 +913,110 @@ void EngineTests::unusualZipNames() {
     QVERIFY(opened.value().test(""));
     const auto read = opened.value().readEntry("folder/file.txt", 100);
     QVERIFY(read);
+}
+
+void EngineTests::rejectsWindowsDevicePaths() {
+#ifndef Q_OS_WIN
+    QSKIP("Windows path rules only");
+#endif
+    QTemporaryDir tmp;
+    const auto root = fs::u8path(tmp.path().toStdString());
+    for (const auto* entry : {"CON.txt", "folder/AUX", "trailing.", "stream:payload"}) {
+        writeZipLinks(root / "unsafe.zip", {{entry, '0', "data"}});
+        auto archive = ArchiveReader::open((root / "unsafe.zip").string());
+        QVERIFY(archive);
+        QVERIFY(!archive.value().extract((root / "output").string(), {}));
+    }
+}
+
+void EngineTests::skipsSystemClutter() {
+    QVERIFY(isSystemMetadata(fs::path("Thumbs.db")));
+    QVERIFY(isSystemMetadata(fs::path("folder/desktop.ini")));
+    QVERIFY(isSystemMetadata(fs::path(".directory")));
+    QVERIFY(isSystemMetadata(fs::path(".nfs0001")));
+    QVERIFY(isSystemMetadata(fs::path("lost+found")));
+    QVERIFY(isSystemMetadataPath("folder/Thumbs.db"));
+    QVERIFY(isSystemMetadataPath("__MACOSX/junk"));
+    QVERIFY(!isSystemMetadataPath("folder/notes.txt"));
+    QVERIFY(!isSystemMetadata(fs::path("notes.tmp")));
+    QVERIFY(!isSystemMetadata(fs::path("shortcut.lnk")));
+    QVERIFY(!isSystemMetadata(fs::path("core")));
+    QVERIFY(!isSystemMetadata(fs::path("report.dmp")));
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const fs::path root = tmp.path().toStdString();
+    writeFile(root / "input" / "keep.txt", "keep");
+    writeFile(root / "input" / "notes.tmp", "tmp");
+    writeFile(root / "input" / "shortcut.lnk", "lnk");
+    writeFile(root / "input" / "report.dmp", "dmp");
+    writeFile(root / "input" / ".env", "env");
+    writeFile(root / "input" / "Thumbs.db", "thumb");
+    writeFile(root / "input" / "desktop.ini", "ini");
+    writeFile(root / "input" / "~$Report.docx", "lock");
+    writeFile(root / "input" / "aquota.user", "quota");
+    writeFile(root / "input" / ".directory", "kde");
+    writeFile(root / "input" / ".nfs00001", "nfs");
+    writeFile(root / "input" / ".fuse_hidden0001", "fuse");
+    writeFile(root / "input" / "lost+found" / "old", "lost");
+    writeFile(root / "input" / ".Trash-1000" / "old", "trash");
+    writeFile(root / "input" / "$RECYCLE.BIN" / "old", "recycle");
+    writeFile(root / "input" / "__MACOSX" / "junk", "junk");
+    writeFile(root / "input" / ".DS_Store", "store");
+    writeFile(root / "input" / "notes.txt:Zone.Identifier", "zone");
+    {
+        auto archive = ZipArchive::create((root / "out.zip").string());
+        QVERIFY2(archive.ok(), archive.ok() ? "" : archive.error().message.c_str());
+        AddOptions options;
+        options.includeHidden = true;
+        options.removeSystemClutter = true;
+        const auto added = archive.value().addPath((root / "input").string(), "input", options);
+        QVERIFY2(added, added.error.message.c_str());
+        const auto saved = archive.value().save();
+        QVERIFY2(saved, saved.error.message.c_str());
+    }
+    auto opened = ZipArchive::open((root / "out.zip").string());
+    QVERIFY2(opened.ok(), opened.ok() ? "" : opened.error().message.c_str());
+    auto list = opened.value().entries();
+    QVERIFY2(list.ok(), list.ok() ? "" : list.error().message.c_str());
+    for (const auto* kept : {"input/keep.txt", "input/notes.tmp", "input/shortcut.lnk", "input/report.dmp", "input/.env"}) {
+        QVERIFY2(containsEntry(list.value(), kept), kept);
+    }
+    for (const auto* skipped : {"input/Thumbs.db", "input/desktop.ini", "input/~$Report.docx", "input/aquota.user",
+                                "input/.directory", "input/.nfs00001", "input/.fuse_hidden0001", "input/lost+found/old",
+                                "input/.Trash-1000/old", "input/$RECYCLE.BIN/old", "input/__MACOSX/junk",
+                                "input/.DS_Store", "input/notes.txt:Zone.Identifier"}) {
+        QVERIFY2(!containsEntry(list.value(), skipped), skipped);
+    }
+}
+
+void EngineTests::omitsZoneIdentifierStreams() {
+    QVERIFY(isZoneIdentifierPath("doc.txt:Zone.Identifier"));
+    QVERIFY(isZoneIdentifierPath("folder/figure.png:Zone.Identifier:$DATA"));
+    QVERIFY(!isZoneIdentifierPath("doc.txt"));
+    QVERIFY(!isZoneIdentifierPath("folder/Zone.Identifier"));
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const fs::path root = tmp.path().toStdString();
+    writeZipLinks(root / "stream.zip", {{"doc.txt", '0', "safe"},
+        {"doc.txt:Zone.Identifier", '0', "[ZoneTransfer]\r\nZoneId=3\r\n"}});
+    auto zip = ArchiveReader::open((root / "stream.zip").string());
+    QVERIFY2(zip.ok(), zip.ok() ? "" : zip.error().message.c_str());
+    const auto zipResult = zip.value().extract((root / "zip-out").string(), {});
+    QVERIFY2(zipResult, zipResult.error.message.c_str());
+    QCOMPARE(readFile(root / "zip-out" / "doc.txt"), std::string("safe"));
+#ifndef Q_OS_WIN
+    QVERIFY(!fs::exists(root / "zip-out" / "doc.txt:Zone.Identifier"));
+#endif
+    writeTar(root / "stream.tar", {{"doc.txt", '0', "safe"}, {"doc.txt:Zone.Identifier", '0', "zone"}});
+    auto tar = ArchiveReader::open((root / "stream.tar").string());
+    QVERIFY2(tar.ok(), tar.ok() ? "" : tar.error().message.c_str());
+    const auto tarResult = tar.value().extract((root / "tar-out").string(), {});
+    QVERIFY2(tarResult, tarResult.error.message.c_str());
+    QCOMPARE(readFile(root / "tar-out" / "doc.txt"), std::string("safe"));
+#ifndef Q_OS_WIN
+    QVERIFY(!fs::exists(root / "tar-out" / "doc.txt:Zone.Identifier"));
+#endif
 }
 
 void EngineTests::entryParents() {

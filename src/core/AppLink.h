@@ -26,6 +26,11 @@ struct AppLink {
 
 AppLink parseAppLink(const QUrl& url);
 
+#ifdef Q_OS_WIN
+// Reads the arguments that the File Explorer menu starts the app with. Large selections come in a file, which this removes.
+std::optional<AppLink> parseExplorerArguments(const QStringList& arguments);
+#endif
+
 // Secret that the extensions add to their links. Web pages cannot read it.
 QString appLinkKey();
 

@@ -74,7 +74,9 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <a href="#passwords"><b>Use passwords</b><span>Lock an archive, open a locked one, and remember passwords.</span></a>
 <a href="#change-archive"><b>Change an archive</b><span>Add, rename, edit or delete files without unpacking.</span></a>
 <a href="#queue"><b>Work on several archives</b><span>Extract, compress or test many files in one go.</span></a>
+<a href="#explorer"><b>Use BitSquash in File Explorer</b><span>Compress, extract, and preview archives on Windows.</span></a>
 <a href="#finder"><b>Use BitSquash in Finder</b><span>Right-click to compress, press Space to look inside.</span></a>
+<a href="#gnome-files"><b>Use BitSquash in GNOME Files</b><span>Right-click on Fedora, Debian and Ubuntu, and preview archives with Sushi.</span></a>
 </div></div>
 <div class="body">
 <h2>Find help while you work</h2>
@@ -87,19 +89,17 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 
 <article id="create-archive" data-group="Everyday tasks" data-title="Create an archive">
 <div class="hd"><h1>Create an archive</h1><p>Pack files and folders into one file that is easy to send or store.</p></div>
-<div class="desk"><figure class="shot" data-shot="new-archive" data-window="New Archive"><img alt="The New Archive window with a name, a list of three items to pack, and buttons to add or remove items."></figure></div>
+<div class="desk"><figure class="shot" data-shot="save-archive" data-window="New Archive"><img alt="The New Archive window with a list of items to pack, the preset, the name and folder, the format and the password option."></figure></div>
 <div class="body">
 <h2>Pack your files</h2>
 <ol class="steps">
 <li>Choose <b>File &gt; New Archive</b> or press <kbd>⌘ N</kbd>.</li>
-<li>Type a name. Then drop files and folders on the list, or click <b>Add Files</b> or <b>Add Folder</b>.</li>
-<li>Click <b>Continue</b>.</li>
-<li>Pick a <b>Preset</b>, or choose the <b>Format</b> and other options yourself.</li>
-<li>Check the name and folder in <b>Save as</b>, at the end of the list of options, and click <b>Save</b>.</li>
+<li>Drop files and folders on the list, or click <b>Add Files</b> or <b>Add Folder</b>.</li>
+<li>Check the name and folder in <b>Save as</b>, and choose a <b>Format</b>. To use a password, turn on <b>Encrypt with AES-256</b>.</li>
+<li>Click <b>Create</b>.</li>
 </ol>
-<p>BitSquash opens the new archive when it is ready. Your original files stay where they are, unless you choose something else in <b>Originals after saving</b>.</p>
-<div class="tip"><b>Faster:</b> when no archive is open, drop files on the BitSquash window. You go straight to the save options.</div>
-<figure class="shot" data-shot="save-archive" data-window="Save Archive"><img alt="The Save Archive window with the preset, format, compression, password and other options."></figure>
+<p>BitSquash opens the new archive when it is ready. Your original files stay where they are, unless you choose something else in <b>Originals after saving</b>, under <b>More options</b>.</p>
+<div class="tip"><b>Faster:</b> when no archive is open, drop files on the BitSquash window. They are already on the list when the New Archive window opens.</div>
 <h2>Which format should I choose?</h2>
 <dl>
 <dt>ZIP</dt><dd>The best choice for sending files to other people. Macs and Windows PCs open it without extra apps, unless it has a password.</dd>
@@ -107,11 +107,12 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <dt>TAR formats</dt><dd>Common on Linux and for source code.</dd>
 <dt>Disk image (DMG)</dt><dd>Opens like a disk on a Mac.</dd>
 </dl>
-<h2>Useful options</h2>
+<h2>More options</h2>
+<p>Click <b>More options</b> to see the rest. BitSquash remembers whether you keep them open.</p>
 <dl>
 <dt>Compression</dt><dd><b>Maximum</b> gives the smallest file and takes the longest. <b>Store</b> does not compress. It suits photos and videos, which hardly get smaller.</dd>
 <dt>Split into parts</dt><dd>Cuts a large archive into pieces of the size you set. Keep all parts together to open it again.</dd>
-<dt>Remove Mac-only files</dt><dd>Leaves out files such as .DS_Store that mean nothing on other computers.</dd>
+<dt>Remove system clutter files</dt><dd>Leaves out files that other computers leave behind, such as .DS_Store, Thumbs.db and .directory.</dd>
 <dt>Create one archive per input</dt><dd>Makes a separate archive for each item you added.</dd>
 <dt>Save Preset</dt><dd>Keeps the options under a name, so you can pick them again next time.</dd>
 </dl>
@@ -127,30 +128,32 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <ol class="steps">
 <li>Choose <b>File &gt; Open Archive</b> or press <kbd>⌘ O</kbd>. You can also drop the archive on the BitSquash window.</li>
 <li>To take out only some files, select them in the list.</li>
-<li>Choose <b>File &gt; Extract</b>.</li>
+<li>Click <b>Extract</b> above the list, or right-click the files and choose <b>Extract</b>.</li>
 <li>Next to <b>Extract</b>, choose <b>Selected items</b> or <b>Entire archive</b>.</li>
 <li>Check the <b>Destination</b> folder and click <b>Extract</b>.</li>
 </ol>
-<p>The archive itself does not change. To move it out of the way afterwards, use <b>After Extracting</b>.</p>
-<div class="tip"><b>Faster:</b> <b>File &gt; Extract To</b> sends files straight to your Desktop, your Downloads folder, or the folder that holds the archive.</div>
-<figure class="shot" data-shot="extract-archive" data-window="Extract Archive"><img alt="The Extract Archive window with the preset, destination, filter, renaming and conflict options."></figure>
+<p>The archive itself does not change. To move it out of the way afterwards, use <b>After Extracting</b> under <b>More options</b>.</p>
+<div class="tip"><b>Faster:</b> the arrow next to <b>Extract</b> sends files straight to your Desktop, your Downloads folder, or the folder that holds the archive.</div>
+<figure class="shot" data-shot="extract-archive" data-window="Extract Archive"><img alt="The Extract Archive window with the preset, what to extract, and the destination."></figure>
 <h2>If a file already exists</h2>
-<p>When <b>If a file exists</b> is set to <b>Ask</b>, BitSquash lists every file that is already in the destination. Choose one rule for all of them at the top, or a different one for a single file in the <b>Keep</b> column. Green marks the version you will have afterwards.</p>
+<p>When <b>If a file exists</b>, under <b>More options</b>, is set to <b>Ask</b>, BitSquash lists every file that is already in the destination. Choose one rule for all of them at the top, or a different one for a single file in the <b>Keep</b> column. Green marks the version you will have afterwards.</p>
 <figure class="shot" data-shot="file-conflicts" data-window="File Conflicts"><img alt="The File Conflicts window compares the dates of the files in the archive and on disk, and offers a choice for each file."></figure>
-<h2>Useful options</h2>
+<h2>More options</h2>
 <dl>
 <dt>Create an extra folder</dt><dd><b>When Needed</b> puts the files in a new folder if the archive holds several loose items, so they do not scatter.</dd>
 <dt>Leave out</dt><dd>Skips files that match a pattern. For example, <b>*.tmp</b> skips temporary files.</dd>
 <dt>Extract without folders</dt><dd>Puts all files directly in the destination.</dd>
 <dt>Windows ZIP text</dt><dd>Try another choice here if file names from an old ZIP look garbled.</dd>
 </dl>
+<h2>Open an archive again</h2>
+<p>Recent archives are on the start screen, in the sidebar and in <b>File &gt; Open Recent</b>. To take one off the list, right-click it on the start screen or in the sidebar and choose <b>Remove from Recent Archives</b>. The archive itself stays where it is.</p>
 <h2>Related topics</h2>
 <ul><li><a href="#passwords">Open an archive that has a password</a></li><li><a href="#create-archive">Create an archive</a></li></ul>
 </div></article>
 
 <article id="passwords" data-group="Everyday tasks" data-title="Use passwords">
 <div class="hd"><h1>Use passwords</h1><p>Lock an archive so that only people with the password can read its files.</p></div>
-<div class="desk"><figure class="shot" data-shot="encrypt-archive" data-window="Save Archive"><img alt="The password options in the Save Archive window: encryption is on and the password is filled in twice."></figure></div>
+<div class="desk"><figure class="shot" data-shot="encrypt-archive" data-window="New Archive"><img alt="The password options in the New Archive window: encryption is on and the password is filled in twice."></figure></div>
 <div class="body">
 <h2>Create a locked archive</h2>
 <ol class="steps">
@@ -158,7 +161,7 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <li>Turn on <b>Encrypt with AES-256</b>. For 7-Zip, the option is called <b>Encrypt file contents and names</b>.</li>
 <li>Type the password twice, or click <b>Suggest Password</b> to get a strong one.</li>
 <li>To let BitSquash keep it for you, turn on <b>Remember in Password Vault</b>.</li>
-<li>Click <b>Save</b>.</li>
+<li>Click <b>Create</b>.</li>
 </ol>
 <div class="tip"><b>Keep the password safe.</b> Nobody can open the archive without it, and BitSquash cannot recover it. Send it separately from the archive, for example by phone.</div>
 <ul>
@@ -170,12 +173,12 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <figure class="shot" data-shot="archive-password" data-window="Archive Password"><img alt="The Archive Password window with a password field and options to show or remember the password."></figure>
 <h2>Change the password of a ZIP</h2>
 <ol class="steps">
-<li>Open the ZIP and choose <b>File &gt; Change Password</b>.</li>
+<li>Open the ZIP and choose <b>Archive &gt; Change Password</b>.</li>
 <li>Type the old password, then the new one twice.</li>
 <li>Choose <b>File &gt; Save</b>.</li>
 </ol>
 <h2>The password vault</h2>
-<p>The vault keeps archive passwords behind one master password. You choose the master password the first time you save a password. Choose <b>File &gt; Password Vault</b> to see which archives have one.</p>
+<p>The vault keeps archive passwords behind one master password. You choose the master password the first time you save a password. Choose <b>Tools &gt; Password Vault</b> to see which archives have one.</p>
 <figure class="shot" data-shot="password-vault" data-window="Password Vault"><img alt="The Password Vault window lists three archives with saved passwords, with buttons to lock the vault or remove a password."></figure>
 <p>The vault locks itself after a while. You can change when that happens in <b>Settings</b>, under <b>Passwords</b>.</p>
 <div class="tip"><b>Forgot the master password?</b> You can reset the vault in Settings, under Passwords. This deletes every password in it. Your archives do not change, but you need their passwords to open them.</div>
@@ -190,7 +193,7 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <h2>Add files</h2>
 <ol class="steps">
 <li>Open the archive. To add to a folder inside it, select that folder.</li>
-<li>Choose <b>File &gt; Add Files</b> or press <kbd>⌘ D</kbd>. You can also drop files on the window.</li>
+<li>Choose <b>Archive &gt; Add Files</b> or press <kbd>⌘ D</kbd>. You can also drop files on the window.</li>
 <li>Check the list and click the <b>Add</b> button.</li>
 <li>Choose <b>File &gt; Save</b> or press <kbd>⌘ S</kbd>.</li>
 </ol>
@@ -198,10 +201,10 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <p>You can change ZIP archives and many 7-Zip archives. If BitSquash cannot change an archive, extract its files and create a new one.</p>
 <h2>Organize what is inside</h2>
 <dl>
-<dt>Rename</dt><dd>Select one item and choose <b>Edit &gt; Rename Entry</b>.</dd>
+<dt>Rename</dt><dd>Select one item and choose <b>Edit &gt; Rename</b>.</dd>
 <dt>Move</dt><dd>Select the items and press <kbd>⌘ X</kbd>. Then select the new folder and press <kbd>⌘ V</kbd>.</dd>
-<dt>New folder</dt><dd>Choose <b>File &gt; New Folder</b> or press <kbd>⇧ ⌘ N</kbd>.</dd>
-<dt>Delete</dt><dd>Select the items and choose <b>Edit &gt; Delete Selected</b>.</dd>
+<dt>New folder</dt><dd>Choose <b>Archive &gt; New Folder</b> or press <kbd>⇧ ⌘ N</kbd>.</dd>
+<dt>Delete</dt><dd>Select the items and choose <b>Edit &gt; Delete</b>.</dd>
 </dl>
 <h2>Edit a file in another app</h2>
 <ol class="steps">
@@ -211,12 +214,12 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <li>Save the archive.</li>
 </ol>
 <h2>Clean up</h2>
-<p>The <b>Edit</b> menu can remove all Mac-only files or all empty folders at once. To delete by name, size or date, choose <b>Delete with Filter</b>. The bottom of the window counts the items that match, and BitSquash asks again before it removes them.</p>
+<p>The <b>Archive &gt; Clean Up</b> menu can remove all system clutter files or all empty folders at once. To delete by name, size or date, choose <b>Delete with Filter</b>. The bottom of the window counts the items that match, and BitSquash asks again before it removes them.</p>
 <figure class="shot" data-shot="delete-with-filter" data-window="Delete with Filter"><img alt="The Delete with Filter window with a rule for names that match *.jpg, and the number of matching items."></figure>
 <h2>Two faster ways to work</h2>
 <dl>
-<dt>Direct Mode</dt><dd>Writes every change to the archive at once, so you do not need to save. You cannot undo changes in this mode. Turn it on or off with <kbd>⌘ M</kbd>.</dd>
-<dt>Collect Mode</dt><dd>Adds every file that you copy in Finder, until you turn it off. Choose <b>File &gt; Toggle Collect Mode</b>. If no archive is open, the files wait for your next new archive.</dd>
+<dt>Save Changes Automatically</dt><dd>Writes every change to the archive at once, so you do not need to save. You cannot undo changes while this is on. Turn it on or off in the <b>Archive</b> menu.</dd>
+<dt>Add Files as I Copy Them</dt><dd>Adds every file that you copy in Finder, until you turn it off in the <b>Archive</b> menu. If no archive is open, the files wait for your next new archive.</dd>
 </dl>
 <h2>Related topics</h2>
 <ul><li><a href="#extract-files">Extract files</a></li><li><a href="#passwords">Change the password of a ZIP</a></li></ul>
@@ -234,13 +237,13 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <p>Passwords are not part of a preset.</p>
 <h2>Use a preset</h2>
 <ul>
-<li>Pick it from the <b>Preset</b> list in the Save Archive or Extract Archive window.</li>
-<li>Choose <b>File &gt; Save with Preset</b> or <b>File &gt; Extract To</b>, then <b>Named Presets</b>.</li>
+<li>Pick it from the <b>Preset</b> list in the New Archive or Extract Archive window.</li>
+<li>Choose <b>File &gt; New from Preset</b> or <b>Archive &gt; Extract with Preset</b>.</li>
 <li>In Finder, right-click files and choose <b>Compress With</b> or <b>Extract With</b>.</li>
 </ul>
 <h2>Presets that come with BitSquash</h2>
 <dl>
-<dt>Zip for anyone</dt><dd>A ZIP that opens on any computer, without Mac-only files.</dd>
+<dt>Zip for anyone</dt><dd>A ZIP that opens on any computer, without system clutter files.</dd>
 <dt>Encrypted 7z</dt><dd>A 7-Zip archive that hides both contents and file names.</dd>
 <dt>Split for upload</dt><dd>A ZIP in parts of 500 MiB.</dd>
 <dt>One zip per item</dt><dd>A separate ZIP for each file or folder.</dd>
@@ -251,18 +254,18 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <dt>Flat to Desktop</dt><dd>Puts all files on your Desktop, without their folders.</dd>
 </dl>
 <h2>Change your presets</h2>
-<p>Open <b>Settings</b> with <kbd>⌘ ,</kbd> and click <b>Presets</b>. Choose <b>Save</b> or <b>Extract</b> at the top, then select a preset to change it. <b>Use as default</b> picks it for you every time. The star puts it on the <a href="#queue">Drop Bar</a>.</p>
+<p>Open <b>Settings</b> with <kbd>⌘ ,</kbd> and click <b>Presets and Filters</b>. Choose <b>Save</b> or <b>Extract</b> at the top, then select a preset to change it. <b>Use as default</b> picks it for you every time.</p>
 <h2>Related topics</h2>
 <ul><li><a href="#queue">Work on several archives</a></li><li><a href="#finder">Use BitSquash in Finder</a></li></ul>
 </div></article>
 
 <article id="queue" data-group="Save time" data-title="Work on several archives">
 <div class="hd"><h1>Work on several archives</h1><p>Extract, compress or test many files in one go, and keep working while they run.</p></div>
-<div class="desk"><figure class="shot" data-shot="queue" data-window="Operations Queue"><img alt="The Operations Queue with four jobs. Three are complete, and one waits for a password."></figure></div>
+<div class="desk"><figure class="shot" data-shot="queue" data-window="Work Queue"><img alt="The Work Queue with four jobs. Three are complete, and one waits for a password."></figure></div>
 <div class="body">
 <h2>Use the queue</h2>
 <ol class="steps">
-<li>Choose <b>Window &gt; Operations Queue</b> or press <kbd>⌘ U</kbd>.</li>
+<li>Choose <b>Tools &gt; Show Work Queue</b> or press <kbd>⌘ U</kbd>.</li>
 <li>Click <b>Extract</b>, <b>Compress</b> or <b>Test</b>, and choose your files.</li>
 <li>To extract or compress, choose a folder for the results.</li>
 </ol>
@@ -277,20 +280,24 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 </dl>
 <h2>Test archives</h2>
 <p><b>Test</b> reads every file in an archive to find damage. It is a good check after a long download, or before you delete the originals.</p>
-<h2>Drop files on the Drop Bar</h2>
-<p>The Drop Bar is a small window that stays within reach. Choose <b>Window &gt; Drop Bar</b>, then drop files on the action you want.</p>
-<figure class="shot" data-shot="drop-bar" data-window="Drop Bar"><img alt="The Drop Bar with areas for a new archive, testing, and the starred presets."></figure>
-<ul>
-<li>It shows your starred <a href="#presets">presets</a>. Add or remove stars in Settings, under Presets.</li>
-<li>Right-click an area to change its name or color.</li>
-</ul>
 <h2>Related topics</h2>
 <ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#command-line">Use the command line</a></li></ul>
 </div></article>
 
+<article id="explorer" data-group="Save time" data-title="Use BitSquash in File Explorer">
+<div class="hd"><h1>Use BitSquash in File Explorer</h1><p>Start archive operations from Windows 11.</p></div>
+<div class="body">
+<p>Choose <b>Explorer Menus</b> in the BitSquash installer. Right-click files, folders, or supported archives and look for <b>BitSquash</b>. On installs using the classic menu, choose <b>Show more options</b> to find it. You can select several files and folders and compress them into one archive.</p>
+<p>To change the menu, open <b>Settings</b>, click <b>Integration</b> and then <b>File Explorer</b>, and set <b>Right-click menu</b> to <b>No Menus</b>, <b>Basic Menus</b> or <b>Advanced Menus</b>.</p>
+<p>Choose <b>Explorer Previews</b> during installation to look through ZIP, 7z and TAR archives in the Preview pane. The preview shows each image, PDF and text file in turn, folder by folder. Use the buttons to pause or to go to the previous or next file, or click a file in the list. Files over 50 MB show a warning instead.</p>
+<p>To choose BitSquash as your default archive app, use <b>Open with</b> in File Explorer or <b>Default apps</b> in Windows Settings.</p>
+<p>To exit BitSquash and remove its notification area icon, choose <b>File &gt; Exit</b> or use <b>Quit BitSquash</b> from the icon’s menu.</p>
+</div>
+</article>
+
 <article id="finder" data-group="Save time" data-title="Use BitSquash in Finder">
 <div class="hd"><h1>Use BitSquash in Finder</h1><p>Compress, extract and look inside archives without opening BitSquash first.</p></div>
-<div class="desk"><figure class="shot" data-shot="quick-look" data-window="Garden Project.zip"><img alt="A Quick Look preview lists the files of an archive, with buttons to extract them or open the archive in BitSquash."></figure></div>
+<div class="desk"><figure class="shot" data-shot="quick-look" data-window="Garden Project.zip"><img alt="A Quick Look preview shows a file from an archive above the list of its files, with buttons to extract them or open the archive in BitSquash."></figure></div>
 <div class="body">
 <h2>Turn on the extensions</h2>
 <ol class="steps">
@@ -300,18 +307,18 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 </ol>
 <figure class="shot" data-shot="welcome" data-window="Welcome to BitSquash"><img alt="The Welcome window with buttons to choose archive types and to enable the extensions."></figure>
 <h2>Look inside an archive</h2>
-<p>Select an archive in Finder and press <kbd>Space</kbd>. Click a column title to sort. Select items and use <b>Extract Selected</b> to take out only those, or click <b>Open in BitSquash</b>.</p>
+<p>Select an archive in Finder and press <kbd>Space</kbd>. The preview shows each image, PDF and text file in turn, folder by folder. Use the buttons to pause or to go to the previous or next file, or click a file in the list. Files over 50 MB show a warning instead. Click a column title to sort. Select items and use <b>Extract Selected</b> to take out only those, or click <b>Open in BitSquash</b>.</p>
 <h2>Right-click files or archives</h2>
-<p>The menu depends on what you select:</p>
+<p>The menu works in every folder and depends on what you select. The actions are grouped under <b>BitSquash</b>. You can select several files and folders and compress them into one archive. These are the <b>Advanced Menus</b>:</p>
 <div class="menus">
 <div><h3>Files and folders</h3><ul class="menu"><li>Compress…</li><li class="more">Compress With</li><li>Add to New Archive…</li><li>Start Collecting</li><li>Checksums…</li></ul></div>
 <div><h3>Archives</h3><ul class="menu"><li>Open in BitSquash</li><li>Extract…</li><li class="more">Extract To</li><li class="more">Extract With</li><li>Test Archives…</li><li>Checksums…</li></ul></div>
 </div>
 <p><b>Compress With</b> and <b>Extract With</b> list your <a href="#presets">presets</a>.</p>
-<div class="tip"><b>No BitSquash menu?</b> It works in Desktop, Documents and Downloads. To add another folder, choose <b>View &gt; Favorite Folders</b> in BitSquash, add the folder and keep <b>Extract Menu</b> ticked for it.</div>
+<div class="tip"><b>No BitSquash menu?</b> Check that the Finder extension is on in System Settings, and that <b>Right-click menu</b> in BitSquash is not set to <b>No Menus</b>.</div>
 <h2>Choose what Finder shows</h2>
-<p>Open <b>Settings</b>, click <b>Extensions</b> and then <b>Finder</b>. You can make the menu shorter or limit it to certain folders. The <b>Quick Look</b> page has the columns of the preview.</p>
-<figure class="shot" data-shot="settings-finder" data-window="BitSquash Settings"><img alt="The Finder page in Settings, with options for the menu, the icon, progress and folders."></figure>
+<p>Open <b>Settings</b>, click <b>Integration</b> and then <b>Finder</b>. Under <b>Right-click menu</b>, choose <b>No Menus</b>, <b>Basic Menus</b> to open, compress and extract, or <b>Advanced Menus</b> for every command. The columns of the Quick Look preview are on the same page.</p>
+<figure class="shot" data-shot="settings-finder" data-window="BitSquash Settings"><img alt="The Finder page in Settings, with the choice of right-click menu and the Quick Look columns."></figure>
 <h2>Shortcuts and sharing</h2>
 <ul>
 <li>The <b>Shortcuts</b> app has BitSquash actions to compress, extract, test, list and open archives.</li>
@@ -321,8 +328,24 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
 </div></article>
 
+<article id="gnome-files" data-group="Save time" data-title="Use BitSquash in GNOME Files">
+<div class="hd"><h1>Use BitSquash in GNOME Files</h1><p>Right-click archives and files on GNOME, and press Space to look inside an archive with Sushi.</p></div>
+<div class="body">
+<h2>Enable the GNOME integration</h2>
+<p>On Fedora install the <code>bitsquash-gnome</code> RPM; on Debian and Ubuntu install the <code>bitsquash-gnome</code> DEB. The package installs the GNOME Files extension and needs the <code>nautilus-python</code> package. After installing or updating, restart Files once with <code>nautilus -q</code>.</p>
+<h2>Right-click files or archives</h2>
+<p>The menu only appears for local files and the actions are grouped under <b>BitSquash</b>. With <b>Basic Menus</b> you can open an archive, compress files and folders, extract an archive with a dialog, or choose <b>Extract Here</b>. With <b>Advanced Menus</b> you also get saved presets, <b>Extract to Desktop</b>, <b>Test Archive</b> and <b>Collect Checksums</b>. Select several files and folders to compress them into one archive. Right-click the background of a folder to compress that folder.</p>
+<h2>Preview an archive</h2>
+<p>Select an archive in GNOME Files and press <kbd>Space</kbd>. Sushi 51 or later previews the image, PDF and text files inside the archive in turn, folder by folder, with the file list below for the folder or archive. Use the Previous, Play/Pause and Next buttons to move through the files, or click a file in the list. Files over 50 MB show a warning instead, and only the first 256 KB of a text file is shown. Passwords are never requested in the preview: encrypted files show a message, and you can open them in BitSquash from the Files menu. The first 500 entries are listed; use <b>Open in BitSquash</b> from the context menu to see the whole archive.</p>
+<h2>Choose the menu level</h2>
+<p>Open <b>Settings</b>, click <b>Integration</b> and then <b>GNOME Files</b>. Choose <b>No Menus</b>, <b>Basic Menus</b> or <b>Advanced Menus</b>. Changes are written to <code>~/.config/BitSquash/nautilus.json</code> and apply the next time the menu opens.</p>
+<div class="tip"><b>No BitSquash menu?</b> Install <code>nautilus-python</code>, restart Files with <code>nautilus -q</code>, and check that <b>Right-click menu</b> is not set to <b>No Menus</b>. Network and remote folders are not shown in this release.</div>
+<h2>Related topics</h2>
+<ul><li><a href="#command-line">Use the command line</a></li><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
+</div></article>
+
 <article id="command-line" data-group="Save time" data-title="Use the command line">
-<div class="hd"><h1>Use the command line</h1><p>Work with archives in Terminal and in scripts.</p></div>
+<div class="hd"><h1>Use the command line</h1><p>Work with archives in a terminal window and in scripts.</p></div>
 <div class="desk"><pre>$ <b>bitsquash compress Photos --out Photos.zip</b>
 Created Photos.zip
 
@@ -331,9 +354,18 @@ OK: archive passed the integrity test
 
 $ <b>bitsquash extract Photos.zip --to ~/Desktop</b></pre></div>
 <div class="body">
-<h2>Install the tool</h2>
+<h2>Install the tool on Linux</h2>
+<p>The <code>bitsquash</code> RPM on Fedora or DEB on Debian and Ubuntu installs <code>bitsquash</code> and <code>bitsquash-gui</code> in <code>/usr/bin</code>, so the command is already on your <code>PATH</code>.</p>
+<h2>Install the tool on Windows</h2>
 <ol class="steps">
-<li>Choose <b>Help &gt; Install Command-Line Tool</b> in BitSquash.</li>
+<li>Run the BitSquash installer. You can run it again if BitSquash is already installed.</li>
+<li>Tick <b>Command Line</b> in the list of options and finish the setup.</li>
+<li>Open a new Command Prompt or PowerShell window and type <code>bitsquash help</code>.</li>
+</ol>
+<p>To remove the command, run the installer again and clear the box.</p>
+<h2>Install the tool on a Mac</h2>
+<ol class="steps">
+<li>Open <b>Settings</b> in BitSquash, click <b>Advanced</b>, and next to <b>Command-line tool</b> click <b>Install</b>.</li>
 <li>If Terminal does not find <code>bitsquash</code>, run this once and open a new Terminal window:
 <pre>echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; ~/.zshrc</pre></li>
 </ol>
@@ -358,7 +390,7 @@ $ <b>bitsquash extract Photos.zip --to ~/Desktop</b></pre></div>
 <p>Get the contents in a form that scripts can read:</p>
 <pre>bitsquash list Photos.zip --json</pre>
 <h2>Passwords</h2>
-<p>Use <code>--password-stdin</code> in scripts. A password after <code>--password</code> can end up in your Terminal history. This example reads the password from the login keychain:</p>
+<p>Use <code>--password-stdin</code> in scripts. A password after <code>--password</code> can end up in your command history. This example for a Mac reads the password from the login keychain:</p>
 <pre>security find-generic-password -s "Photos archive" -w | bitsquash test Photos.zip --password-stdin</pre>
 <h2>Related topics</h2>
 <ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
@@ -370,15 +402,11 @@ $ <b>bitsquash extract Photos.zip --to ~/Desktop</b></pre></div>
 <div class="body">
 <h2>What is where</h2>
 <dl>
-<dt>General</dt><dd>What opens at the start, the menu bar icon, updates, and what happens if a file already exists.</dd>
-<dt>Presets</dt><dd>Your <a href="#presets">sets of options</a> for saving and extracting.</dd>
-<dt>Filtering</dt><dd>Filters that leave out files, such as Mac-only files.</dd>
-<dt>Archive types</dt><dd>Which archives open in BitSquash when you double-click them in Finder.</dd>
-<dt>Files</dt><dd>What a double-click on a file inside an archive does: open, preview, extract or ignore.</dd>
+<dt>General</dt><dd>What opens at the start, the menu bar icon, and what happens if a file already exists. <b>Double-click</b> sets what a double-click on a file inside an archive does, and <b>Folders</b> has your favorite folders.</dd>
+<dt>Presets and Filters</dt><dd>Your <a href="#presets">sets of options</a> for saving and extracting, and filters that leave out files, such as system clutter files.</dd>
 <dt>Passwords</dt><dd>When the <a href="#passwords">password vault</a> locks, and how suggested passwords look.</dd>
-<dt>Places</dt><dd>Your favorite folders, and the menus that show them.</dd>
-<dt>Extensions</dt><dd>What <a href="#finder">Finder and Quick Look</a> show.</dd>
-<dt>Advanced</dt><dd>Speed, logs, temporary files and notifications.</dd>
+<dt>Integration</dt><dd>Which archives open in BitSquash when you double-click them, and what <a href="#finder">Finder and Quick Look</a> show.</dd>
+<dt>Advanced</dt><dd>Speed, logs, temporary files, notifications and, on a Mac, the command-line tool.</dd>
 </dl>
 <h2>Popular changes</h2>
 <dl>

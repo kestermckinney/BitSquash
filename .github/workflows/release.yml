@@ -96,8 +96,72 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows:
+    needs: [prepare, tests]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.setup.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtwebengine qtpdf qtwebchannel qtpositioning
+          cache: true
+
+      - name: Import signing certificate
+        id: setup
+        shell: pwsh
+        env:
+          WINDOWS_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_PFX) {
+            "signed=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $certificateFile = Join-Path $env:RUNNER_TEMP 'bitsquash-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($certificateFile, [Convert]::FromBase64String($env:WINDOWS_PFX))
+            $password = ConvertTo-SecureString $env:WINDOWS_PFX_PASSWORD -AsPlainText -Force
+            $certificate = Import-PfxCertificate -FilePath $certificateFile -Password $password -CertStoreLocation Cert:\CurrentUser\My
+            "BITSQUASH_SIGNING_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+            "BITSQUASH_WINDOWS_PUBLISHER=$($certificate.Subject)" >> $env:GITHUB_ENV
+            "signed=true" >> $env:GITHUB_OUTPUT
+          } finally {
+            Remove-Item -LiteralPath $certificateFile -ErrorAction SilentlyContinue
+          }
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          $env:BITSQUASH_QT_ROOT = $env:QT_ROOT_DIR
+          if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT }
+          cmake --preset windows-x64 "-DBITSQUASH_WINDOWS_PUBLISHER=$env:BITSQUASH_WINDOWS_PUBLISHER"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset windows-release --parallel
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $env:PATH = "${env:ProgramFiles(x86)}\NSIS;$env:PATH"
+          cmd /d /c packaging\windows\build_installer.bat
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: packaging/windows/BitSquash-*-Windows-x64-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
   github-release:
-    needs: [prepare, macos]
+    needs: [prepare, macos, windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -111,6 +175,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: macos-installer
+          path: ${{ runner.temp }}/dist
+
+      - uses: actions/download-artifact@v4
+        if: needs.windows.outputs.signed == 'true'
+        with:
+          name: windows-installer
           path: ${{ runner.temp }}/dist
 
       - name: Write the update feed

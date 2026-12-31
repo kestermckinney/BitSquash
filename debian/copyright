@@ -1,0 +1,29 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: BitSquash
+Upstream-Contact: Paul McKinney <paul.mckinney@me.com>
+Source: https://github.com/kestermckinney/BitSquash
+
+Files: *
+Copyright: 2026 Paul McKinney
+License: GPL-3.0-or-later
+
+Files: third_party/*
+Copyright: the respective upstream authors
+Comment: Third-party components are vendored under their own licenses in
+ third_party/. See THIRD_PARTY_NOTICES.md and the license files in
+ third_party/ for the complete notices.
+License: other
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it
+ under the terms of the GNU General Public License as published by the
+ Free Software Foundation, either version 3 of the License, or (at your
+ option) any later version.
+ .
+ This program is distributed in the hope that it will be useful, but
+ WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+ Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in /usr/share/common-licenses/GPL-3.

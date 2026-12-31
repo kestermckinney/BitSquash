@@ -20,7 +20,7 @@
 #include <set>
 #include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
+#include "NativeFile.h"
 #include <utility>
 #ifdef __APPLE__
 #include <csignal>
@@ -44,7 +44,7 @@ using Writer = std::unique_ptr<archive, decltype(&archive_write_free)>;
 using Entry = std::unique_ptr<archive_entry, decltype(&archive_entry_free)>;
 
 std::string lowerExtension(const std::string& path) {
-    auto extension = fs::path(path).extension().string();
+    auto extension = native::pathUtf8(fs::u8path(path).extension());
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return std::tolower(c); });
     return extension;
@@ -82,8 +82,14 @@ Result<Reader> openStream(const std::string& path, const std::string& password =
         archive_read_support_format_raw(stream.get());
     }
     if (!password.empty()) archive_read_add_passphrase(stream.get(), password.c_str());
+#ifdef _WIN32
+    const auto nativePath = fs::u8path(path);
+    const int opened = brotli ? openBrotliReader(stream.get(), nativePath)
+                              : archive_read_open_filename_w(stream.get(), nativePath.c_str(), 65536);
+#else
     const int opened = brotli ? openBrotliReader(stream.get(), path)
                               : archive_read_open_filename(stream.get(), path.c_str(), 65536);
+#endif
     if (opened != ARCHIVE_OK) {
         return failed(stream.get(), "Cannot open archive").error;
     }
@@ -92,7 +98,7 @@ Result<Reader> openStream(const std::string& path, const std::string& password =
 
 bool safePath(const std::string& name) {
     if (name.empty() || name.front() == '/' || name.find_first_of("\\:") != std::string::npos) return false;
-    for (const auto& part : fs::path(name)) {
+    for (const auto& part : fs::u8path(name)) {
         if (part == "..") return false;
     }
     return true;
@@ -113,7 +119,7 @@ std::string entryPath(std::string path) {
 
 std::string entryName(archive* stream, archive_entry* entry, const std::string& source) {
     if (archive_format(stream) == ARCHIVE_FORMAT_RAW) {
-        return fs::path(source).stem().string();
+        return native::pathUtf8(fs::u8path(source).stem());
     }
     const char* name = archive_entry_pathname_utf8(entry);
     if (!name) name = archive_entry_pathname(entry);
@@ -164,7 +170,7 @@ Status copyStaged(const fs::path& source, const fs::path& target, const ArchiveE
                   const std::function<bool()>& shouldCancel, const ByteCount& received = {},
                       const std::string& quarantine = {}) {
     std::ifstream input(source, std::ios::binary);
-    if (!input) return Status::failure(1, "Cannot read " + source.string());
+    if (!input) return Status::failure(1, "Cannot read " + native::pathUtf8(source));
     auto file = StagedFile::create(target, entry.mode, quarantine);
     if (!file) return Status::failure(file.error().code, file.error().message);
     std::array<char, 65536> buffer;
@@ -174,7 +180,7 @@ Status copyStaged(const fs::path& source, const fs::path& target, const ArchiveE
         if (!status) return status;
         if (received) received(static_cast<std::uint64_t>(input.gcount()));
     }
-    if (!input.eof()) return Status::failure(1, "Cannot read " + source.string());
+    if (!input.eof()) return Status::failure(1, "Cannot read " + native::pathUtf8(source));
     return file.value().commit(entry.modified);
 }
 
@@ -223,7 +229,7 @@ Status extractLinkedFiles(const std::string& path, const fs::path& root, const E
 
 struct FileDescriptor {
     int value;
-    ~FileDescriptor() { if (value >= 0) close(value); }
+    ~FileDescriptor() { if (value >= 0) native::closeFile(value); }
 };
 
 struct TemporaryOutput {
@@ -263,21 +269,33 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
     const auto type = link == SourceLink::Follow ? fs::status(source) : fs::symlink_status(source);
     const bool symlink = link == SourceLink::Keep;
     if (!symlink && !fs::is_directory(type) && !fs::is_regular_file(type)) {
-        return Status::failure(1, "Unsupported input: " + source.string());
+        return Status::failure(1, "Unsupported input: " + native::pathUtf8(source));
     }
     Entry entry(archive_entry_new(), archive_entry_free);
-    archive_entry_set_pathname_utf8(entry.get(), name.c_str());
+    archive_entry_set_pathname_utf8(entry.get(), native::pathUtf8(name).c_str());
     archive_entry_set_filetype(entry.get(), symlink ? AE_IFLNK : fs::is_directory(type) ? AE_IFDIR : AE_IFREG);
-    if (symlink) archive_entry_set_symlink_utf8(entry.get(), fs::read_symlink(source).c_str());
+    if (symlink) archive_entry_set_symlink_utf8(entry.get(), native::pathUtf8(fs::read_symlink(source)).c_str());
     archive_entry_set_perm(entry.get(), static_cast<int>(type.permissions()) & 0777);
+#ifdef _WIN32
+    std::error_code metadataError;
+    const auto modified = symlink ? fs::file_time_type{} : fs::last_write_time(source, metadataError);
+    const auto size = !metadataError && fs::is_regular_file(type) ? fs::file_size(source, metadataError) : 0;
+    if (metadataError) return Status::failure(1, "Cannot read " + native::pathUtf8(source));
+    if (!symlink) {
+        archive_entry_set_mtime(entry.get(), std::chrono::system_clock::to_time_t(
+            native::systemTime(modified)), 0);
+    }
+    archive_entry_set_size(entry.get(), size);
+#else
     struct stat info {};
     if ((symlink ? lstat(source.c_str(), &info) : stat(source.c_str(), &info)) != 0) {
-        return Status::failure(1, "Cannot read " + source.string());
+        return Status::failure(1, "Cannot read " + native::pathUtf8(source));
     }
     archive_entry_set_mtime(entry.get(), info.st_mtime, 0);
     archive_entry_set_size(entry.get(), fs::is_regular_file(type) ? info.st_size : 0);
+#endif
     if (archive_write_header(stream, entry.get()) != ARCHIVE_OK) {
-        return failed(stream, "Cannot add " + source.string());
+        return failed(stream, "Cannot add " + native::pathUtf8(source));
     }
     if (fs::is_regular_file(type)) {
         std::ifstream file(source, std::ios::binary);
@@ -285,11 +303,11 @@ Status writeEntry(archive* stream, const fs::path& source, const fs::path& name,
         while (file.read(buffer.data(), buffer.size()) || file.gcount()) {
             if (shouldCancel && shouldCancel()) return Status::failure(1, "Operation cancelled");
             if (archive_write_data(stream, buffer.data(), file.gcount()) != file.gcount()) {
-                return failed(stream, "Cannot add " + source.string());
+                return failed(stream, "Cannot add " + native::pathUtf8(source));
             }
             if (received) received(static_cast<std::uint64_t>(file.gcount()));
         }
-        if (!file.eof()) return Status::failure(1, "Cannot read " + source.string());
+        if (!file.eof()) return Status::failure(1, "Cannot read " + native::pathUtf8(source));
     }
     if (archive_write_finish_entry(stream) != ARCHIVE_OK) return failed(stream, "Cannot finish entry");
     return Status::ok();
@@ -713,9 +731,9 @@ ArchiveReader::ArchiveReader(std::string path, std::optional<ZipArchive> zip)
     : path_(std::move(path)), zip_(std::move(zip)) {}
 
 Result<ArchiveReader> ArchiveReader::open(const std::string& source) {
-    auto volumes = joinArchiveVolumes(source);
+    auto volumes = joinArchiveVolumes(fs::u8path(source));
     if (!volumes) return volumes.error();
-    const auto path = volumes.value().file.string();
+    const auto path = native::pathUtf8(volumes.value().file);
     const auto extension = lowerExtension(path);
     const auto finalize = [&](std::optional<ZipArchive> zip) {
         ArchiveReader archive(path, std::move(zip));
@@ -844,9 +862,9 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
                 ARCHIVE_EXTRACT_SAFE_WRITES | ARCHIVE_EXTRACT_TIME;
     archive_write_disk_set_options(disk.get(), flags);
     std::error_code directoryError;
-    fs::create_directories(destination, directoryError);
+    fs::create_directories(fs::u8path(destination), directoryError);
     if (directoryError) return Status::failure(1, directoryError.message());
-    const auto root = fs::canonical(destination, directoryError);
+    const auto root = fs::canonical(fs::u8path(destination), directoryError);
     if (directoryError) return Status::failure(1, directoryError.message());
     const auto received = streamProgress(source, path_, options.progress);
     LinkWriter links;
@@ -857,6 +875,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
     while ((result = archive_read_next_header(source, &header)) == ARCHIVE_OK) {
         auto name = entryName(source, header, path_);
         if (name.empty() || name == "." || !selected(options, name)) continue;
+        if (isZoneIdentifierPath(name)) continue;
         if (!safePath(name)) return Status::failure(1, "Unsafe archive path: " + name);
         const auto type = archive_entry_filetype(header);
         const char* hardlink = archive_entry_hardlink_utf8(header);
@@ -878,7 +897,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         if (options.includeEntry && !options.includeEntry(entry)) continue;
         const auto mapped = options.renameEntry ? options.renameEntry(name) : name;
         if (!safePath(mapped)) return Status::failure(1, "Unsafe destination path: " + mapped);
-        const auto relative = options.keepDirectoryStructure ? fs::path(mapped) : fs::path(mapped).filename();
+        const auto relative = options.keepDirectoryStructure ? fs::u8path(mapped) : fs::u8path(mapped).filename();
         if (entry.isSymlink) {
             const char* target = archive_entry_symlink_utf8(header);
             if (!target) target = archive_entry_symlink(header);
@@ -890,7 +909,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
         if (!destinationPath.value()) continue;
         const auto& output = *destinationPath.value();
         std::error_code equivalentError;
-        if (output == fs::weakly_canonical(path_) || fs::equivalent(output, path_, equivalentError)) {
+        if (output == fs::weakly_canonical(fs::u8path(path_)) || fs::equivalent(output, fs::u8path(path_), equivalentError)) {
             return Status::failure(1, "Cannot replace the open archive");
         }
         const auto quarantine = quarantineFor(options, root, output);
@@ -914,7 +933,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
             continue;
         }
         const bool newFolder = !fs::exists(output);
-        archive_entry_set_pathname(header, output.c_str());
+        archive_entry_set_pathname_utf8(header, native::pathUtf8(output).c_str());
         // ISO images mark every folder read-only, which would block later changes to the extracted copy.
         const bool iso = (archive_format(source) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ISO9660;
         archive_entry_set_perm(header, (archive_entry_perm(header) & 0777) | (iso ? 0200 : 0));
@@ -932,7 +951,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
     if (result != ARCHIVE_EOF) return failed(source, "Cannot extract archive");
     const auto recovered = extractLinkedFiles(path_, root, options, std::move(missing));
     if (!recovered) return recovered;
-    auto linked = links.finish(root, fs::weakly_canonical(path_, directoryError), options);
+    auto linked = links.finish(root, fs::weakly_canonical(fs::u8path(path_), directoryError), options);
     if (!linked) return linked;
     return archive_write_close(disk.get()) == ARCHIVE_OK ? linked
                                                         : failed(disk.get(), "Cannot finish extraction");
@@ -983,8 +1002,14 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
         const auto created = createArchiveFile(staged, inputs, format, settings, std::move(progress));
         if (!created) return created;
         std::error_code error;
+#ifdef _WIN32
+        if (!MoveFileW(staged.c_str(), output.c_str())) {
+            error = std::error_code(GetLastError(), std::system_category());
+        }
+#else
         fs::create_hard_link(staged, output, error);
-        return error ? Status::failure(1, "Cannot publish " + output.string() + ": " + error.message())
+#endif
+        return error ? Status::failure(1, "Cannot publish " + native::pathUtf8(output) + ": " + error.message())
                      : Status::ok();
     }
 
@@ -1001,14 +1026,14 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
     }
 
     if (format == ArchiveFormat::Zip) {
-        auto zip = ZipArchive::create(destination.string());
+        auto zip = ZipArchive::create(native::pathUtf8(destination));
         if (!zip) return Status::failure(zip.error().code, zip.error().message);
         auto settings = options;
         if (settings.excludedOutput.empty()) settings.excludedOutput = output;
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Archive creation cancelled");
             const auto& source = inputs[i];
-            auto status = zip.value().addPath(source.string(), source.filename().string(), settings);
+            auto status = zip.value().addPath(native::pathUtf8(source), native::pathUtf8(source.filename()), settings);
             if (!status) return status;
         }
         if (!options.archiveComment.empty()) {
@@ -1022,9 +1047,16 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
         return Status::failure(1, "Password, compression level and comment options currently require ZIP");
     }
     if (format == ArchiveFormat::Dmg) return writeDiskImage(output, inputs, options, std::move(progress));
+#ifdef _WIN32
+    auto staging = TemporaryFolder::create(fs::absolute(output).parent_path());
+    if (!staging) return Status::failure(staging.error().code, staging.error().message);
+    const auto pattern = staging.value()->path / "archive";
+    FileDescriptor fd{native::exclusiveFile(pattern, 0600)};
+#else
     auto pattern = (output.parent_path() / ".bitsquash-XXXXXX").string();
     FileDescriptor fd{mkstemp(pattern.data())};
-    if (fd.value < 0) return Status::failure(1, "Cannot create output file in " + output.parent_path().string());
+#endif
+    if (fd.value < 0) return Status::failure(1, "Cannot create output file in " + native::pathUtf8(output.parent_path()));
     TemporaryOutput temporary{pattern};
     Writer stream(archive_write_new(), archive_write_free);
     auto status = configureWriter(stream.get(), format, options.threads);
@@ -1044,7 +1076,7 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
     status = [&] {
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             const auto& source = inputs[i];
-            if (!includeSource(options, source, source.filename().string())) continue;
+            if (!includeSource(options, source, native::pathUtf8(source.filename()))) continue;
             const auto linkRoot = options.linkRoot.empty() ? source : options.linkRoot;
             const auto link = sourceLink(source, linkRoot);
             auto added = writeEntry(stream.get(), source, source.filename(), link, options.shouldCancel, received);
@@ -1053,12 +1085,13 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
                 for (auto it = fs::recursive_directory_iterator(source); it != fs::recursive_directory_iterator(); ++it) {
                     if (options.shouldCancel && options.shouldCancel()) return Status::failure(1, "Archive creation cancelled");
                     const auto& child = it->path();
-                    const auto filename = child.filename().string();
-                    const auto canonical = fs::weakly_canonical(child);
+                    const auto filename = native::pathUtf8(child.filename());
+                    std::error_code canonicalError;
+                    const auto canonical = fs::weakly_canonical(child, canonicalError);
                     const auto relative = source.filename() / child.lexically_relative(source);
                     if ((!options.includeHidden && filename.starts_with('.')) ||
-                        !includeSource(options, child, relative.string()) || canonical == output ||
-                        canonical == temporary.path || canonical == options.excludedOutput) {
+                        !includeSource(options, child, native::pathUtf8(relative)) || (!canonicalError && (canonical == output ||
+                        canonical == temporary.path || canonical == options.excludedOutput))) {
                         it.disable_recursion_pending();
                         continue;
                     }
@@ -1076,7 +1109,7 @@ Status createArchiveFile(const fs::path& destination, const std::vector<fs::path
     // Without this, libarchive pads the unfinished entry to its full size while closing.
     if (!status) archive_write_fail(stream.get());
     stream.reset();
-    if (close(std::exchange(fd.value, -1)) != 0 && status) {
+    if (native::closeFile(std::exchange(fd.value, -1)) != 0 && status) {
         return Status::failure(1, "Cannot close output file");
     }
     if (!status) return status;

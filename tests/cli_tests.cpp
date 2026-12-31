@@ -29,7 +29,12 @@ class CliTests : public QObject {
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("BITSQUASH_SETTINGS_DIR", path("settings"));
         process.setProcessEnvironment(environment);
-        process.start(QDir(QCoreApplication::applicationDirPath()).filePath("bitsquash"), arguments);
+#ifdef Q_OS_WIN
+        const auto executable = QStringLiteral("bitsquash-cli.exe");
+#else
+        const auto executable = QStringLiteral("bitsquash");
+#endif
+        process.start(QDir(QCoreApplication::applicationDirPath()).filePath(executable), arguments);
         process.write(input);
         process.closeWriteChannel();
         if (!process.waitForFinished(30000)) return {-1, {}, process.errorString()};
@@ -131,6 +136,18 @@ private slots:
         QVERIFY(preview("1").contains("bundle/Tool.app/Contents/tool"));
     }
 
+    void unicodePathsRoundTrip() {
+        const auto input = path(QStringLiteral("\u65e5\u672c\u8a9e/\u00e9.txt"));
+        const auto archive = path(QStringLiteral("\u3042\u308a\u304c\u3068\u3046.zip"));
+        const auto destination = path(QStringLiteral("\u03b4\u03bf\u03ba\u03b9\u03bc\u03ae"));
+        QVERIFY(write(input, "unicode content"));
+        const auto saved = run({"compress", input, "--out", archive});
+        QVERIFY2(saved.code == 0, qPrintable(saved.errors));
+        const auto extracted = run({"extract", archive, "--to", destination});
+        QVERIFY2(extracted.code == 0, qPrintable(extracted.errors));
+        QVERIFY(QFile::exists(destination + QStringLiteral("/\u00e9.txt")));
+    }
+
     void readsPasswordFromInput() {
         QCOMPARE(run({"compress", path("other.txt"), "--out", path("locked.zip"), "--password-stdin"}, "secret\n").code, 0);
         QCOMPARE(run({"test", path("locked.zip"), "--password-stdin"}, "wrong\n").code, 1);
@@ -140,7 +157,7 @@ private slots:
     void savePresets() {
         const auto normal = run({"compress", path("input"), "--out", path("normal.zip"), "--preset", "zip for anyone"});
         QVERIFY2(normal.code == 0, qPrintable(normal.errors));
-        // The preset leaves out Mac clutter.
+        // The preset leaves out system clutter files.
         QCOMPARE(entries(path("normal.zip")), (QStringList{"input/a.txt", "input/sub/b.txt"}));
         const auto split = run({"compress", path("input"), "--out", path("split.zip"), "--preset", "Split for upload"});
         QVERIFY2(split.code == 0, qPrintable(split.errors));
@@ -154,6 +171,27 @@ private slots:
         const auto backup = run({"compress", path("input"), "--out", path("backup.tar.zst"), "--preset", "Small backup"});
         QVERIFY2(backup.code == 0, qPrintable(backup.errors));
         QCOMPARE(entries(path("backup.tar.zst")), (QStringList{"input/a.txt", "input/sub/b.txt"}));
+    }
+
+    void leavesOutSystemClutter() {
+        const auto base = path("clutter");
+        QVERIFY(write(base + "/keep.txt", "keep"));
+        QVERIFY(write(base + "/Thumbs.db", "thumb"));
+        QVERIFY(write(base + "/desktop.ini", "ini"));
+        QVERIFY(write(base + "/lost+found/old", "old"));
+        QVERIFY(write(base + "/aquota.user", "quota"));
+        QVERIFY(write(base + "/__MACOSX/junk", "junk"));
+        QVERIFY(write(base + "/.DS_Store", "store"));
+        QVERIFY(write(base + "/.directory", "kde"));
+        const auto preset = run({"compress", base, "--out", path("clutter-preset.zip"), "--preset", "Zip for anyone"});
+        QVERIFY2(preset.code == 0, qPrintable(preset.errors));
+        QCOMPARE(entries(path("clutter-preset.zip")), QStringList{"clutter/keep.txt"});
+        for (const auto& flag : {"--remove-system-clutter-files", "--remove-mac-only-files"}) {
+            const auto archive = path(QString("clutter-%1.zip").arg(QString(flag).mid(2)));
+            const auto result = run({"compress", base, "--out", archive, flag, "--include-hidden"});
+            QVERIFY2(result.code == 0, qPrintable(result.errors));
+            QCOMPARE(entries(archive), QStringList{"clutter/keep.txt"});
+        }
     }
 
     void extractPresets() {

@@ -2,9 +2,9 @@
 #include "HelpLine.h"
 #include "LocalWebPage.h"
 #include "core/Presets.h"
+#include "core/KdeIntegration.h"
 #include "PreferencesDialog.h"
 #include "Preferences.h"
-#include "platform/DesktopServices.h"
 #include <QFile>
 #include <QWebChannel>
 
@@ -23,9 +23,9 @@
 namespace bs {
 namespace {
 
-const QUrl mockup(QStringLiteral("qrc:/bitsquash/bitsquash-mockup.html"));
+const QUrl runtimePage(QStringLiteral("qrc:/bitsquash/src/ui/runtime.html"));
 
-class MockupPage final : public LocalWebPage {
+class RuntimePage final : public LocalWebPage {
 public:
     using LocalWebPage::LocalWebPage;
 
@@ -46,27 +46,30 @@ private:
             QTimer::singleShot(0, this, [this, url] { action(url); });
             return false;
         }
-        return url.adjusted(QUrl::RemoveFragment) == mockup || (!mainFrame && url == QUrl("about:srcdoc"));
+        return url.adjusted(QUrl::RemoveFragment) == runtimePage || (!mainFrame && url == QUrl("about:srcdoc"));
     }
 };
 
 } // namespace
 
 ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
-    auto* localPage = new MockupPage(this);
+    auto* localPage = new RuntimePage(this);
     setPage(localPage);
     QWebEngineScript mode;
     mode.setName(QStringLiteral("BitSquash Archive View"));
     mode.setInjectionPoint(QWebEngineScript::DocumentCreation);
     mode.setWorldId(QWebEngineScript::MainWorld);
+#ifdef Q_OS_LINUX
+    mode.setSourceCode(QStringLiteral("window.bitSquashArchiveView = true; window.bitSquashLinux = true;"));
+#else
     mode.setSourceCode(QStringLiteral("window.bitSquashArchiveView = true;"));
+#endif
     localPage->scripts().insert(mode);
     localPage->action = [this](const QUrl& url) {
         const QUrlQuery query(url);
         const auto action = query.queryItemValue("name");
         const auto path = query.queryItemValue("path", QUrl::FullyDecoded);
-        if (action == "preview") emit previewRequested(path);
-        else emit archiveAction(action, path);
+        emit archiveAction(action, path);
     };
     localPage->help = [this](const QString& key) { emit helpRequested(helpText(key)); };
     setAcceptDrops(false);
@@ -76,18 +79,23 @@ ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
         loaded_ = true;
         renderArchive();
     });
-    load(mockup);
+    load(runtimePage);
+}
+
+bool viewChoice(const QString& name) {
+    return QSettings().value(name, name == "path-bar" || name == "inspector").toBool();
 }
 
 void ArchiveScreen::setArchive(const QJsonObject& archive) {
     archive_ = archive;
-    const QSettings settings;
     archive_["viewPreferences"] = QJsonObject{
-        {"hidden", settings.value("hidden", false).toBool()},
-        {"flatFolders", settings.value("flat-folders", false).toBool()},
-        {"pathBar", settings.value("path-bar", true).toBool()},
+        {"hidden", viewChoice("hidden")},
+        {"flatFolders", viewChoice("flat-folders")},
+        {"pathBar", viewChoice("path-bar")},
+        {"sidebar", viewChoice("sidebar")},
+        {"inspector", viewChoice("inspector")},
+        {"hiddenColumns", QSettings().value("hidden-columns", "3,4").toString()},
         {"packages", preference("prefs-files", "open-packages-like-folders", false).toBool()},
-        {"quickClicks", preference("prefs-advanced", "one-click-runs-save-extract-and-view-hold-for-menu", false).toBool()},
         {"binarySizes", preference("prefs-advanced", "show-sizes-in-kib-mib-and-gib", false).toBool()}
     };
     renderArchive();
@@ -115,6 +123,12 @@ void ArchiveScreen::setFavorites(const QJsonArray& favorites) {
     page()->runJavaScript(QStringLiteral("window.bitSquashFavorites?.(%1)").arg(QString::fromUtf8(json)));
 }
 
+void ArchiveScreen::setRecent(const QJsonArray& paths) {
+    archive_["recent"] = paths;
+    const auto json = QJsonDocument(paths).toJson(QJsonDocument::Compact);
+    page()->runJavaScript(QStringLiteral("window.bitSquashRecent?.(%1)").arg(QString::fromUtf8(json)));
+}
+
 void ArchiveScreen::renderArchive() {
     if (!loaded_) return;
     archive_["favorites"] = favorites_;
@@ -124,7 +138,7 @@ void ArchiveScreen::renderArchive() {
 
 void showPreferences(QWidget* parent, const QString& screen, std::function<void(const QString&)> action) {
     const auto dialogName = QStringLiteral("bitSquashPreferences");
-    auto address = mockup;
+    auto address = runtimePage;
     address.setFragment(screen);
 
     if (auto* existing = parent->findChild<QDialog*>(dialogName, Qt::FindDirectChildrenOnly)) {
@@ -144,13 +158,20 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     auto* view = new QWebEngineView(dialog);
-    auto* page = new MockupPage(view);
+    auto* page = new RuntimePage(view);
     view->setPage(page);
     QWebEngineScript mode;
     mode.setName(QStringLiteral("BitSquash Preferences Dialog"));
     mode.setInjectionPoint(QWebEngineScript::DocumentCreation);
     mode.setWorldId(QWebEngineScript::MainWorld);
+#ifdef Q_OS_WIN
+    mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashWindows = true;"));
+#elif defined(Q_OS_LINUX)
+    mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashLinux = true;") +
+                       (bs::runningOnKdeDesktop() ? QStringLiteral(" window.bitSquashKde = true;") : QString()));
+#else
     mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true;"));
+#endif
     page->scripts().insert(mode);
     auto* channel = new QWebChannel(page);
     auto* bridge = new PreferencesBridge(dialog);
@@ -168,9 +189,8 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
             }
         };
         if (key == "prefs-files/open-packages-like-folders") apply("packages");
-        if (key == "prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu") apply("quick-clicks");
-        if (key.startsWith("prefs-finder/")) notifyFinderSettings();
-        if (key.isEmpty() || key.contains("-presets")) publishPresets();
+        if (key.isEmpty() || key.contains("-presets") || key.contains("right-click-menu") ||
+            key.contains("prefs-archive-types")) publishPresets();
         if (key == "prefs-advanced/show-sizes-in-kib-mib-and-gib") {
             if (auto* browser = parent->findChild<ArchiveScreen*>()) {
                 browser->viewCommand(value.toBool() ? "binary-sizes=true" : "binary-sizes=false");
@@ -186,22 +206,6 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     });
     layout->addWidget(view);
     page->help = [line = addHelpLabel(dialog)](const QString& key) { line->setText(helpText(key)); };
-    view->load(address);
-    dialog->show();
-}
-
-void showScreenGallery(QWidget* parent, const QString& screen) {
-    auto* dialog = new QDialog(parent);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QObject::tr("BitSquash Screen Gallery"));
-    dialog->resize(1400, 900);
-    auto* layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto* view = new QWebEngineView(dialog);
-    view->setPage(new MockupPage(view));
-    layout->addWidget(view);
-    auto address = mockup;
-    address.setFragment(screen.isEmpty() ? QStringLiteral("main-window") : screen);
     view->load(address);
     dialog->show();
 }

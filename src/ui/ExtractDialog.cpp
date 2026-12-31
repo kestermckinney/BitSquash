@@ -1,6 +1,7 @@
 #include "ExtractDialog.h"
 
 #include "HelpWindow.h"
+#include "MoreOptions.h"
 #include "Preferences.h"
 #include "ArchiveFilters.h"
 #include "core/ArchiveNames.h"
@@ -220,7 +221,7 @@ std::optional<ExtractionRequest> chooseExtraction(
     const QStringList& selected, const QString& presetId) {
     QDialog dialog(parent);
     dialog.setWindowTitle(QDialog::tr("Extract Archive"));
-    dialog.resize(550, 340);
+    dialog.resize(550, 0);
     auto* form = new QFormLayout(&dialog);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     auto* choosePreset = new QComboBox(&dialog);
@@ -243,52 +244,62 @@ std::optional<ExtractionRequest> chooseExtraction(
         const auto path = QFileDialog::getExistingDirectory(&dialog, QDialog::tr("Extract To"), destination->text());
         if (!path.isEmpty()) destination->setText(path);
     });
+#ifdef Q_OS_WIN
+    auto* reveal = new QCheckBox(QDialog::tr("Show files in File Explorer when done"), &dialog);
+#elif defined(Q_OS_LINUX)
+    auto* reveal = new QCheckBox(QDialog::tr("Show files in Files when done"), &dialog);
+#else
+    auto* reveal = new QCheckBox(QDialog::tr("Show files in Finder when done"), &dialog);
+#endif
+    form->addRow(reveal);
+    auto* more = addMoreOptions(form, "extract", [&] {
+        dialog.layout()->activate();
+        dialog.resize(dialog.width(), dialog.sizeHint().height());
+    });
     auto* exclude = new QLineEdit(&dialog);
     exclude->setPlaceholderText(QDialog::tr("File or folder pattern, for example *.tmp"));
     const auto filters = archiveFilters();
     auto* filter = new QComboBox(&dialog);
     filter->addItem(QDialog::tr("No saved filter"));
     for (const auto& item : filters) filter->addItem(item.name, item.id);
-    form->addRow(QDialog::tr("Filter"), filter);
-    form->addRow(QDialog::tr("Leave out"), exclude);
+    more->addRow(QDialog::tr("Filter"), filter);
+    more->addRow(QDialog::tr("Leave out"), exclude);
     auto* rename = new QComboBox(&dialog);
     rename->addItems({QDialog::tr("Keep names"), QDialog::tr("Make safe for Windows"),
                       QDialog::tr("Spaces to underscores"), QDialog::tr("Underscores to spaces"),
                       QDialog::tr("Underscores and dots to spaces")});
-    form->addRow(QDialog::tr("Rename"), rename);
+    more->addRow(QDialog::tr("Rename"), rename);
     auto* encoding = new QComboBox(&dialog);
     encoding->addItems({QDialog::tr("Detect automatically"), QDialog::tr("Western (DOS)"),
         QDialog::tr("Western (Windows)"), QDialog::tr("Western (Mac OS Roman)"),
         QDialog::tr("Japanese"), QDialog::tr("Cyrillic")});
-    form->addRow(QDialog::tr("Windows ZIP text"), encoding);
+    more->addRow(QDialog::tr("Windows ZIP text"), encoding);
     auto* collision = new QComboBox(&dialog);
     collision->addItems(fileChoices());
     collision->setCurrentIndex(std::clamp(preference("prefs-general", "if-a-file-exists", 0).toInt(), 0, 4));
-    form->addRow(QDialog::tr("If a file exists"), collision);
+    more->addRow(QDialog::tr("If a file exists"), collision);
     auto* folderCollision = new QComboBox(&dialog);
     folderCollision->addItems({QDialog::tr("Ask"), QDialog::tr("Merge"), QDialog::tr("Replace"),
         QDialog::tr("Skip Folder"), QDialog::tr("Keep Newer"), QDialog::tr("Keep Both")});
     const auto folderDefault = preference("prefs-general", "if-a-folder-exists", 0).toInt();
     folderCollision->setCurrentIndex(std::clamp(folderDefault, 0, 5));
-    form->addRow(QDialog::tr("If a folder exists"), folderCollision);
+    more->addRow(QDialog::tr("If a folder exists"), folderCollision);
 
     auto* wrap = new QComboBox(&dialog);
     wrap->addItems({QDialog::tr("Never"), QDialog::tr("When Needed"), QDialog::tr("Always")});
-    form->addRow(QDialog::tr("Create an extra folder"), wrap);
+    more->addRow(QDialog::tr("Create an extra folder"), wrap);
     auto* flat = new QCheckBox(QDialog::tr("Extract without folders"), &dialog);
     auto* skip = new QCheckBox(QDialog::tr("Skip empty folders"), &dialog);
-    auto* reveal = new QCheckBox(QDialog::tr("Show results in Finder"), &dialog);
-    form->addRow(flat);
-    form->addRow(skip);
-    form->addRow(reveal);
+    more->addRow(flat);
+    more->addRow(skip);
     auto* openFiles = new QCheckBox(QDialog::tr("Open the results"), &dialog);
-    form->addRow(openFiles);
+    more->addRow(openFiles);
     auto* closeArchive = new QCheckBox(QDialog::tr("Close the archive tab when done"), &dialog);
-    form->addRow(closeArchive);
-    CompletionControl completion(form);
+    more->addRow(closeArchive);
+    CompletionControl completion(more);
     auto* sourceAction = new QComboBox(&dialog);
     sourceAction->addItems({QDialog::tr("Keep Archive"), QDialog::tr("Move to Trash"), QDialog::tr("Move to Folder…")});
-    form->addRow(QDialog::tr("After Extracting"), sourceAction);
+    more->addRow(QDialog::tr("After Extracting"), sourceAction);
     const bool singleVolume = !QRegularExpression(QStringLiteral(R"(\.[0-9]{3}$)")).match(archivePath).hasMatch();
     sourceAction->setEnabled(singleVolume);
     QString sourceActionFolder;

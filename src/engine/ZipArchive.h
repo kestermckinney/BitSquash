@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ArchiveEntry.h"
+#include "NativeFile.h"
 #include "Result.h"
 
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <memory>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bs {
@@ -43,7 +45,7 @@ struct AddOptions {
     std::filesystem::path excludedOutput;
     std::filesystem::path linkRoot; // Folder that stored links may point into. Empty means each input.
     std::string password; // non-empty encrypts new files (AES-256)
-    bool removeMacFiles = false;
+    bool removeSystemClutter = false;
     bool requireNew = false;
     std::string archiveComment;
     std::string extraParameters;
@@ -53,9 +55,91 @@ struct AddOptions {
     std::function<bool()> shouldCancel;
 };
 
-inline bool isMacMetadata(const std::filesystem::path& path) {
-    const auto name = path.filename().string();
-    return name == "__MACOSX" || name == ".DS_Store" || name.starts_with("._");
+inline bool asciiEqualsIgnoreCase(std::string_view left, std::string_view right) {
+    if (left.size() != right.size()) return false;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        auto a = left[i];
+        auto b = right[i];
+        if (a >= 'A' && a <= 'Z') a = char(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = char(b - 'A' + 'a');
+        if (a != b) return false;
+    }
+    return true;
+}
+
+inline bool isMacMetadataName(std::string_view name) {
+    return name == "__MACOSX" || name == ".DS_Store" || name.starts_with("._") ||
+        name == ".Spotlight-V100" || name == ".fseventsd" || name == ".Trashes" ||
+        name == ".TemporaryItems" || name == ".DocumentRevisions-V100" ||
+        name == ".AppleDouble" || name == ".AppleDB" || name == ".LSOverride";
+}
+
+inline bool isWindowsMetadataName(std::string_view name) {
+    return asciiEqualsIgnoreCase(name, "Thumbs.db") ||
+        asciiEqualsIgnoreCase(name, "ehthumbs.db") ||
+        asciiEqualsIgnoreCase(name, "ehthumbs_vista.db") ||
+        asciiEqualsIgnoreCase(name, "desktop.ini") ||
+        asciiEqualsIgnoreCase(name, "$RECYCLE.BIN") ||
+        asciiEqualsIgnoreCase(name, "System Volume Information") ||
+        asciiEqualsIgnoreCase(name, "pagefile.sys") ||
+        asciiEqualsIgnoreCase(name, "hiberfil.sys") ||
+        asciiEqualsIgnoreCase(name, "swapfile.sys") ||
+        asciiEqualsIgnoreCase(name, "IconCache.db") ||
+        asciiEqualsIgnoreCase(name, "WPSettings.dat") ||
+        asciiEqualsIgnoreCase(name, "IndexerVolumeGuid") ||
+        name.starts_with("~$");
+}
+
+inline bool isLinuxMetadataName(std::string_view name) {
+    return name == ".directory" || name == "lost+found" ||
+        name == "aquota.user" || name == "aquota.group" || name == ".thumbnails" ||
+        name == ".Trash" || name.starts_with(".Trash-") || name.starts_with(".nfs") ||
+        name.starts_with(".fuse_hidden") || name.starts_with(".smbdelete") ||
+        (name.starts_with(".~lock.") && name.ends_with("#"));
+}
+
+inline bool isSystemMetadataName(std::string_view name) {
+    return isMacMetadataName(name) || isWindowsMetadataName(name) || isLinuxMetadataName(name);
+}
+
+inline bool isSystemMetadata(const std::filesystem::path& path) {
+    return isSystemMetadataName(native::pathUtf8(path.filename()));
+}
+
+// Any path component, for cleaning an archive whose folder entries may be missing.
+inline bool isSystemMetadataPath(std::string_view path) {
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        std::size_t end = path.find_first_of("/\\", start);
+        if (end == std::string_view::npos) end = path.size();
+        if (isSystemMetadataName(path.substr(start, end - start))) return true;
+        if (end == path.size()) break;
+        start = end + 1;
+    }
+    return false;
+}
+
+// Windows stores "downloaded from the internet" in a file alternate stream named
+// Zone.Identifier. Some archivers show that stream as a separate entry with a colon.
+inline bool isZoneIdentifierName(std::string_view name) {
+    static constexpr std::string_view marker = ":zone.identifier";
+    static constexpr std::string_view dataType = ":$data";
+    if (name.size() < marker.size()) return false;
+    for (std::size_t i = 0; i + marker.size() <= name.size(); ++i) {
+        if (!asciiEqualsIgnoreCase(name.substr(i, marker.size()), marker)) continue;
+        const auto rest = name.substr(i + marker.size());
+        return rest.empty() || asciiEqualsIgnoreCase(rest, dataType);
+    }
+    return false;
+}
+
+inline bool isZoneIdentifier(const std::filesystem::path& path) {
+    return isZoneIdentifierName(native::pathUtf8(path.filename()));
+}
+
+inline bool isZoneIdentifierPath(std::string_view path) {
+    const auto slash = path.find_last_of("/\\");
+    return isZoneIdentifierName(slash == std::string_view::npos ? path : path.substr(slash + 1));
 }
 
 struct ArchiveStats {

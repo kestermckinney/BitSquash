@@ -23,6 +23,13 @@ void set(NSString* key, id value) {
 
 NSString* titles(NSMenu* menu) { return [[menu.itemArray valueForKey:@"title"] componentsJoinedByString:@","]; }
 
+// Context menus group the actions under one BitSquash submenu; toolbar menus keep them flat.
+NSMenu* menuActions(NSMenu* menu) {
+    if (menu.numberOfItems == 1 && [menu.itemArray.firstObject.title isEqualToString:@"BitSquash"])
+        return menu.itemArray.firstObject.submenu ?: menu;
+    return menu;
+}
+
 NSString* value(NSURL* link, NSString* name) {
     auto* parts = [NSURLComponents componentsWithURL:link resolvingAgainstBaseURL:NO];
     auto* found = [NSMutableArray array];
@@ -44,20 +51,35 @@ void testFinderMenu() {
     auto* finder = [BSFinder alloc];
     auto* archive = @[[NSURL fileURLWithPath:@"/tmp/a.zip"]];
     auto* text = @[[NSURL fileURLWithPath:@"/tmp/a.txt"]];
+    auto* secondText = [NSURL fileURLWithPath:@"/tmp/b.txt"];
+    auto* secondArchive = [NSURL fileURLWithPath:@"/tmp/b.7z"];
     const auto menu = [finder](NSArray* files, FIMenuKind kind = FIMenuKindContextualMenuForItems) {
         return [finder menuForFiles:files kind:kind];
     };
-    // Before the app has run there are no presets to show.
-    CHECK([titles(menu(text)) isEqualToString:@"Compress…,Add to New Archive…,Start Collecting,Checksums…"]);
+    const auto actions = [&menu](NSArray* files) { return menuActions(menu(files)); };
+    // Context menus are grouped under BitSquash; toolbar menus keep their actions flat.
+    CHECK([titles(menu(text)) isEqualToString:@"BitSquash"]);
+    CHECK([titles(menuActions(menu(text))) isEqualToString:@"Compress…,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(menu(text, FIMenuKindToolbarItemMenu)) hasPrefix:@"Compress…"]);
 
     set(@"extensions/save-presets", @[@"builtin-0|Zip for anyone", @"custom-1|A|B", @"custom-2|A|B"]);
     set(@"extensions/extract-presets", @"builtin-0|Unpack and tidy"); // QSettings form of a list with one item
-    CHECK([titles(menu(text)) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
-    CHECK([titles(menu(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To,Extract With,Test Archives…,Checksums…"]);
-    CHECK([titles([menu(archive) itemWithTitle:@"Extract With"].submenu) isEqualToString:@"Unpack and tidy"]);
-    CHECK([titles([menu(archive) itemWithTitle:@"Extract To"].submenu) isEqualToString:@"This Folder,Desktop"]);
+    CHECK([titles(actions(text)) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(actions(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To,Extract With,Test Archives…,Checksums…"]);
+    CHECK([titles([actions(archive) itemWithTitle:@"Extract With"].submenu) isEqualToString:@"Unpack and tidy"]);
+    CHECK([titles([actions(archive) itemWithTitle:@"Extract To"].submenu) isEqualToString:@"This Folder,Desktop"]);
 
-    auto* compress = [menu(text) itemWithTitle:@"Compress With"].submenu;
+    // Groups of files compress into one archive; mixed selections only offer compress.
+    CHECK([titles(actions(@[text[0], secondText])) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(actions(@[archive[0], text[0]])) isEqualToString:@"Compress…,Compress With,Add to New Archive…,Start Collecting,Checksums…"]);
+    CHECK([titles(actions(@[archive[0], secondArchive])) isEqualToString:@"Open in BitSquash,Extract…,Extract To,Extract With,Test Archives…,Checksums…"]);
+    auto* groupLink = BSAppLink(@"compress", @[text[0], secondText], nil, nil);
+    auto* components = [NSURLComponents componentsWithURL:groupLink resolvingAgainstBaseURL:NO];
+    NSUInteger fileCount = 0;
+    for (NSURLQueryItem* item in components.queryItems) if ([item.name isEqualToString:@"file"]) ++fileCount;
+    CHECK(fileCount == 2);
+
+    auto* compress = [actions(text) itemWithTitle:@"Compress With"].submenu;
     CHECK([titles(compress) isEqualToString:@"Zip for anyone,A|B,A|B"]);
     CHECK([[finder presetForItem:[compress itemAtIndex:2] kind:@"save"] isEqualToString:@"custom-2"]);
     // Finder may send a copy of the item without its tag.
@@ -66,18 +88,65 @@ void testFinderMenu() {
     copy.title = @"Removed";
     CHECK([finder presetForItem:copy kind:@"save"] == nil);
 
-    set(@"preferences/prefs-finder/always-list-both-kinds-of-preset", @YES);
-    CHECK([menu(archive) itemWithTitle:@"Compress With"] != nil);
-    CHECK([menu(text) itemWithTitle:@"Extract With"] != nil);
-    set(@"preferences/prefs-finder/only-the-default-action", @YES);
-    CHECK([titles(menu(archive)) isEqualToString:@"Extract…"]);
-    CHECK([titles(menu(text)) isEqualToString:@"Compress…"]);
-    set(@"preferences/prefs-finder/only-the-default-action", nil);
-    set(@"preferences/prefs-finder/always-list-both-kinds-of-preset", nil);
-    set(@"preferences/prefs-finder/menu-when-i-right-click", @NO);
+    set(@"preferences/prefs-finder/right-click-menu", @1);
+    CHECK([titles(actions(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To"]);
+    CHECK([titles(actions(text)) isEqualToString:@"Compress…"]);
+    set(@"preferences/prefs-finder/right-click-menu", @0);
     CHECK(menu(text).numberOfItems == 0);
     CHECK(menu(text, FIMenuKindToolbarItemMenu).numberOfItems > 0);
-    set(@"preferences/prefs-finder/menu-when-i-right-click", nil);
+    set(@"preferences/prefs-finder/right-click-menu", nil);
+}
+
+void testSlides(NSURL* folder) {
+    auto* input = [folder URLByAppendingPathComponent:@"slides"];
+    auto* files = NSFileManager.defaultManager;
+    [files createDirectoryAtURL:[input URLByAppendingPathComponent:@"a/b"] withIntermediateDirectories:YES attributes:nil error:nil];
+    const auto write = [input](NSString* name, NSData* data) {
+        [data writeToURL:[input URLByAppendingPathComponent:name] atomically:NO];
+    };
+    auto* bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:4 pixelsHigh:4 bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    write(@"a/b/dot.png", [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]);
+    write(@"a/note.txt", [@"hello slide" dataUsingEncoding:NSUTF8StringEncoding]);
+    write(@"big.txt", [NSMutableData dataWithLength:5000]);
+    write(@"data.bin", [NSMutableData dataWithLength:5]);
+    write(@"empty.txt", [NSData data]);
+    auto* archive = [folder URLByAppendingPathComponent:@"slides.zip"];
+    auto* zip = [[NSTask alloc] init];
+    zip.executableURL = [NSURL fileURLWithPath:@"/usr/bin/zip"];
+    zip.currentDirectoryURL = input;
+    zip.arguments = @[@"-qr", archive.path, @"."];
+    CHECK([zip launchAndReturnError:nil]);
+    [zip waitUntilExit];
+
+    auto* preview = [[BSQuickLook alloc] init];
+    [preview view];
+    preview.largestSlide = 4000;
+    __block bool finished = false;
+    [preview preparePreviewOfFileAtURL:archive completionHandler:^(NSError*) { finished = true; }];
+    CHECK(waitFor(^{ return finished; }));
+    CHECK([names(preview) isEqualToString:@"a,a/b,a/b/dot.png,a/note.txt,big.txt,data.bin,empty.txt"]);
+    // The slides start by themselves, in folder order.
+    CHECK(preview.playing);
+    CHECK([preview.caption.stringValue isEqualToString:@"a/b/dot.png"] && [preview.counter.stringValue isEqualToString:@"1 of 3"]);
+    CHECK(waitFor(^{ return static_cast<bool>(!preview.picture.hidden && preview.picture.image != nil); }));
+    [preview nextSlide:nil];
+    CHECK(!preview.playing);
+    CHECK(waitFor(^{ return static_cast<bool>(!preview.textArea.hidden); }));
+    CHECK([preview.text.string isEqualToString:@"hello slide"]);
+    [preview nextSlide:nil];
+    CHECK(!preview.notice.hidden && !preview.noticeIcon.hidden && !preview.noticeBadge.hidden);
+    CHECK([preview.noticeText.stringValue hasPrefix:@"This file is too large to preview."]);
+    [preview nextSlide:nil];
+    CHECK([preview.caption.stringValue isEqualToString:@"a/b/dot.png"]);
+    // Choosing a row shows that file.
+    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+    CHECK([preview.caption.stringValue isEqualToString:@"data.bin"] && preview.noticeBadge.hidden && !preview.noticeIcon.hidden);
+    CHECK([preview.noticeText.stringValue isEqualToString:@"Unsupported format"]);
+    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:6] byExtendingSelection:NO];
+    CHECK([preview.noticeText.stringValue isEqualToString:@"This file is empty."]);
+    [preview previousSlide:nil];
+    CHECK([preview.caption.stringValue isEqualToString:@"big.txt"]);
 }
 
 void testQuickLook(NSURL* folder) {
@@ -113,19 +182,28 @@ void testQuickLook(NSURL* folder) {
     preview.openLink = ^(NSURL* link) { opened = link; };
 
     CHECK([preview.summary.stringValue hasPrefix:@"5 items, "]);
-    CHECK([[[preview.table.tableColumns valueForKey:@"title"] componentsJoinedByString:@","] isEqualToString:@"Name,Size,Ratio"]);
-    CHECK([names(preview) isEqualToString:@"docs,a & b+c.txt,docs/z.txt,item9.txt,item10.txt"]);
+    CHECK([[[preview.table.tableColumns valueForKey:@"title"] componentsJoinedByString:@","] isEqualToString:@"Name,Size,Ratio,Folder"]);
+    // Rows follow the folders and show the folder of each file in its own column.
+    CHECK([names(preview) isEqualToString:@"docs,docs/z.txt,a & b+c.txt,item9.txt,item10.txt"]);
+    const auto cell = [preview](NSInteger column, NSInteger row) {
+        return static_cast<NSTableCellView*>([preview tableView:preview.table
+            viewForTableColumn:preview.table.tableColumns[static_cast<NSUInteger>(column)] row:row]);
+    };
+    CHECK([cell(0, 1).textField.stringValue isEqualToString:@"z.txt"] && cell(0, 1).imageView.image != nil);
+    CHECK([cell(3, 1).textField.stringValue isEqualToString:@"docs"] && cell(3, 2).textField.stringValue.length == 0);
 
     // Sorting moves the rows and keeps the same item selected.
-    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [preview.table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
     preview.table.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"size" ascending:YES]];
     CHECK([names(preview) isEqualToString:@"docs,docs/z.txt,item10.txt,item9.txt,a & b+c.txt"]);
     CHECK([preview.selectedPaths isEqualToArray:@[@"a & b+c.txt"]]);
     CHECK([preview.extract.title isEqualToString:@"Extract Selected"]);
     preview.table.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"path" ascending:NO]];
-    CHECK([names(preview) isEqualToString:@"docs,item10.txt,item9.txt,docs/z.txt,a & b+c.txt"]);
+    CHECK([names(preview) isEqualToString:@"docs,docs/z.txt,item10.txt,item9.txt,a & b+c.txt"]);
     [preview toggleFolders:nil];
-    CHECK([names(preview) isEqualToString:@"item10.txt,item9.txt,docs/z.txt,docs,a & b+c.txt"]);
+    CHECK([names(preview) isEqualToString:@"docs/z.txt,item10.txt,item9.txt,docs,a & b+c.txt"]);
+    preview.table.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"folder" ascending:YES]];
+    CHECK([names(preview) isEqualToString:@"a & b+c.txt,docs,item9.txt,item10.txt,docs/z.txt"]);
     [preview toggleFolders:nil];
 
     [preview extractItems:[preview.extract.menu itemWithTitle:@"Unpack and tidy"]];
@@ -177,6 +255,7 @@ int main() {
         auto* folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
         testFinderMenu();
         testQuickLook(folder);
+        testSlides(folder);
         [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
         clear();
         std::printf(failures ? "%d checks failed\n" : "All extension checks passed\n", failures);

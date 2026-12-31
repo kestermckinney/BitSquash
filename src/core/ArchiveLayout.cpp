@@ -1,3 +1,4 @@
+#include "engine/NativeFile.h"
 #include "ArchiveLayout.h"
 
 #include "engine/SourceFilter.h"
@@ -16,7 +17,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-QString text(const fs::path& path) { return QString::fromStdString(path.string()); }
+QString text(const fs::path& path) { return QString::fromStdString(native::pathUtf8(path)); }
 
 struct Source {
     fs::path file;
@@ -29,20 +30,20 @@ struct Source {
 
 bool outputVolume(const fs::path& path, const fs::path& output) {
     if (path.parent_path() != output.parent_path()) return false;
-    const auto name = path.filename().string();
-    const auto prefix = output.filename().string() + '.';
+    const auto name = native::pathUtf8(path.filename());
+    const auto prefix = native::pathUtf8(output.filename()) + '.';
     return name.starts_with(prefix) && name.size() == prefix.size() + 3 &&
         std::ranges::all_of(name.substr(prefix.size()), [](char byte) { return byte >= '0' && byte <= '9'; });
 }
 
 ArchiveEntry metadata(const Source& source) {
     ArchiveEntry entry;
-    entry.path = source.originalName.generic_string();
+    entry.path = native::pathUtf8(source.originalName);
     entry.isDirectory = source.directory;
     entry.isSymlink = source.link.has_value();
     if (entry.isSymlink) return entry;
     if (!source.directory) entry.size = fs::file_size(source.file);
-    const auto time = fs::file_time_type::clock::to_sys(fs::last_write_time(source.file));
+    const auto time = native::systemTime(fs::last_write_time(source.file));
     entry.modified = std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
     return entry;
 }
@@ -50,7 +51,7 @@ ArchiveEntry metadata(const Source& source) {
 fs::path renamedLink(const fs::path& target, ArchiveRename mode) {
     fs::path result;
     for (const auto& part : target) {
-        result /= part == ".." || part == "." ? part : fs::path(renameArchivePath(text(part), mode).toStdString());
+        result /= part == ".." || part == "." ? part : fs::u8path(renameArchivePath(text(part), mode).toStdString());
     }
     return result;
 }
@@ -81,8 +82,9 @@ Result<CommandResult> executeGit(const QString& tool, const QStringList& argumen
     for (const auto& key : environment.keys()) {
         if (key.startsWith("GIT_")) environment.remove(key);
     }
+    // Git accepts this name on every platform, but not the Windows device path that Qt returns.
     environment.insert("GIT_CONFIG_NOSYSTEM", "1");
-    environment.insert("GIT_CONFIG_GLOBAL", QProcess::nullDevice());
+    environment.insert("GIT_CONFIG_GLOBAL", "/dev/null");
     process.setProcessEnvironment(environment);
     process.start(tool, arguments);
     if (!process.waitForStarted()) return Error{1, process.errorString().toStdString()};
@@ -121,7 +123,7 @@ Result<std::set<fs::path>> ignoredPaths(const std::vector<Source>& sources, cons
         auto root = repositoryRoot(item.file.parent_path(), worktrees);
         if (root.empty()) root = item.selectedParent;
         auto& paths = checks[root];
-        paths += QByteArray::fromStdString(item.file.lexically_relative(root).generic_string());
+        paths += QByteArray::fromStdString(native::pathUtf8(item.file.lexically_relative(root)));
         if (item.directory) paths += '/';
         paths += '\0';
     }
@@ -129,12 +131,12 @@ Result<std::set<fs::path>> ignoredPaths(const std::vector<Source>& sources, cons
     std::set<fs::path> ignored;
     for (const auto& [root, paths] : checks) {
         const auto result = executeGit(git, {"--git-dir=" + text(metadata), "--work-tree=" + text(root),
-            "-c", "core.excludesFile=" + QProcess::nullDevice(), "check-ignore", "--no-index", "-z", "--stdin"},
+            "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", "-z", "--stdin"},
             root, paths, options);
         if (!result) return result.error();
         for (const auto& match : result.value().data.split('\0')) {
             if (match.isEmpty()) continue;
-            fs::path path = root / match.toStdString();
+            fs::path path = root / fs::u8path(match.toStdString());
             if (path.filename().empty()) path = path.parent_path();
             ignored.insert(path);
         }
@@ -164,9 +166,9 @@ Result<PreparedArchiveSources> prepareArchiveSources(
         const auto canonical = fs::weakly_canonical(source);
         if (canonical == stage || canonical == target || outputVolume(canonical, target) ||
             (!options.excludedOutput.empty() && canonical == options.excludedOutput)) return Status::ok();
-        const auto filename = source.filename().string();
+        const auto filename = native::pathUtf8(source.filename());
         if ((!includeHidden && filename.starts_with('.')) ||
-            (layout.respectGitIgnore && filename == ".git") || !includeSource(options, source, original.generic_string())) {
+            (layout.respectGitIgnore && filename == ".git") || !includeSource(options, source, native::pathUtf8(original))) {
             return Status::ok();
         }
 
@@ -179,7 +181,7 @@ Result<PreparedArchiveSources> prepareArchiveSources(
         if (renamed.empty() || renamed == "." || renamed == ".." || renamed.find_first_of("/\\:") != std::string::npos) {
             return Status::failure(1, "Invalid archive entry name: " + renamed);
         }
-        const auto destination = outputParentPath / renamed;
+        const auto destination = outputParentPath / fs::u8path(renamed);
         sources.push_back({source, original, destination, selectedParent, directory,
             keepLink ? std::optional(renamedLink(fs::read_symlink(source), layout.rename)) : std::nullopt});
         if (directory) {
@@ -195,7 +197,7 @@ Result<PreparedArchiveSources> prepareArchiveSources(
     for (const auto& input : inputs) {
         const auto absolute = fs::absolute(input).lexically_normal();
         const auto source = fs::weakly_canonical(absolute.parent_path()) / absolute.filename();
-        if (!fs::exists(source)) return Error{1, "Input was not found: " + source.string()};
+        if (!fs::exists(source)) return Error{1, "Input was not found: " + native::pathUtf8(source)};
         if (fs::weakly_canonical(source) == target) return Error{1, "Choose a different path for the archive"};
         if (layout.omitRoot && inputs.size() == 1 && fs::is_directory(source) && !fs::is_symlink(source)) {
             for (const auto& child : fs::directory_iterator(source)) {
@@ -241,15 +243,16 @@ Result<PreparedArchiveSources> prepareArchiveSources(
 
     std::set<fs::path> top;
     std::optional<fs::file_time_type> newestFile;
+    std::vector<std::pair<fs::path, fs::path>> links; // Created last, when their targets exist.
     for (const auto& item : sources) {
         if (!kept.contains(item.file) || excluded(item.file)) continue;
         if (options.shouldCancel && options.shouldCancel()) return Error{1, "Archive creation cancelled"};
         const auto path = inputRoot / item.outputName;
-        if (fs::exists(fs::symlink_status(path))) return Error{1, "Two inputs would use the archive path " + item.outputName.generic_string()};
+        if (fs::exists(fs::symlink_status(path))) return Error{1, "Two inputs would use the archive path " + native::pathUtf8(item.outputName)};
         if (item.directory) {
             fs::create_directory(path);
         } else if (item.link) {
-            fs::create_symlink(*item.link, path);
+            links.emplace_back(*item.link, path);
         } else {
             if (layout.dateFromNewestFile) {
                 const auto modified = fs::last_write_time(item.file);
@@ -265,6 +268,11 @@ Result<PreparedArchiveSources> prepareArchiveSources(
             }
         }
         top.insert(inputRoot / *item.outputName.begin());
+    }
+    for (const auto& [linkTarget, path] : links) {
+        std::error_code error;
+        native::createLink(linkTarget, path, error);
+        if (error) return Error{1, "Cannot create link " + native::pathUtf8(path.filename()) + ": " + error.message()};
     }
     for (auto item = sources.rbegin(); item != sources.rend(); ++item) {
         if (item->directory && kept.contains(item->file) && !excluded(item->file)) {

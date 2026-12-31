@@ -21,6 +21,14 @@ inline QVariant presetPreference(const QString& kind, const QString& key,
                                   const QVariant& fallback = {}, QString id = {}) {
     const auto tab = presetTab(kind);
     if (id.isEmpty()) id = preference("preset-library", tab + "-default", "builtin-0").toString();
+    if (key == "remove-system-clutter-files" || key == "remove-mac-only-files") {
+        const auto first = key == "remove-system-clutter-files" ? key : QStringLiteral("remove-mac-only-files");
+        const auto second = key == "remove-system-clutter-files" ? QStringLiteral("remove-mac-only-files")
+                                                                 : QStringLiteral("remove-system-clutter-files");
+        const auto value = preference(tab, id + '/' + first, QVariant());
+        if (value.isValid()) return value;
+        return preference(tab, id + '/' + second, fallback);
+    }
     return preference(tab, id + '/' + key, fallback);
 }
 
@@ -36,7 +44,7 @@ inline QVariant presetDefault(const QString& kind, int templateIndex, const QStr
         if (key == "split-into-parts-of") return pick({0, 0, 500, 0, 0});
         if (key == "unit") return 1;
         if (key == "filter") return 1;
-        if (key == "remove-mac-only-files") return true;
+        if (key == "remove-system-clutter-files" || key == "remove-mac-only-files") return true;
         if (key == "make-one-archive-per-item-in-the-queue") return templateIndex == 3;
         return {};
     }
@@ -53,11 +61,13 @@ inline QVariant presetDefault(const QString& kind, int templateIndex, const QStr
 // Gives the Finder and Quick Look extensions the current names of all presets.
 void publishPresets();
 
+// Replaces the older checkboxes for the Finder and File Explorer menus with one choice: none, basic or advanced.
+void convertMenuSettings();
+
 struct Preset {
     QString id;
     QString name;
     int templateIndex;
-    bool starred;
 };
 
 inline QList<Preset> presets(const QString& kind) {
@@ -78,8 +88,7 @@ inline QList<Preset> presets(const QString& kind) {
         const auto id = fields.value("id").toString();
         const auto index = fields.value("template", -1).toInt();
         if (id.isEmpty() || index < 0 || index >= names.size()) continue;
-        results.append(Preset{id, presetPreference(kind, "name", names[index], id).toString(), index,
-                              presetPreference(kind, "starred", saving ? index < 3 : index < 2, id).toBool()});
+        results.append(Preset{id, presetPreference(kind, "name", names[index], id).toString(), index});
     }
     return results;
 }
@@ -102,7 +111,6 @@ inline void storePreset(const QString& kind, const QString& name, QVariantMap va
     const auto id = "custom-" + QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
     const auto base = "preferences/" + tab + '/' + id + '/';
     values.insert("name", name);
-    values.insert("starred", false);
     for (auto it = values.cbegin(); it != values.cend(); ++it) settings.setValue(base + it.key(), it.value());
     records.append(QVariantMap{{"id", id}, {"template", 0}});
     settings.setValue(key, records);

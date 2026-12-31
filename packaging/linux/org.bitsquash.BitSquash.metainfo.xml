@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.bitsquash.BitSquash</id>
+  <name>BitSquash</name>
+  <summary>Free archive manager</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>BitSquash is a free archive manager for creating, opening and editing ZIP and 7-Zip archives.</p>
+    <ul>
+      <li>Browse, add, rename, edit and delete archive entries without unpacking the archive.</li>
+      <li>Extract selected files or whole archives with saved presets.</li>
+      <li>Encrypt archives and keep their passwords in an encrypted vault.</li>
+      <li>Use right-click actions and previews in GNOME Files, and the same actions from the command line.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.bitsquash.BitSquash.desktop</launchable>
+  <url type="homepage">https://kestermckinney.github.io/projects/bitsquash.html</url>
+  <url type="bugtracker">https://github.com/kestermckinney/BitSquash/issues</url>
+  <developer id="org.bitsquash">
+    <name>Paul McKinney</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <provides>
+    <binary>bitsquash-gui</binary>
+    <binary>bitsquash</binary>
+    <mediatype>application/zip</mediatype>
+    <mediatype>application/x-7z-compressed</mediatype>
+    <mediatype>application/x-tar</mediatype>
+    <mediatype>application/gzip</mediatype>
+    <mediatype>application/x-bzip2</mediatype>
+    <mediatype>application/x-xz</mediatype>
+    <mediatype>application/zstd</mediatype>
+    <mediatype>application/x-rar</mediatype>
+    <mediatype>application/vnd.rar</mediatype>
+    <mediatype>application/x-cd-image</mediatype>
+    <mediatype>application/vnd.debian.binary-package</mediatype>
+    <mediatype>application/x-rpm</mediatype>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-30"/>
+  </releases>
+</component>

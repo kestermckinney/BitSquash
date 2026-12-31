@@ -14,10 +14,12 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHeaderView>
+#include <QHideEvent>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -109,7 +111,7 @@ Status perform(BatchOperation operation, const QString& input, const QString& ta
     } else {
         AddOptions settings;
         settings.shouldCancel = cancel;
-        result = createArchiveFile(staged.toStdString(), {input.toStdString()}, ArchiveFormat::Zip, settings, checkpoint);
+        result = createArchiveFile(std::filesystem::u8path(staged.toStdString()), {std::filesystem::u8path(input.toStdString())}, ArchiveFormat::Zip, settings, checkpoint);
     }
     if (!result) return result;
     std::unique_lock lock(control.mutex);
@@ -144,7 +146,7 @@ struct OperationsQueue::Job {
 
 OperationsQueue::OperationsQueue(QWidget* parent, std::function<void(const QString&, const QString&)> log)
     : QDialog(parent), log_(std::move(log)) {
-    setWindowTitle(tr("Operations Queue"));
+    setWindowTitle(tr("Work Queue"));
     resize(780, 440);
     setAcceptDrops(true);
     auto* layout = new QVBoxLayout(this);
@@ -223,7 +225,8 @@ void OperationsQueue::choose(BatchOperation operation, QStringList paths) {
 
 void OperationsQueue::add(BatchOperation operation, const QStringList& paths, const QString& output,
                           const ExtractOptions& settings, std::function<QString(const QString&, const QString&)> whenComplete) {
-    for (const auto& path : paths) {
+    for (const auto& input : paths) {
+        const auto path = QDir::cleanPath(input); // Folders dropped from Finder end with a slash.
         auto job = std::make_shared<Job>();
         job->operation = operation;
         job->input = path;
@@ -370,10 +373,8 @@ void OperationsQueue::dispatch() {
 
 void OperationsQueue::refreshFinder(const QString& path) {
     int progress = -2;
-    if (preference("prefs-finder", "show-progress-on-files", true).toBool()) {
-        for (const auto& job : jobs_) {
-            if (job->input == path && job->active) progress = std::max(progress, job->progress > 0 ? job->progress / 100 : -1);
-        }
+    for (const auto& job : jobs_) {
+        if (job->input == path && job->active) progress = std::max(progress, job->progress > 0 ? job->progress / 100 : -1);
     }
     publishFinderProgress(path, progress);
 }
@@ -461,6 +462,16 @@ void OperationsQueue::providePassword() {
     job->state = State::Waiting;
     refresh(*job);
     dispatch();
+}
+
+void OperationsQueue::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (visibilityChanged_) visibilityChanged_();
+}
+
+void OperationsQueue::hideEvent(QHideEvent* event) {
+    QDialog::hideEvent(event);
+    if (visibilityChanged_) visibilityChanged_();
 }
 
 void OperationsQueue::dragEnterEvent(QDragEnterEvent* event) {

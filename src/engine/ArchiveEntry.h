@@ -16,6 +16,7 @@ struct ArchiveEntry {
     std::uint32_t mode = 0;           // Unix permission bits, 0 when unknown
     bool isDirectory = false;
     bool isSymlink = false;
+    bool isReparsePoint = false; // Stored on Windows. The contents tell a link from a normal file.
     bool isEncrypted = false;
     bool hasComment = false;
     std::uint64_t index = 0;          // Position in a ZIP directory. Names can repeat.

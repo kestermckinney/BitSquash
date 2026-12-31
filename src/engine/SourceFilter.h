@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeFile.h"
 #include "ExtractionWriter.h"
 #include "ZipArchive.h"
 
@@ -9,7 +10,8 @@
 namespace bs {
 
 inline bool includeSource(const AddOptions& options, const std::filesystem::path& source, const std::string& name) {
-    if (options.removeMacFiles && isMacMetadata(source)) return false;
+    if (isZoneIdentifier(source)) return false;
+    if (options.removeSystemClutter && isSystemMetadata(source)) return false;
     if (!options.includeEntry) return true;
     namespace fs = std::filesystem;
     ArchiveEntry info;
@@ -23,7 +25,7 @@ inline bool includeSource(const AddOptions& options, const std::filesystem::path
     const auto modified = fs::last_write_time(source, error);
     if (!error) {
         info.modified = std::chrono::duration_cast<std::chrono::seconds>(
-            fs::file_time_type::clock::to_sys(modified).time_since_epoch()).count();
+            native::systemTime(modified).time_since_epoch()).count();
     }
     return options.includeEntry(info);
 }
@@ -36,7 +38,7 @@ inline SourceLink sourceLink(const std::filesystem::path& source, const std::fil
     namespace fs = std::filesystem;
     if (!fs::is_symlink(fs::symlink_status(source))) return SourceLink::None;
     if (source == root) return SourceLink::Follow;
-    if (isContainedLink(source.lexically_relative(root), fs::read_symlink(source).string())) return SourceLink::Keep;
+    if (isContainedLink(source.lexically_relative(root), native::pathUtf8(fs::read_symlink(source)))) return SourceLink::Keep;
     std::error_code error;
     return fs::is_regular_file(source, error) ? SourceLink::Follow : SourceLink::Skip;
 }

@@ -1,17 +1,21 @@
 // Makes the pictures for BitSquash Help from the real windows, with sample files.
 // Usage: bitsquash-help-pictures <folder>
+// Windows leaves out the pictures of Quick Look and the Welcome window, which show macOS features.
 
+#include <QtGlobal>
+#ifdef Q_OS_MACOS
 #include "help_quick_look.h"
+#endif
 
 #include "core/ArchiveAccess.h"
 #include "core/ArchiveLayout.h"
 #include "platform/PasswordVault.h"
-#include "ui/ArchiveDraft.h"
 #include "ui/ArchiveScreen.h"
 #include "ui/ExtractDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/OperationsQueue.h"
 #include "ui/SaveDialog.h"
+#include "ui/Theme.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -41,6 +45,8 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QWebEnginePage>
+#include <QWebEngineScript>
+#include <QWebEngineScriptCollection>
 
 #include <cstdlib>
 #include <filesystem>
@@ -76,13 +82,6 @@ void save(const QPixmap& picture, const QString& name) {
     if (!picture.save(QDir(output).filePath(name + suffix + ".png"))) fail("Could not save " + name);
 }
 
-void capture(QWidget* widget, const QString& name) {
-    // The line for button descriptions is empty here and would only leave a gap.
-    if (auto* line = widget->findChild<QLabel*>("helpLine", Qt::FindDirectChildrenOnly)) line->hide();
-    wait(400);
-    save(widget->grab(), name);
-}
-
 QVariant script(QWebEngineView* screen, const QString& code) {
     QEventLoop loop;
     QVariant result;
@@ -90,6 +89,44 @@ QVariant script(QWebEngineView* screen, const QString& code) {
     screen->page()->runJavaScript(code, [&](const QVariant& value) { result = value; loop.quit(); });
     loop.exec();
     return result;
+}
+
+void capture(QWidget* widget, const QString& name) {
+    // The line for button descriptions is empty here and would only leave a gap.
+    if (auto* line = widget->findChild<QLabel*>("helpLine", Qt::FindDirectChildrenOnly)) line->hide();
+    auto* view = qobject_cast<QWebEngineView*>(widget);
+    if (!view) view = widget->findChild<QWebEngineView*>();
+    // The pictures are published, so they must not show who made them.
+    QStringList texts;
+    if (view) texts << script(view, "document.body.innerText").toString();
+    for (const auto* field : widget->findChildren<QLineEdit*>()) texts << field->text();
+    for (const auto* list : widget->findChildren<QListWidget*>()) {
+        for (int row = 0; row < list->count(); ++row) texts << list->item(row)->text();
+    }
+    if (texts.join('\n').remove('\n').contains(QDir::home().dirName(), Qt::CaseInsensitive)) fail("The picture shows your home folder: " + name);
+    wait(400);
+    const auto grab = [&] {
+        auto* window = widget->window();
+        return window->grab(QRect(widget->mapTo(window, QPoint()), widget->size()));
+    };
+    if (view) {
+        // A grabbed page can be several frames old. Mark its last corner and wait until the picture
+        // shows the mark, then until it is gone. The picture then has the present state and size.
+        int nudge = 2;
+        for (const bool marked : {true, false}) {
+            script(view, marked ? "document.body.insertAdjacentHTML('beforeend', '<i id=mark style=\"position:fixed;"
+                                  "left:0;bottom:0;width:8px;height:8px;z-index:99;background:#f0f\"></i>'); 0"
+                                : "document.querySelector('#mark').remove(); 0");
+            waitFor(name, [&] {
+                widget->window()->resize(widget->window()->width(), widget->window()->height() + nudge);
+                nudge = -nudge;
+                wait(120);
+                const auto image = grab().toImage();
+                return (image.pixelColor(3, image.height() - 3) == QColor("#f0f")) == marked && nudge > 0;
+            });
+        }
+    }
+    save(grab(), name);
 }
 
 // Runs a step for each modal window with one of the given titles, in order, while open() blocks.
@@ -134,7 +171,7 @@ QComboBox* choice(QDialog* dialog, const QString& first, const QString& last) {
 // Shows a tidy path instead of the temporary folder.
 QLineEdit* pathField(QDialog* dialog, const QString& shown) {
     for (auto* field : dialog->findChildren<QLineEdit*>()) {
-        if (!field->text().startsWith('/')) continue;
+        if (!QDir::isAbsolutePath(field->text())) continue;
         field->setText(shown);
         field->setCursorPosition(0);
         return field;
@@ -200,31 +237,31 @@ void takePictures(const QString& folder) {
     const auto project = folder + "/Garden Project";
     const auto archive = folder + "/Garden Project.zip";
     const auto locked = folder + "/Taxes.zip";
+#ifdef Q_OS_WIN
+    const QString home = "C:/Users/sam/";
+#else
     const QString home = "/Users/sam/";
+#endif
 
     // Create an archive
-    drive([&] { bs::prepareArchive(nullptr, {project + "/Photos", project + "/Plans", project + "/notes.txt"}); },
+    drive([&] { bs::chooseSave(nullptr, {project + "/Photos", project + "/Plans", project + "/notes.txt"}, true, false, {}); },
           {{"New Archive", [&](QDialog* dialog) {
-        dialog->findChild<QLineEdit*>()->setText("Garden Project");
         auto* list = dialog->findChild<QListWidget*>();
         for (int row = 0; row < list->count(); ++row) {
             list->item(row)->setText(home + "Documents/Garden Project/" + QFileInfo(list->item(row)->text()).fileName());
         }
-        capture(dialog, "new-archive");
-        dialog->reject();
-    }}});
-    drive([&] { bs::chooseSave(nullptr, {project}, true, false, {}); }, {{"Save Archive", [&](QDialog* dialog) {
         pathField(dialog, home + "Documents/Garden Project.zip");
         capture(dialog, "save-archive");
         dialog->reject();
     }}});
-    drive([&] { bs::chooseSave(nullptr, {project}, true, true, {}); }, {{"Save Archive", [&](QDialog* dialog) {
+    drive([&] { bs::chooseSave(nullptr, {project}, true, true, {}); }, {{"New Archive", [&](QDialog* dialog) {
+        dialog->findChild<QListWidget*>()->item(0)->setText(home + "Documents/Garden Project");
+        pathField(dialog, home + "Documents/Garden Project.zip");
         for (auto* field : dialog->findChildren<QLineEdit*>()) {
             if (field->echoMode() == QLineEdit::Password) field->setText("amber-lantern-orchard-river-4f9c21a07b");
         }
         labelled<QCheckBox>(dialog, "Show passwords")->setChecked(true);
         labelled<QCheckBox>(dialog, "Remember in Password Vault")->setChecked(true);
-        dialog->resize(dialog->width(), 440);
         capture(dialog, "encrypt-archive");
         dialog->reject();
     }}});
@@ -316,10 +353,6 @@ void takePictures(const QString& folder) {
         queue.resize(queue.width(), 320);
         capture(&queue, "queue");
     }
-    trigger("Drop Bar");
-    auto* dropBar = window.findChild<QDialog*>("dropBar");
-    capture(dropBar, "drop-bar");
-    dropBar->close();
 
     // Settings, Finder and Quick Look
     QWidget settings;
@@ -336,18 +369,32 @@ void takePictures(const QString& folder) {
     useQuietSettings(false); // These windows show the defaults.
     page("prefs-general", "settings-general", 520);
     page("prefs-save-presets", "settings-presets", 650);
-    page("prefs-finder", "settings-finder", 370);
+#ifdef Q_OS_WIN
+    // The page has the same settings as on a Mac once it no longer knows about Windows.
+    QWebEngineScript mac;
+    mac.setInjectionPoint(QWebEngineScript::DocumentCreation);
+    mac.setWorldId(QWebEngineScript::MainWorld);
+    mac.setName("Finder page");
+    mac.setSourceCode("window.bitSquashWindows = false;");
+    auto* view = settings.findChild<QWebEngineView*>();
+    view->page()->scripts().insert(mac);
+    view->reload();
+    wait(1500);
+#endif
+    page("prefs-finder", "settings-finder", 440);
+#ifdef Q_OS_MACOS
     drive([&] { trigger("Welcome…"); }, {{"Welcome to BitSquash", [](QDialog* dialog) {
         capture(dialog, "welcome");
         dialog->reject();
     }}});
-    useQuietSettings(true);
     const auto listing = quickLookPicture(archive.toStdString(), entries.value());
     QPixmap preview(listing.size());
     preview.fill(QApplication::palette().color(QPalette::Window));
     QPainter(&preview).drawImage(0, 0, listing);
     preview.setDevicePixelRatio(2);
     save(preview, "quick-look");
+#endif
+    useQuietSettings(true);
 
     // Use passwords
     const QString master = "sample";
@@ -382,6 +429,17 @@ void takePictures(const QString& folder) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef Q_OS_WIN
+    // Always draws at twice the size, whatever the scale of the display is.
+    qputenv("QT_ENABLE_HIGHDPI_SCALING", "0");
+    qputenv("QT_SCALE_FACTOR", "2");
+    qputenv("QT_FONT_DPI", "96");
+    // Chromium stops drawing windows that others cover.
+    qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-features=CalculateNativeWinOcclusion");
+#ifdef QT_DEBUG
+    qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1"); // As in ui_tests.cpp
+#endif
+#endif
     QApplication app(argc, argv);
     if (app.arguments().size() != 2 || !QDir(app.arguments().at(1)).exists()) fail("Usage: bitsquash-help-pictures <folder>");
     output = app.arguments().at(1);
@@ -411,6 +469,7 @@ int main(int argc, char** argv) {
     writeSample(photos + "greenhouse.jpg", "old", QDateTime(QDate(2026, 8, 30), QTime(9, 5)));
     writeSample(photos + "harvest.jpg", "old", QDateTime(QDate(2026, 8, 30), QTime(9, 8)));
 
+    bs::followColorScheme(app);
     for (const auto scheme : {Qt::ColorScheme::Light, Qt::ColorScheme::Dark}) {
         suffix = scheme == Qt::ColorScheme::Light ? "-light" : "-dark";
         app.styleHints()->setColorScheme(scheme);
@@ -419,5 +478,9 @@ int main(int argc, char** argv) {
         takePictures(temp.path());
     }
     QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/BitSquashHelpPictures").removeRecursively();
+#if defined(Q_OS_WIN) && defined(QT_DEBUG)
+    temp.remove();
+    std::_Exit(0); // As in ui_tests.cpp
+#endif
     return 0;
 }

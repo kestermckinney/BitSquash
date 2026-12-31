@@ -1,0 +1,62 @@
+Source: bitsquash
+Section: utils
+Priority: optional
+Maintainer: Paul McKinney <paul.mckinney@me.com>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.25),
+               ninja-build,
+               pkg-config,
+               qt6-base-dev (>= 6.4),
+               qt6-webengine-dev (>= 6.4),
+               qt6-pdf-dev (>= 6.4),
+               qt6-webchannel-dev (>= 6.4),
+               qt6-webengine-dev-tools,
+               qml6-module-qtwebengine,
+               libssl-dev,
+               zlib1g-dev,
+               libbz2-dev,
+               libxml2-dev,
+               liblzma-dev,
+               libzstd-dev,
+               libgl1-mesa-dev,
+               desktop-file-utils,
+               appstream
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://kestermckinney.github.io/projects/bitsquash.html
+
+Package: bitsquash
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends},
+         7zip | p7zip-full,
+         hicolor-icon-theme
+Recommends: bitsquash-gnome
+Description: Free archive manager for ZIP and 7-Zip archives
+ BitSquash creates, opens and edits ZIP and 7-Zip archives, and opens or
+ creates TAR, XAR and ISO archives. It works from its own window, from
+ GNOME Files and from the command line.
+
+Package: bitsquash-gnome
+Section: gnome
+Priority: optional
+Architecture: all
+Depends: ${misc:Depends},
+         bitsquash (= ${binary:Version}),
+         nautilus,
+         python3-nautilus
+Recommends: gnome-sushi
+Enhances: nautilus
+Description: GNOME Files integration for BitSquash
+
+Package: bitsquash-kde
+Section: kde
+Priority: optional
+Architecture: all
+Depends: ${misc:Depends},
+         bitsquash (= ${binary:Version}),
+         dolphin
+Enhances: dolphin
+Description: Dolphin integration for BitSquash
+ Adds BitSquash actions and presets to the Dolphin context menu.
+ Adds BitSquash actions to the GNOME Files (Nautilus) context menu. The
+ archive preview plugin for GNOME Sushi is included with the main package.
