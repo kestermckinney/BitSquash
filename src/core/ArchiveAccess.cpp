@@ -507,9 +507,10 @@ Status ArchiveAccess::extract(const std::string& destination, const ExtractOptio
     const auto root = fs::canonical(fs::u8path(destination));
     const auto original = fs::canonical(fs::u8path(original_.toStdString()));
     auto choose = [&](const ArchiveEntry& item) {
-        return (options.onlyPaths.empty() || std::ranges::any_of(options.onlyPaths, [&](const auto& selected) {
-            return item.path == selected || item.path.starts_with(selected + '/');
-        })) && (!options.includeEntry || options.includeEntry(item));
+        return !isZoneIdentifierPath(item.path) &&
+            (options.onlyPaths.empty() || std::ranges::any_of(options.onlyPaths, [&](const auto& selected) {
+                return item.path == selected || item.path.starts_with(selected + '/');
+            })) && (!options.includeEntry || options.includeEntry(item));
     };
     std::uint64_t total = 0;
     for (const auto& item : entries_) if (choose(item)) total += item.size;
@@ -614,7 +615,7 @@ Status createArchive(const fs::path& destination, const std::vector<fs::path>& i
         auto settings = options;
         settings.includeEntry = {};
         settings.includeHidden = true;
-        settings.removeMacFiles = false;
+        settings.removeSystemClutter = false;
         settings.linkRoot = prepared.value().root;
         const auto result = createArchive(destination, prepared.value().inputs, format, settings, std::move(progress));
         if (!result || !prepared.value().newestFile) return result;

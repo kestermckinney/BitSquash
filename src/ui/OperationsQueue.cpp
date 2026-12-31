@@ -14,10 +14,12 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHeaderView>
+#include <QHideEvent>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -144,7 +146,7 @@ struct OperationsQueue::Job {
 
 OperationsQueue::OperationsQueue(QWidget* parent, std::function<void(const QString&, const QString&)> log)
     : QDialog(parent), log_(std::move(log)) {
-    setWindowTitle(tr("Operations Queue"));
+    setWindowTitle(tr("Work Queue"));
     resize(780, 440);
     setAcceptDrops(true);
     auto* layout = new QVBoxLayout(this);
@@ -460,6 +462,16 @@ void OperationsQueue::providePassword() {
     job->state = State::Waiting;
     refresh(*job);
     dispatch();
+}
+
+void OperationsQueue::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (visibilityChanged_) visibilityChanged_();
+}
+
+void OperationsQueue::hideEvent(QHideEvent* event) {
+    QDialog::hideEvent(event);
+    if (visibilityChanged_) visibilityChanged_();
 }
 
 void OperationsQueue::dragEnterEvent(QDragEnterEvent* event) {

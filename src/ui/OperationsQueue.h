@@ -7,12 +7,15 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 class QTableWidget;
 class QPushButton;
 class QDropEvent;
 class QDragEnterEvent;
+class QShowEvent;
+class QHideEvent;
 
 namespace bs {
 
@@ -27,10 +30,13 @@ public:
     bool hasWork() const;
     void observeExtraction(const QString& input, const QString& target, const QFuture<Status>& future,
                            std::shared_ptr<std::atomic_bool> cancel = {});
+    void setVisibilityChanged(std::function<void()> changed) { visibilityChanged_ = std::move(changed); }
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 private:
     struct Job;
@@ -46,6 +52,7 @@ private:
 
     std::vector<std::shared_ptr<Job>> jobs_;
     std::function<void(const QString&, const QString&)> log_;
+    std::function<void()> visibilityChanged_;
     QTableWidget* table_ = nullptr;
     QPushButton* pause_ = nullptr;
     QPushButton* cancel_ = nullptr;

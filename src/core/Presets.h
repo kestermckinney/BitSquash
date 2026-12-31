@@ -21,6 +21,14 @@ inline QVariant presetPreference(const QString& kind, const QString& key,
                                   const QVariant& fallback = {}, QString id = {}) {
     const auto tab = presetTab(kind);
     if (id.isEmpty()) id = preference("preset-library", tab + "-default", "builtin-0").toString();
+    if (key == "remove-system-clutter-files" || key == "remove-mac-only-files") {
+        const auto first = key == "remove-system-clutter-files" ? key : QStringLiteral("remove-mac-only-files");
+        const auto second = key == "remove-system-clutter-files" ? QStringLiteral("remove-mac-only-files")
+                                                                 : QStringLiteral("remove-system-clutter-files");
+        const auto value = preference(tab, id + '/' + first, QVariant());
+        if (value.isValid()) return value;
+        return preference(tab, id + '/' + second, fallback);
+    }
     return preference(tab, id + '/' + key, fallback);
 }
 
@@ -36,7 +44,7 @@ inline QVariant presetDefault(const QString& kind, int templateIndex, const QStr
         if (key == "split-into-parts-of") return pick({0, 0, 500, 0, 0});
         if (key == "unit") return 1;
         if (key == "filter") return 1;
-        if (key == "remove-mac-only-files") return true;
+        if (key == "remove-system-clutter-files" || key == "remove-mac-only-files") return true;
         if (key == "make-one-archive-per-item-in-the-queue") return templateIndex == 3;
         return {};
     }

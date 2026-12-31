@@ -27,29 +27,25 @@ void MainWindow::updateMenuBarIcon() {
         raise();
         activateWindow();
     };
-    auto* mainWindow = menu->addAction(tr("Show Main Window"));
-    mainWindow->setCheckable(true);
-    mainWindow->setStatusTip(helpText("show-window"));
+    trayMainWindow_ = menu->addAction(tr("Show Main Window"));
+    trayMainWindow_->setCheckable(true);
+    trayMainWindow_->setStatusTip(helpText("show-window"));
+    trayWorkQueue_ = menu->addAction(tr("Show Work Queue"));
+    trayWorkQueue_->setCheckable(true);
+    trayWorkQueue_->setStatusTip(helpText("queue"));
     helpLine_->watch(menu);
-    const auto syncMainWindow = [this, mainWindow] {
-        mainWindow->setChecked(isVisible() && !isMinimized());
-    };
-    connect(menu, &QMenu::aboutToShow, mainWindow, syncMainWindow);
-    connect(mainWindow, &QAction::triggered, this, [this, showMainWindow, syncMainWindow] {
-        if (isVisible() && !isMinimized()) hide();
-        else showMainWindow();
-        syncMainWindow();
-    });
+    connect(menu, &QMenu::aboutToShow, this, [this] { updateActions(); });
+    connect(trayMainWindow_, &QAction::triggered, this, [this] { runMenuCommand("show-window"); });
+    connect(trayWorkQueue_, &QAction::triggered, this, [this] { runMenuCommand("queue"); });
     const auto add = [this, menu, showMainWindow](const QString& title, const QString& command) {
         menu->addAction(title, this, [this, showMainWindow, command] {
-            if (command != "queue") showMainWindow();
+            showMainWindow();
             runMenuCommand(command);
         })->setStatusTip(helpText(command));
     };
     add(tr("New Archive…"), "new");
     add(tr("Open Archive…"), "open");
     add(tr("Add from Clipboard"), "collect");
-    add(tr("Operations Queue"), "queue");
     menu->addSeparator();
     menu->addAction(tr("Quit BitSquash"), this, &MainWindow::quitApplication)->setStatusTip(helpText("quit"));
     tray_->setContextMenu(menu);

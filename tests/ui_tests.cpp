@@ -763,6 +763,32 @@ void UiTests::matchesExtendedFilterRules() {
     QVERIFY(!bs::filterMatchesPath(build, file));
     file.isDirectory = true;
     QVERIFY(!bs::filterMatchesPath(build, file));
+
+    const auto expression = [](const QString& id) {
+        const auto filters = bs::archiveFilters();
+        const auto found = std::ranges::find(filters, id, &bs::SavedFilter::id);
+        return found == filters.end() ? QVariantMap{} : found->expression;
+    };
+    for (const auto* name : {"Thumbs.db", "desktop.ini", "~$Report.docx", "data/$RECYCLE.BIN/x"}) {
+        bs::ArchiveEntry item;
+        item.path = name;
+        QVERIFY2(bs::filterMatchesPath(expression(QStringLiteral("builtin-windows")), item), name);
+    }
+    for (const auto* name : {".directory", ".nfs0001", ".fuse_hidden0001", "lost+found/old", ".Trash-1000/old"}) {
+        bs::ArchiveEntry item;
+        item.path = name;
+        QVERIFY2(bs::filterMatchesPath(expression(QStringLiteral("builtin-linux")), item), name);
+    }
+    for (const auto* name : {".Spotlight-V100/index", ".DS_Store", "__MACOSX/junk"}) {
+        bs::ArchiveEntry item;
+        item.path = name;
+        QVERIFY2(bs::filterMatchesPath(expression(QStringLiteral("builtin-mac")), item), name);
+    }
+    bs::ArchiveEntry normal;
+    normal.path = "folder/notes.txt";
+    QVERIFY(!bs::filterMatchesPath(expression(QStringLiteral("builtin-windows")), normal));
+    QVERIFY(!bs::filterMatchesPath(expression(QStringLiteral("builtin-linux")), normal));
+    QVERIFY(!bs::filterMatchesPath(expression(QStringLiteral("builtin-mac")), normal));
 }
 
 void UiTests::movesArchiveToFavoriteFolder() {
@@ -974,6 +1000,21 @@ void UiTests::menusShowTheirState() {
     });
     item("Save Changes Automatically")->trigger();
     QVERIFY(!item("Save Changes Automatically")->isChecked());
+    // The main window and work queue items follow their windows in every menu.
+    QVERIFY(item("Show Main Window")->isCheckable() && item("Show Main Window")->isChecked());
+    item("Show Main Window")->trigger();
+    QVERIFY(!window.isVisible() && !item("Show Main Window")->isChecked());
+    item("Show Main Window")->trigger();
+    QVERIFY(window.isVisible() && item("Show Main Window")->isChecked());
+    QVERIFY(item("Show Work Queue")->isCheckable() && !item("Show Work Queue")->isChecked());
+    item("Show Work Queue")->trigger();
+    QDialog* queue = nullptr;
+    for (auto* dialog : window.findChildren<QDialog*>()) {
+        if (dialog->windowTitle() == "Work Queue") queue = dialog;
+    }
+    QVERIFY(queue && queue->isVisible() && item("Show Work Queue")->isChecked());
+    item("Show Work Queue")->trigger();
+    QVERIFY(!queue->isVisible() && !item("Show Work Queue")->isChecked());
     QSet<QKeySequence> used;
     for (auto* menu : window.menuBar()->findChildren<QMenu*>()) {
         for (auto* action : menu->actions()) {
@@ -1081,9 +1122,9 @@ void UiTests::everySettingHasAnEffect() {
     QMap<QString, QStringList> handled{
         {"prefs-general", {"open-an-empty-archive-window", "quit-when-the-last-window-closes",
             "show-icon-in-the-menu-bar", "always-use-direct-mode", "extract-at-once-when-opened-from-finder",
-            "mac-only-files-when-adding", "file-edited-in-another-app", "if-a-file-exists", "if-a-folder-exists",
+            "system-clutter-files-when-adding", "file-edited-in-another-app", "if-a-file-exists", "if-a-folder-exists",
             "check-automatically", "include-early-versions"}},
-        {"prefs-save-presets", {"use-as-default", "name", "save-to", "format", "encryption", "remove-mac-only-files", "file-name",
+        {"prefs-save-presets", {"use-as-default", "name", "save-to", "format", "encryption", "remove-system-clutter-files", "file-name",
             "compression", "split-into-parts-of", "unit", "extra-parameters", "archive-comment", "completion-action",
             "completion-argument", "filter", "rename-items", "move-originals-to", "date-the-archive-like-its-newest-file",
             "close-the-window-when-done", "make-one-archive-per-item-in-the-queue", "leave-out-the-root-folder-if-there-is-only-one"}},
@@ -1984,7 +2025,7 @@ void UiTests::everyDialogButtonHasHelp() {
         QTest::qWait(1);
     };
     for (const auto* title : {"New Archive…", "Extract…", "Archive Filters…", "Favorite Folders…", "File Checksums…",
-                              "Operations Queue", "Transcript", "Welcome…"}) run(QString::fromUtf8(title));
+                              "Show Work Queue", "Transcript", "Welcome…"}) run(QString::fromUtf8(title));
     QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
     QVERIFY2(seen.size() >= 8, qPrintable(QStringList(seen.begin(), seen.end()).join(", ")));
 }
@@ -2992,9 +3033,13 @@ void UiTests::archiveFilterDialogActions() {
         auto* summary = dialog->findChild<QLabel*>();
         const auto boxes = dialog->findChildren<QCheckBox*>();
         if (!presets || !name || !tree || !summary) { problems << "filter controls missing"; dialog->reject(); return; }
-        if (presets->count() != 6) problems << "expected six presets, got " + QString::number(presets->count());
+        if (presets->count() != 8) problems << "expected eight presets, got " + QString::number(presets->count());
         presets->setCurrentIndex(1);
         if (name->text() != "Mac clutter") problems << "preset name was " + name->text();
+        presets->setCurrentIndex(2);
+        if (name->text() != "Windows clutter") problems << "preset name was " + name->text();
+        presets->setCurrentIndex(3);
+        if (name->text() != "Linux clutter") problems << "preset name was " + name->text();
         if (!tree->topLevelItem(0) || tree->topLevelItem(0)->childCount() < 2) problems << "preset rules were not loaded";
         if (!summary->text().contains("Leaves out")) problems << "summary was " + summary->text();
 

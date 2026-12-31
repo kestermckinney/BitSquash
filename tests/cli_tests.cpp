@@ -157,7 +157,7 @@ private slots:
     void savePresets() {
         const auto normal = run({"compress", path("input"), "--out", path("normal.zip"), "--preset", "zip for anyone"});
         QVERIFY2(normal.code == 0, qPrintable(normal.errors));
-        // The preset leaves out Mac clutter.
+        // The preset leaves out system clutter files.
         QCOMPARE(entries(path("normal.zip")), (QStringList{"input/a.txt", "input/sub/b.txt"}));
         const auto split = run({"compress", path("input"), "--out", path("split.zip"), "--preset", "Split for upload"});
         QVERIFY2(split.code == 0, qPrintable(split.errors));
@@ -171,6 +171,27 @@ private slots:
         const auto backup = run({"compress", path("input"), "--out", path("backup.tar.zst"), "--preset", "Small backup"});
         QVERIFY2(backup.code == 0, qPrintable(backup.errors));
         QCOMPARE(entries(path("backup.tar.zst")), (QStringList{"input/a.txt", "input/sub/b.txt"}));
+    }
+
+    void leavesOutSystemClutter() {
+        const auto base = path("clutter");
+        QVERIFY(write(base + "/keep.txt", "keep"));
+        QVERIFY(write(base + "/Thumbs.db", "thumb"));
+        QVERIFY(write(base + "/desktop.ini", "ini"));
+        QVERIFY(write(base + "/lost+found/old", "old"));
+        QVERIFY(write(base + "/aquota.user", "quota"));
+        QVERIFY(write(base + "/__MACOSX/junk", "junk"));
+        QVERIFY(write(base + "/.DS_Store", "store"));
+        QVERIFY(write(base + "/.directory", "kde"));
+        const auto preset = run({"compress", base, "--out", path("clutter-preset.zip"), "--preset", "Zip for anyone"});
+        QVERIFY2(preset.code == 0, qPrintable(preset.errors));
+        QCOMPARE(entries(path("clutter-preset.zip")), QStringList{"clutter/keep.txt"});
+        for (const auto& flag : {"--remove-system-clutter-files", "--remove-mac-only-files"}) {
+            const auto archive = path(QString("clutter-%1.zip").arg(QString(flag).mid(2)));
+            const auto result = run({"compress", base, "--out", archive, flag, "--include-hidden"});
+            QVERIFY2(result.code == 0, qPrintable(result.errors));
+            QCOMPARE(entries(archive), QStringList{"clutter/keep.txt"});
+        }
     }
 
     void extractPresets() {

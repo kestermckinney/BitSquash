@@ -81,7 +81,7 @@ const Texts& commandTexts() {
         {"delete", QT_TR_NOOP("Remove the selected items from the archive.")},
         {"delete-filter", QT_TR_NOOP("Remove all items that match a filter. You review them first.")},
         {"filters", QT_TR_NOOP("Edit the filters that choose which files to keep or leave out.")},
-        {"delete-mac", QT_TR_NOOP("Remove files that only a Mac uses, such as .DS_Store.")},
+        {"delete-system-clutter", QT_TR_NOOP("Remove files that other computers leave behind, such as .DS_Store and Thumbs.db.")},
         {"delete-empty", QT_TR_NOOP("Remove folders that contain nothing.")},
         {"search", QT_TR_NOOP("Find items in the archive by name.")},
         // View
@@ -106,12 +106,12 @@ const Texts& commandTexts() {
         {"hashes", QT_TR_NOOP("Calculate a hash of the archive file to check that a copy is identical.")},
         {"extract-menu", QT_TR_NOOP("Choose a folder or a preset for extracting.")},
         {"checksum-menu", QT_TR_NOOP("Calculate checksums of the archive or of a file inside it.")},
-        {"clean-up", QT_TR_NOOP("Remove Mac-only files, empty folders or the items that match a filter.")},
+        {"clean-up", QT_TR_NOOP("Remove system clutter files, empty folders or the items that match a filter.")},
         {"checksums", QT_TR_NOOP("Calculate and compare checksums of any files on your Mac.")},
         {"entry-checksum", QT_TR_NOOP("Calculate a checksum of the selected file in the archive.")},
         {"share", QT_TR_NOOP("Send the archive by Mail, Messages, AirDrop or another app.")},
         // Window and help
-        {"queue", QT_TR_NOOP("See, pause or cancel running and waiting jobs.")},
+        {"queue", QT_TR_NOOP("Show or hide the work queue of running and waiting jobs.")},
         {"transcript", QT_TR_NOOP("Read the log of what BitSquash did.")},
         {"minimize", QT_TR_NOOP("Move this window to the Dock.")},
         {"next-pane", QT_TR_NOOP("Move the keyboard focus to the next part of the window.")},
@@ -189,10 +189,10 @@ const Texts& buttonTexts() {
         {"Delete All Passwords", QT_TR_NOOP("Delete the vault for good. This cannot be undone.")},
         {"Choose File", QT_TR_NOOP("Choose your own list of words.")},
         {"Use System Dictionary", QT_TR_NOOP("Use the words that come with macOS.")},
-        // Operations queue
-        {"Operations Queue/Extract", QT_TR_NOOP("Choose archives and add them to the queue for extraction.")},
-        {"Operations Queue/Compress", QT_TR_NOOP("Choose files and compress each one to its own ZIP.")},
-        {"Operations Queue/Test", QT_TR_NOOP("Choose archives and check them for damage.")},
+        // Work queue
+        {"Work Queue/Extract", QT_TR_NOOP("Choose archives and add them to the queue for extraction.")},
+        {"Work Queue/Compress", QT_TR_NOOP("Choose files and compress each one to its own ZIP.")},
+        {"Work Queue/Test", QT_TR_NOOP("Choose archives and check them for damage.")},
         {"Pause", QT_TR_NOOP("Pause the selected job. You can resume it later.")},
         {"Resume", QT_TR_NOOP("Continue the paused job.")},
         {"Cancel Job", QT_TR_NOOP("Stop the selected job.")},

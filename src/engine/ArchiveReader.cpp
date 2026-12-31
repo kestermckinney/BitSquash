@@ -875,6 +875,7 @@ Status ArchiveReader::extract(const std::string& destination, const ExtractOptio
     while ((result = archive_read_next_header(source, &header)) == ARCHIVE_OK) {
         auto name = entryName(source, header, path_);
         if (name.empty() || name == "." || !selected(options, name)) continue;
+        if (isZoneIdentifierPath(name)) continue;
         if (!safePath(name)) return Status::failure(1, "Unsafe archive path: " + name);
         const auto type = archive_entry_filetype(header);
         const char* hardlink = archive_entry_hardlink_utf8(header);

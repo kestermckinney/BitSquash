@@ -141,9 +141,39 @@ bool filter_rules::validExpression(const QVariantMap& expression) {
 }
 
 QList<SavedFilter> archiveFilters() {
+    const auto addDirectory = [](QVariantList& rules, const QString& name) {
+        rules << rule(Name, Equal, name) << rule(Path, Wildcard, "*" + name + "/*");
+    };
+    QVariantList macRules{rule(Name, Equal, ".DS_Store"), rule(Name, Starts, "._"),
+        rule(Name, Equal, ".LSOverride")};
+    addDirectory(macRules, "__MACOSX");
+    addDirectory(macRules, ".Spotlight-V100");
+    addDirectory(macRules, ".fseventsd");
+    addDirectory(macRules, ".Trashes");
+    addDirectory(macRules, ".TemporaryItems");
+    addDirectory(macRules, ".DocumentRevisions-V100");
+    addDirectory(macRules, ".AppleDouble");
+    addDirectory(macRules, ".AppleDB");
+    QVariantList windowsRules{rule(Name, Equal, "Thumbs.db"), rule(Name, Equal, "ehthumbs.db"),
+        rule(Name, Equal, "ehthumbs_vista.db"), rule(Name, Equal, "desktop.ini"),
+        rule(Name, Equal, "pagefile.sys"), rule(Name, Equal, "hiberfil.sys"),
+        rule(Name, Equal, "swapfile.sys"), rule(Name, Equal, "IconCache.db"),
+        rule(Name, Equal, "WPSettings.dat"), rule(Name, Equal, "IndexerVolumeGuid"),
+        rule(Name, Starts, "~$")};
+    addDirectory(windowsRules, "$RECYCLE.BIN");
+    addDirectory(windowsRules, "System Volume Information");
+    QVariantList linuxRules{rule(Name, Equal, ".directory"), rule(Name, Equal, "aquota.user"),
+        rule(Name, Equal, "aquota.group"), rule(Name, Wildcard, ".nfs*"),
+        rule(Name, Wildcard, ".fuse_hidden*"), rule(Name, Wildcard, ".smbdelete*"),
+        rule(Name, Wildcard, ".Trash-*"), rule(Path, Wildcard, "*.Trash-*/*"),
+        rule(Name, Wildcard, ".~lock.*#")};
+    addDirectory(linuxRules, "lost+found");
+    addDirectory(linuxRules, ".thumbnails");
+    addDirectory(linuxRules, ".Trash");
     QList<SavedFilter> result{
-        {"builtin-mac", QObject::tr("Mac clutter"), group(Any, {rule(Name, Equal, ".DS_Store"),
-            rule(Path, Wildcard, "*__MACOSX/*"), rule(Name, Equal, "__MACOSX"), rule(Name, Starts, "._")})},
+        {"builtin-mac", QObject::tr("Mac clutter"), group(Any, macRules)},
+        {"builtin-windows", QObject::tr("Windows clutter"), group(Any, windowsRules)},
+        {"builtin-linux", QObject::tr("Linux clutter"), group(Any, linuxRules)},
         {"builtin-vcs", QObject::tr("Version control"), group(Any, {rule(Name, Equal, ".git"), rule(Name, Equal, ".svn"),
             rule(Path, Wildcard, "*/.git/*"), rule(Path, Wildcard, ".git/*"),
             rule(Path, Wildcard, "*/.svn/*"), rule(Path, Wildcard, ".svn/*")})},
@@ -290,6 +320,19 @@ QString extraFolderName(int mode, const QString& archivePath, const std::vector<
 
 void convertMenuSettings() {
     QSettings settings;
+    const auto oldClutterKey = QStringLiteral("preferences/prefs-general/mac-only-files-when-adding");
+    const auto newClutterKey = QStringLiteral("preferences/prefs-general/system-clutter-files-when-adding");
+    if (settings.contains(oldClutterKey)) {
+        if (!settings.contains(newClutterKey)) settings.setValue(newClutterKey, settings.value(oldClutterKey));
+        settings.remove(oldClutterKey);
+    }
+    for (const auto& key : settings.allKeys()) {
+        static const QString oldSuffix = QStringLiteral("remove-mac-only-files");
+        if (!key.startsWith("preferences/prefs-save-presets/") || !key.endsWith("/" + oldSuffix)) continue;
+        const auto replacement = key.left(key.size() - oldSuffix.size()) + QStringLiteral("remove-system-clutter-files");
+        if (!settings.contains(replacement)) settings.setValue(replacement, settings.value(key));
+        settings.remove(key);
+    }
     if (!settings.value("welcomeShown", false).toBool()) {
         // New installations start with the short menus.
         for (const auto* page : {"prefs-finder", "prefs-explorer"}) {

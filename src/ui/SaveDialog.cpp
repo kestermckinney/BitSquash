@@ -236,10 +236,10 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     auto* gitIgnore = new QCheckBox(QDialog::tr("Follow .gitignore files"), &dialog);
     more->addRow(gitIgnore);
     auto* hidden = new QCheckBox(QDialog::tr("Include hidden files"), &dialog);
-    auto* macFiles = new QCheckBox(QDialog::tr("Remove Mac-only files"), &dialog);
+    auto* clutterFiles = new QCheckBox(QDialog::tr("Remove system clutter files"), &dialog);
     auto* newestDate = new QCheckBox(QDialog::tr("Use the newest input’s modification date"), &dialog);
     more->addRow(hidden);
-    more->addRow(macFiles);
+    more->addRow(clutterFiles);
     more->addRow(newestDate);
     auto* perItem = new QCheckBox(QDialog::tr("Create one archive per input"), &dialog);
     more->addRow(perItem);
@@ -358,7 +358,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         rename->setCurrentIndex(std::clamp(value("rename-items", 0).toInt(), 0, rename->count() - 1));
         omitRoot->setChecked(value("leave-out-the-root-folder-if-there-is-only-one", false).toBool());
         gitIgnore->setChecked(value("follow-gitignore-files", false).toBool());
-        macFiles->setChecked(value("remove-mac-only-files", true).toBool());
+        clutterFiles->setChecked(value("remove-system-clutter-files", true).toBool());
         newestDate->setChecked(value("date-the-archive-like-its-newest-file", false).toBool());
         closeWhenDone->setChecked(value("close-the-window-when-done", false).toBool());
         comment->setPlainText(value("archive-comment").toString());
@@ -417,7 +417,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             {"follow-gitignore-files", gitIgnore->isChecked()},
             {"completion-action", completion.action().type}, {"completion-argument", completion.action().argument},
             {"move-originals-to", moveOriginals->currentIndex()}, {"move-originals-to-folder", originalsFolder},
-            {"remove-mac-only-files", macFiles->isChecked()}, {"archive-comment", comment->toPlainText()},
+            {"remove-system-clutter-files", clutterFiles->isChecked()}, {"archive-comment", comment->toPlainText()},
             {"date-the-archive-like-its-newest-file", newestDate->isChecked()},
             {"close-the-window-when-done", closeWhenDone->isChecked()}});
     });
@@ -466,7 +466,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     result.rememberPassword = remember->isEnabled() && remember->isChecked();
     result.completion = completion.action();
     result.options.includeHidden = hidden->isChecked();
-    result.options.removeMacFiles = macFiles->isChecked();
+    result.options.removeSystemClutter = clutterFiles->isChecked();
     result.layout.rename = static_cast<ArchiveRename>(rename->currentIndex());
     result.layout.omitRoot = omitRoot->isChecked();
     result.layout.respectGitIgnore = gitIgnore->isChecked();

@@ -30,6 +30,7 @@
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QHash>
+#include <QHideEvent>
 #include <QInputDialog>
 #include <QLocale>
 #include <QMenuBar>
@@ -534,7 +535,7 @@ void MainWindow::updateActions() {
         "cut", "copy", "select-all", "rename-entry", "delete", "search", "add-folder", "new-folder",
         "extract", "extract-next", "extract-desktop", "extract-downloads", "extract-preset", "test",
         "preview-item", "open-item", "slideshow", "change-password", "archive-comment", "hashes", "entry-checksum",
-        "delete-mac", "delete-empty", "delete-filter", "direct"};
+        "delete-system-clutter", "delete-empty", "delete-filter", "direct"};
     const auto view = screen_->url().fragment();
     for (auto it = commands_.cbegin(); it != commands_.cend(); ++it) {
         const auto& command = it.key();
@@ -546,9 +547,15 @@ void MainWindow::updateActions() {
         if (!action->isCheckable()) continue;
         if (command == "direct") action->setChecked(direct_);
         else if (command == "collect-mode") action->setChecked(collectTimer_ && collectTimer_->isActive());
+        else if (command == "queue") action->setChecked(queue_ && queue_->isVisible());
+        else if (command == "show-window") action->setChecked(isVisible() && !isMinimized());
         else if (command.startsWith("show:")) action->setChecked(command.mid(5) == (view.isEmpty() ? QStringLiteral("main-window") : view));
         else action->setChecked(viewChoice(command));
     }
+    const bool mainShown = isVisible() && !isMinimized();
+    const bool queueShown = queue_ && queue_->isVisible();
+    if (trayMainWindow_) trayMainWindow_->setChecked(mainShown);
+    if (trayWorkQueue_) trayWorkQueue_->setChecked(queueShown);
 }
 
 std::function<bool()> MainWindow::cancellableJob() {
@@ -773,6 +780,17 @@ bool MainWindow::event(QEvent* event) {
 void MainWindow::showEvent(QShowEvent* event) {
     setDockIconVisible(true);
     QMainWindow::showEvent(event);
+    updateActions();
+}
+
+void MainWindow::hideEvent(QHideEvent* event) {
+    QMainWindow::hideEvent(event);
+    updateActions();
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) updateActions();
 }
 
 void MainWindow::quitApplication() {

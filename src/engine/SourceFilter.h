@@ -10,7 +10,8 @@
 namespace bs {
 
 inline bool includeSource(const AddOptions& options, const std::filesystem::path& source, const std::string& name) {
-    if (options.removeMacFiles && isMacMetadata(source)) return false;
+    if (isZoneIdentifier(source)) return false;
+    if (options.removeSystemClutter && isSystemMetadata(source)) return false;
     if (!options.includeEntry) return true;
     namespace fs = std::filesystem;
     ArchiveEntry info;

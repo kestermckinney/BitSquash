@@ -53,6 +53,7 @@ struct Args {
     bool flat = false;
     bool noOverwrite = false;
     bool includeHidden = false;
+    bool removeSystemClutter = false;
 };
 
 void printUsage() {
@@ -68,6 +69,7 @@ void printUsage() {
         "                    [--flat] [--no-overwrite] [--preset NAME]\n"
         "  bitsquash compress <path>... --out <archive> [--level 0-9]\n"
         "                    [--password P] [--include-hidden] [--preset NAME]\n"
+        "                    [--remove-system-clutter-files]\n"
         "                    [--format FORMAT] [--one-per-file] [--split-size BYTES]\n"
         "  With --one-per-file, --out names an output folder.\n"
         "  Use --password-stdin to read a password from standard input.\n"
@@ -182,6 +184,8 @@ int parseArgs(const std::vector<std::string>& tokens, Args& args) {
             args.noOverwrite = true;
         } else if (t == "--include-hidden") {
             args.includeHidden = true;
+        } else if (t == "--remove-system-clutter-files" || t == "--remove-mac-only-files") {
+            args.removeSystemClutter = true;
         } else if (t == "--one-per-file") {
             args.onePerFile = true;
         } else if (t == "--split-size") {
@@ -468,6 +472,7 @@ int cmdCompress(const Args& args) {
     add.compressionLevel = args.level;
     add.extraParameters = args.extraParameters;
     add.includeHidden |= args.includeHidden;
+    add.removeSystemClutter |= args.removeSystemClutter;
     add.password = args.password;
     add.splitBytes = args.splitBytes;
     std::vector<fs::path> inputs;
@@ -601,7 +606,7 @@ bool applyPreset(Args& args) {
         args.layout.respectGitIgnore = value("follow-gitignore-files", false).toBool();
         args.layout.dateFromNewestFile = value("date-the-archive-like-its-newest-file", false).toBool();
         args.add.includeHidden = value("include-hidden-files", false).toBool();
-        args.add.removeMacFiles = value("remove-mac-only-files").toBool();
+        args.add.removeSystemClutter = value("remove-system-clutter-files").toBool();
         if (args.format == "zip") args.add.archiveComment = value("archive-comment").toString().toStdString();
         if (const auto index = presetFilterIndex(kind, *found)) {
             applySaveFilter(archiveFilters()[index - 1], args.add, args.layout);

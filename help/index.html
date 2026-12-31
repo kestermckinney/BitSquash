@@ -112,7 +112,7 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <dl>
 <dt>Compression</dt><dd><b>Maximum</b> gives the smallest file and takes the longest. <b>Store</b> does not compress. It suits photos and videos, which hardly get smaller.</dd>
 <dt>Split into parts</dt><dd>Cuts a large archive into pieces of the size you set. Keep all parts together to open it again.</dd>
-<dt>Remove Mac-only files</dt><dd>Leaves out files such as .DS_Store that mean nothing on other computers.</dd>
+<dt>Remove system clutter files</dt><dd>Leaves out files that other computers leave behind, such as .DS_Store, Thumbs.db and .directory.</dd>
 <dt>Create one archive per input</dt><dd>Makes a separate archive for each item you added.</dd>
 <dt>Save Preset</dt><dd>Keeps the options under a name, so you can pick them again next time.</dd>
 </dl>
@@ -214,7 +214,7 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <li>Save the archive.</li>
 </ol>
 <h2>Clean up</h2>
-<p>The <b>Archive &gt; Clean Up</b> menu can remove all Mac-only files or all empty folders at once. To delete by name, size or date, choose <b>Delete with Filter</b>. The bottom of the window counts the items that match, and BitSquash asks again before it removes them.</p>
+<p>The <b>Archive &gt; Clean Up</b> menu can remove all system clutter files or all empty folders at once. To delete by name, size or date, choose <b>Delete with Filter</b>. The bottom of the window counts the items that match, and BitSquash asks again before it removes them.</p>
 <figure class="shot" data-shot="delete-with-filter" data-window="Delete with Filter"><img alt="The Delete with Filter window with a rule for names that match *.jpg, and the number of matching items."></figure>
 <h2>Two faster ways to work</h2>
 <dl>
@@ -243,7 +243,7 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 </ul>
 <h2>Presets that come with BitSquash</h2>
 <dl>
-<dt>Zip for anyone</dt><dd>A ZIP that opens on any computer, without Mac-only files.</dd>
+<dt>Zip for anyone</dt><dd>A ZIP that opens on any computer, without system clutter files.</dd>
 <dt>Encrypted 7z</dt><dd>A 7-Zip archive that hides both contents and file names.</dd>
 <dt>Split for upload</dt><dd>A ZIP in parts of 500 MiB.</dd>
 <dt>One zip per item</dt><dd>A separate ZIP for each file or folder.</dd>
@@ -261,11 +261,11 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 
 <article id="queue" data-group="Save time" data-title="Work on several archives">
 <div class="hd"><h1>Work on several archives</h1><p>Extract, compress or test many files in one go, and keep working while they run.</p></div>
-<div class="desk"><figure class="shot" data-shot="queue" data-window="Operations Queue"><img alt="The Operations Queue with four jobs. Three are complete, and one waits for a password."></figure></div>
+<div class="desk"><figure class="shot" data-shot="queue" data-window="Work Queue"><img alt="The Work Queue with four jobs. Three are complete, and one waits for a password."></figure></div>
 <div class="body">
 <h2>Use the queue</h2>
 <ol class="steps">
-<li>Choose <b>Tools &gt; Operations Queue</b> or press <kbd>⌘ U</kbd>.</li>
+<li>Choose <b>Tools &gt; Show Work Queue</b> or press <kbd>⌘ U</kbd>.</li>
 <li>Click <b>Extract</b>, <b>Compress</b> or <b>Test</b>, and choose your files.</li>
 <li>To extract or compress, choose a folder for the results.</li>
 </ol>
@@ -403,7 +403,7 @@ $ <b>bitsquash extract Photos.zip --to ~/Desktop</b></pre></div>
 <h2>What is where</h2>
 <dl>
 <dt>General</dt><dd>What opens at the start, the menu bar icon, and what happens if a file already exists. <b>Double-click</b> sets what a double-click on a file inside an archive does, and <b>Folders</b> has your favorite folders.</dd>
-<dt>Presets and Filters</dt><dd>Your <a href="#presets">sets of options</a> for saving and extracting, and filters that leave out files, such as Mac-only files.</dd>
+<dt>Presets and Filters</dt><dd>Your <a href="#presets">sets of options</a> for saving and extracting, and filters that leave out files, such as system clutter files.</dd>
 <dt>Passwords</dt><dd>When the <a href="#passwords">password vault</a> locks, and how suggested passwords look.</dd>
 <dt>Integration</dt><dd>Which archives open in BitSquash when you double-click them, and what <a href="#finder">Finder and Quick Look</a> show.</dd>
 <dt>Advanced</dt><dd>Speed, logs, temporary files, notifications and, on a Mac, the command-line tool.</dd>

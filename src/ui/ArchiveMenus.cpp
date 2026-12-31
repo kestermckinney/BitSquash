@@ -271,14 +271,14 @@ void MainWindow::buildMenus() {
     add(checksums, tr("Entire Archive…"), "hashes");
     add(checksums, tr("Selected File…"), "entry-checksum");
     auto* cleanUp = addMenu(archive, tr("Clean Up"), "clean-up");
-    add(cleanUp, tr("Delete Mac-only Files…"), "delete-mac");
+    add(cleanUp, tr("Delete System Clutter Files…"), "delete-system-clutter");
     add(cleanUp, tr("Delete Empty Folders…"), "delete-empty");
     add(cleanUp, tr("Delete with Filter…"), "delete-filter");
     archive->addSeparator();
     addChoice(archive, tr("Save Changes Automatically"), "direct");
 
     auto* tools = menuBar()->addMenu(tr("&Tools"));
-    add(tools, tr("Operations &Queue"), "queue", QKeySequence("Ctrl+U"));
+    addChoice(tools, tr("Show &Work Queue"), "queue", QKeySequence("Ctrl+U"));
     add(tools, tr("Batch Extract…"), "batch-extract", QKeySequence("Ctrl+Alt+O"));
     add(tools, tr("Batch Compress…"), "batch-compress", QKeySequence("Ctrl+Shift+O"));
     add(tools, tr("File Checksums…"), "checksums");
@@ -297,6 +297,8 @@ void MainWindow::buildMenus() {
     auto* panes = view;
     panes->addSeparator();
 #endif
+    addChoice(panes, tr("Show Main Window"), "show-window");
+    panes->addSeparator();
     add(panes, tr("Next Pane"), "next-pane", QKeySequence("Ctrl+Tab"));
     add(panes, tr("Previous Pane"), "previous-pane", QKeySequence("Ctrl+Shift+Tab"));
 
@@ -494,9 +496,12 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         return;
     }
 
-    const auto policy = preference("prefs-general", "mac-only-files-when-adding", 0).toInt();
+    const QSettings generalSettings;
+    const auto clutterKey = QStringLiteral("preferences/prefs-general/system-clutter-files-when-adding");
+    const auto policy = (generalSettings.contains(clutterKey) ? generalSettings.value(clutterKey)
+        : generalSettings.value(QStringLiteral("preferences/prefs-general/mac-only-files-when-adding"), 0)).toInt();
     AddOptions options;
-    options.removeMacFiles = policy == 2;
+    options.removeSystemClutter = policy == 2;
     if (interactive) {
         QDialog dialog(this);
         dialog.setWindowTitle(tr("Add to Archive"));
@@ -537,11 +542,11 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         connect(remove, &QPushButton::clicked, &dialog, [inputs] {
             for (const auto* item : inputs->selectedItems()) delete inputs->takeItem(inputs->row(item));
         });
-        auto* macFiles = new QCheckBox(tr("Leave out Mac-only files"), &dialog);
-        macFiles->setChecked(options.removeMacFiles);
-        auto* remember = new QCheckBox(tr("Remember the choice for Mac-only files"), &dialog);
+        auto* clutterFiles = new QCheckBox(tr("Leave out system clutter files"), &dialog);
+        clutterFiles->setChecked(options.removeSystemClutter);
+        auto* remember = new QCheckBox(tr("Remember the choice for system clutter files"), &dialog);
         auto* showHidden = new QCheckBox(tr("Include hidden files"), &dialog);
-        form->addRow(macFiles);
+        form->addRow(clutterFiles);
         form->addRow(remember);
         form->addRow(showHidden);
         auto* filter = new QComboBox(&dialog);
@@ -565,10 +570,12 @@ void MainWindow::addFiles(QStringList files, bool interactive) {
         if (dialog.exec() != QDialog::Accepted) return;
         files.clear();
         for (int row = 0; row < inputs->count(); ++row) files << inputs->item(row)->text();
-        options.removeMacFiles = macFiles->isChecked();
+        options.removeSystemClutter = clutterFiles->isChecked();
         options.includeHidden = showHidden->isChecked();
         if (remember->isChecked()) {
-            QSettings().setValue("preferences/prefs-general/mac-only-files-when-adding", options.removeMacFiles ? 2 : 1);
+            QSettings settings;
+            settings.setValue("preferences/prefs-general/system-clutter-files-when-adding", options.removeSystemClutter ? 2 : 1);
+            settings.remove("preferences/prefs-general/mac-only-files-when-adding");
         }
         if (filter->currentIndex() > 0) {
             options.includeEntry = [expression = filters[filter->currentIndex() - 1].expression](const ArchiveEntry& entry) {
@@ -696,13 +703,12 @@ void MainWindow::removeEntries(const QString& scope) {
         }
         std::set<std::string> remove;
         for (const auto& entry : list) {
-            const auto name = QFileInfo(QString::fromStdString(entry.path)).fileName();
             const bool matches = scope == "delete" ?
                 std::any_of(selected.begin(), selected.end(), [&](const QString& path) {
                     return inside(entry.path, path.toStdString());
                 }) : filter ? filterMatches(filter->expression, entry) ||
                     std::ranges::any_of(matchingFolders, [&](const auto& path) { return inside(entry.path, path); }) :
-                scope == "delete-mac" ? (inside(entry.path, "__MACOSX") || name == ".DS_Store" || name.startsWith("._")) :
+                scope == "delete-system-clutter" ? isSystemMetadataPath(entry.path) :
                 entry.isDirectory && std::none_of(list.begin(), list.end(), [&](const ArchiveEntry& other) {
                     return other.path != entry.path && inside(other.path, entry.path);
                 });
@@ -1087,9 +1093,10 @@ OperationsQueue* MainWindow::operationsQueue() {
             appendTranscript(message, archive);
             statusBar()->showMessage(message, 6500);
             if (tray_ && tray_->isVisible() && preference("prefs-advanced", "show-notifications", true).toBool()) {
-                tray_->showMessage(tr("BitSquash Operations Queue"), message);
+                tray_->showMessage(tr("BitSquash Work Queue"), message);
             }
         });
+        queue_->setVisibilityChanged([this] { updateActions(); });
     }
     return queue_;
 }
@@ -1339,7 +1346,22 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
         return;
     }
     if (action == "checksums") { showChecksums(this); return; }
-    if (action == "queue") { showQueue(); return; }
+    if (action == "queue") {
+        if (queue_ && queue_->isVisible()) queue_->hide();
+        else showQueue();
+        updateActions();
+        return;
+    }
+    if (action == "show-window") {
+        if (isVisible() && !isMinimized()) hide();
+        else {
+            showNormal();
+            raise();
+            activateWindow();
+        }
+        updateActions();
+        return;
+    }
     if (action == "transcript") { showTranscript(); return; }
     if (action == "hidden" || action == "flat-folders" || action == "path-bar" ||
         action == "sidebar" || action == "inspector") {

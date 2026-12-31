@@ -384,6 +384,7 @@ Status ZipArchive::extractEntryTo(const std::string& entryPath, const std::strin
                                   const std::string& password) const {
     if (!isOpen()) return Status::failure(ZIP_ER_INVAL, "Archive is not open");
     const std::string wanted = normalized(entryPath);
+    if (isZoneIdentifierPath(wanted)) return Status::failure(ZIP_ER_INVAL, "Metadata stream is not extracted: " + wanted);
     const zip_int64_t idx = locateEntry(impl_->zip, wanted);
     if (idx < 0) return Status::failure(ZIP_ER_NOENT, "Entry not found: " + wanted);
 
@@ -422,7 +423,7 @@ Status ZipArchive::extract(const std::string& destDir, const ExtractOptions& opt
     if (rootEc) return Status::failure(ZIP_ER_OPEN, "Cannot resolve archive: " + path());
     std::error_code ec;
     const auto included = [&](const ArchiveEntry& entry) {
-        return matchesOnly(options.onlyPaths, entry.path) &&
+        return !isZoneIdentifierPath(entry.path) && matchesOnly(options.onlyPaths, entry.path) &&
                (!options.includeEntry || options.includeEntry(entry));
     };
 
@@ -493,6 +494,9 @@ Status ZipArchive::addFile(const std::string& archivePath, const std::string& so
 
     const std::string dest = normalized(archivePath);
     if (!safeRelative(dest)) return Status::failure(ZIP_ER_INVAL, "Unsafe archive path: " + dest);
+    if (isZoneIdentifierPath(dest) || isZoneIdentifierPath(native::pathUtf8(fs::u8path(sourcePath).filename()))) {
+        return Status::ok();
+    }
     std::error_code ec;
     if (!fs::is_regular_file(fs::u8path(sourcePath), ec)) {
         return Status::failure(ZIP_ER_NOENT, "Source file not found: " + sourcePath);

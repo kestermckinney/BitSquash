@@ -16,6 +16,7 @@ class QAction;
 class QCloseEvent;
 class QDragEnterEvent;
 class QDropEvent;
+class QHideEvent;
 class QNetworkAccessManager;
 class QProgressBar;
 class QPushButton;
@@ -47,6 +48,8 @@ public:
 protected:
     bool event(QEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
@@ -193,6 +196,8 @@ private:
     std::shared_ptr<std::atomic_bool> activeCancel_;
     OperationsQueue* queue_ = nullptr;
     QSystemTrayIcon* tray_ = nullptr;
+    QAction* trayMainWindow_ = nullptr;
+    QAction* trayWorkQueue_ = nullptr;
     QNetworkAccessManager* updateManager_ = nullptr;
     bool updateCheckRunning_ = false;
 };
