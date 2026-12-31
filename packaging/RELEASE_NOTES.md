@@ -7,4 +7,7 @@ Apple silicon and Intel Macs.
 - Compress and extract from Finder, look inside archives with Quick Look, and automate with Shortcuts, AppleScript, `bitsquash://` links or the command line.
 - Keep archive passwords in an encrypted vault.
 
-To install, open the `.dmg` and then the `.pkg` inside it.
+To install on a Mac, open the `.dmg` and then the `.pkg` inside it.
+
+There is also an installer for Windows (x64). It is not signed, so Windows may warn
+you when you open it. To go on, choose **More info** and then **Run anyway**.

@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the macOS installer when a version tag such as v0.2.0 is pushed, and
-# attaches it to a draft GitHub release. BitSquash is not sent to any app store.
+# Builds the macOS and Windows installers when a version tag such as v0.2.0 is pushed, and
+# attaches them to a draft GitHub release. BitSquash is not sent to any app store.
 #
 # Run it from the Actions tab (workflow_dispatch) to build an installer without
 # touching a release. Secrets and steps: packaging/RELEASING.md.
@@ -100,8 +100,6 @@ jobs:
     needs: [prepare, tests]
     runs-on: windows-2022
     timeout-minutes: 60
-    outputs:
-      signed: ${{ steps.setup.outputs.signed }}
     steps:
       - uses: actions/checkout@v5
 
@@ -119,16 +117,13 @@ jobs:
           cache: true
 
       - name: Import signing certificate
-        id: setup
         shell: pwsh
         env:
           WINDOWS_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
           WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
         run: |
-          if (-not $env:WINDOWS_PFX) {
-            "signed=false" >> $env:GITHUB_OUTPUT
-            exit 0
-          }
+          # Without a certificate, the installer is built and released unsigned.
+          if (-not $env:WINDOWS_PFX) { exit 0 }
           $certificateFile = Join-Path $env:RUNNER_TEMP 'bitsquash-signing.pfx'
           try {
             [IO.File]::WriteAllBytes($certificateFile, [Convert]::FromBase64String($env:WINDOWS_PFX))
@@ -136,7 +131,6 @@ jobs:
             $certificate = Import-PfxCertificate -FilePath $certificateFile -Password $password -CertStoreLocation Cert:\CurrentUser\My
             "BITSQUASH_SIGNING_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
             "BITSQUASH_WINDOWS_PUBLISHER=$($certificate.Subject)" >> $env:GITHUB_ENV
-            "signed=true" >> $env:GITHUB_OUTPUT
           } finally {
             Remove-Item -LiteralPath $certificateFile -ErrorAction SilentlyContinue
           }
@@ -181,7 +175,6 @@ jobs:
           path: ${{ runner.temp }}/dist
 
       - uses: actions/download-artifact@v4
-        if: needs.windows.outputs.signed == 'true'
         with:
           name: windows-installer
           path: ${{ runner.temp }}/dist

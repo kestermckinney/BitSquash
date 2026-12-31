@@ -7,7 +7,7 @@ the Microsoft Store.
 | Workflow | Starts when | Does |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | A pull request opens or changes, or `main` changes | Builds BitSquash and runs all tests |
-| `.github/workflows/release.yml` | You push a tag such as `v0.2.0` | Runs all tests, builds, signs and notarizes the installer, and attaches it to a **draft** GitHub release |
+| `.github/workflows/release.yml` | You push a tag such as `v0.2.0` | Runs all tests, builds, signs and notarizes the macOS installer, builds the Windows installer, and attaches them to a **draft** GitHub release |
 | `.github/workflows/packages.yml` | You publish a GitHub release, or run it by hand | Builds signed APT (Ubuntu 24.04, Debian 13), DNF (Fedora 44/45) and Pacman (Arch) repositories and deploys them to GitHub Pages |
 
 Run **Release** by hand from the Actions tab to build an installer without
@@ -25,7 +25,7 @@ touching a release. It stays available for 14 days.
    git push origin v0.2.0
    ```
 
-4. Download the `.dmg` from the draft release and try it.
+4. Download the `.dmg` and the Windows `Setup.exe` from the draft release and try them.
 5. Publish the draft. BitSquash's **Check for Updates** finds the release only
    then, and the **Linux Packages** workflow publishes the Ubuntu 24.04,
    Debian 13, Fedora 44/45 and Arch package repositories to GitHub Pages.
@@ -94,6 +94,10 @@ CMake preset, then run `packaging\windows\build_installer.bat`. The batch file
 calls the CMake `deploy` target and NSIS. The resulting
 `BitSquash-<version>-Windows-x64-Setup.exe` installs for the current user under
 `%LOCALAPPDATA%\Programs\BitSquash`.
+
+The release workflow signs the Windows installer only if the secrets
+`WINDOWS_SIGNING_PFX` and `WINDOWS_SIGNING_PASSWORD` exist. Otherwise it releases an
+unsigned installer, and Windows can warn people who run it.
 
 Set `BITSQUASH_WINDOWS_PUBLISHER` at CMake configure time to the signing
 certificate subject and set `BITSQUASH_SIGNING_THUMBPRINT` in the packaging
