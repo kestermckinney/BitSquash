@@ -6,7 +6,6 @@
 #include "OperationsQueue.h"
 #include "ExtractDialog.h"
 #include "SaveDialog.h"
-#include "ArchiveDraft.h"
 #include "platform/DesktopServices.h"
 
 #include "core/ArchiveAccess.h"
@@ -135,41 +134,8 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
 #ifdef Q_OS_MACOS
     menuBar()->setNativeMenuBar(true);
 #endif
-    auto* file = menuBar()->addMenu(tr("&File"));
-    create_ = file->addAction(tr("&New Archive…"), QKeySequence::New, this,
-                              [this] { createArchive(); });
-    open_ = file->addAction(tr("&Open Archive…"), QKeySequence::Open, this, [this] {
-        const auto path = QFileDialog::getOpenFileName(this, tr("Open Archive"), {}, tr("All files (*)"));
-        if (!path.isEmpty()) openArchive(path);
-    });
-    recent_ = file->addMenu(tr("Open Recent"));
-    create_->setStatusTip(helpText("new"));
-    open_->setStatusTip(helpText("open"));
-    recent_->menuAction()->setStatusTip(helpText("open-recent"));
     recentPaths_ = QSettings().value("recentArchives").toStringList();
-    addRecent({});
-    file->addSeparator();
-    extract_ = file->addAction(tr("&Extract…"), this, [this] { extractArchive(); });
-    test_ = file->addAction(tr("&Test Archive…"), this, &MainWindow::testArchive);
-    extract_->setStatusTip(helpText("extract"));
-    test_->setStatusTip(helpText("test"));
-
-    auto* viewMenu = menuBar()->addMenu(tr("&View"));
-    int viewShortcut = 1;
-    for (const auto& item : {std::pair{"flat-list", QT_TR_NOOP("Flat List")},
-                             {"main-window", QT_TR_NOOP("Outline")},
-                             {"column-view", QT_TR_NOOP("Columns")},
-                             {"icon-view", QT_TR_NOOP("Icons")}}) {
-        auto* action = viewMenu->addAction(tr(item.second), this, [this, id = QString::fromLatin1(item.first)] {
-            auto url = screen_->url();
-            url.setFragment(id);
-            screen_->setUrl(url);
-        });
-        action->setShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(viewShortcut++)));
-        const auto view = QString::fromLatin1(item.first).section('-', 0, 0);
-        action->setStatusTip(helpText("view:" + (view == "main" ? "outline" : view == "column" ? "columns" : view == "icon" ? "icons" : view)));
-    }
-    buildMenus(file, viewMenu);
+    buildMenus();
     for (auto* menu : menuBar()->findChildren<QMenu*>()) helpLine_->watch(menu);
 
     auto* workspace = new QWidget(this);
@@ -197,7 +163,7 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     connect(screen_, &ArchiveScreen::helpRequested, this, [this](const QString& text) { helpLine_->show(text); });
     connect(screen_, &ArchiveScreen::archiveAction, this,
             [this](const QString& action, const QString& path) {
-        if (busy_) return;
+        if (busy_ && action != "sidebar" && action != "inspector") return;
         if (action == "recent" && recentPaths_.contains(path)) openArchive(path);
         else if (action == "favorite" && favoriteFolders().contains(QFileInfo(path).absolutePath())) openArchive(path);
         else if (action == "select") {
@@ -208,6 +174,12 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
             for (const auto& item : QJsonDocument::fromJson(path.toUtf8()).array()) paths << item.toString();
             selectPaths(paths);
             requestLivePreview(paths.size() == 1 ? paths.constFirst() : QString());
+        } else if (action == "recent-remove") {
+            auto remaining = recentPaths_;
+            remaining.removeAll(path);
+            setRecent(remaining);
+        } else if (action == "columns") {
+            QSettings().setValue("hidden-columns", path);
         } else if (action == "search-query") {
             filterEntries(path);
         } else if (action == "thumbnails") {
@@ -224,6 +196,8 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
             runMenuCommand(action);
         }
     });
+
+    connect(screen_, &QWebEngineView::urlChanged, this, &MainWindow::updateActions);
 
     // Keep the native selection model for archive operations. WebEngine owns the visible view.
     tree_ = new QTreeWidget(workspace);
@@ -258,18 +232,23 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     if (!QSettings().value("welcomeShown", false).toBool()) {
         QTimer::singleShot(0, this, &MainWindow::showWelcome);
     }
-    if (preference("prefs-general", "open-the-drop-bar", false).toBool()) {
-        QTimer::singleShot(0, this, &MainWindow::showDropBar);
-    }
 }
 
 void MainWindow::addRecent(const QString& path) {
-    if (!path.isEmpty()) {
-        recentPaths_.removeAll(path);
-        recentPaths_.prepend(path);
-        while (recentPaths_.size() > 10) recentPaths_.removeLast();
-        QSettings().setValue("recentArchives", recentPaths_);
-    }
+    auto paths = recentPaths_;
+    paths.removeAll(path);
+    paths.prepend(path);
+    setRecent(paths.first(std::min<qsizetype>(paths.size(), 10)));
+}
+
+void MainWindow::setRecent(const QStringList& paths) {
+    recentPaths_ = paths;
+    QSettings().setValue("recentArchives", recentPaths_);
+    screen_->setRecent(QJsonArray::fromStringList(recentPaths_));
+    updateRecentMenu();
+}
+
+void MainWindow::updateRecentMenu() {
     recent_->clear();
     for (const auto& recentPath : std::as_const(recentPaths_)) {
         auto* item = recent_->addAction(QFileInfo(recentPath).fileName());
@@ -278,6 +257,13 @@ void MainWindow::addRecent(const QString& path) {
         connect(item, &QAction::triggered, this, [this, recentPath] {
             openArchive(recentPath);
         });
+    }
+    if (!recentPaths_.isEmpty()) {
+        recent_->addSeparator();
+        // The menu is rebuilt while its own item runs, so wait until it is done.
+        auto* clear = recent_->addAction(tr("Clear Recent Archives"));
+        connect(clear, &QAction::triggered, this, [this] { runMenuCommand("recent-clear"); }, Qt::QueuedConnection);
+        clear->setStatusTip(helpText("recent-clear"));
     }
     recent_->setEnabled(!busy_ && !recentPaths_.isEmpty());
 }
@@ -440,7 +426,8 @@ void MainWindow::loadArchive(const QString& absolute, const QString& source, boo
         updateTabLabel();
         archiveSearch_.clear();
         setWindowTitle(tr("%1 — BitSquash").arg(QFileInfo(absolute).fileName()));
-        addRecent(absolute);
+        // Edits and tab switches load again. They must not bring back an entry that the user removed.
+        if (newDocument && change != TabChange::Activate) addRecent(absolute);
         QJsonArray rows;
         QHash<std::int64_t, QString> dates;
         const QLocale locale;
@@ -539,13 +526,29 @@ void MainWindow::filterEntries(const QString& query) {
 
 void MainWindow::updateActions() {
     const bool ready = !busy_ && !archivePath_.isEmpty();
-    open_->setEnabled(!busy_);
-    create_->setEnabled(!busy_);
     recent_->setEnabled(!busy_ && !recentPaths_.isEmpty());
     tree_->setEnabled(!busy_);
-    extract_->setEnabled(ready);
-    test_->setEnabled(ready);
     tabBar_->setEnabled(!busy_);
+    static const QSet<QString> needsArchive{
+        "save", "save-as", "share", "move-desktop", "move-folder", "trash", "rename-archive", "close-archive",
+        "cut", "copy", "select-all", "rename-entry", "delete", "search", "add-folder", "new-folder",
+        "extract", "extract-next", "extract-desktop", "extract-downloads", "extract-preset", "test",
+        "preview-item", "open-item", "slideshow", "change-password", "archive-comment", "hashes", "entry-checksum",
+        "delete-mac", "delete-empty", "delete-filter", "direct"};
+    const auto view = screen_->url().fragment();
+    for (auto it = commands_.cbegin(); it != commands_.cend(); ++it) {
+        const auto& command = it.key();
+        auto* action = it.value();
+        if (needsArchive.contains(command)) action->setEnabled(ready);
+        else if (command == "new" || command == "open") action->setEnabled(!busy_);
+        else if (command == "undo") action->setEnabled(ready && !direct_ && version_ > 0);
+        else if (command == "redo") action->setEnabled(ready && !direct_ && version_ + 1 < versions_.size());
+        if (!action->isCheckable()) continue;
+        if (command == "direct") action->setChecked(direct_);
+        else if (command == "collect-mode") action->setChecked(collectTimer_ && collectTimer_->isActive());
+        else if (command.startsWith("show:")) action->setChecked(command.mid(5) == (view.isEmpty() ? QStringLiteral("main-window") : view));
+        else action->setChecked(viewChoice(command));
+    }
 }
 
 std::function<bool()> MainWindow::cancellableJob() {
@@ -621,17 +624,10 @@ void MainWindow::startJob(const QString& label, ArchiveOperation operation,
     }
 }
 
-void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypted, const QString& presetId,
-                               bool reviewInputs) {
-    QString archiveName;
-    if (inputs.isEmpty() || reviewInputs) {
-        const auto draft = prepareArchive(this, inputs.isEmpty() ? collectedPaths_ : inputs);
-        if (!draft) return;
-        inputs = draft->inputs;
-        archiveName = draft->name;
-    }
-    const auto request = chooseSave(this, inputs, zipPreset, encrypted, presetId, archiveName);
+void MainWindow::createArchive(QStringList inputs, bool zipPreset, bool encrypted, const QString& presetId) {
+    const auto request = chooseSave(this, inputs.isEmpty() ? collectedPaths_ : inputs, zipPreset, encrypted, presetId);
     if (!request) return;
+    inputs = request->inputs;
     const auto destination = request->path;
     std::vector<std::filesystem::path> sources;
     for (const auto& input : std::as_const(inputs)) sources.push_back(std::filesystem::u8path(QDir::cleanPath(input).toStdString()));

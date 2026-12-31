@@ -12,6 +12,7 @@ class QWidget;
 namespace bs {
 
 struct SaveRequest {
+    QStringList inputs;
     QString path;
     ArchiveFormat format;
     QString suffix;
@@ -25,7 +26,8 @@ struct SaveRequest {
     CompletionAction completion;
 };
 
+// Lets the user choose the files and all options of a new archive.
 std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs, bool zipPreset,
-                                      bool encrypted, const QString& presetId, const QString& archiveName = {});
+                                      bool encrypted, const QString& presetId);
 
 } // namespace bs

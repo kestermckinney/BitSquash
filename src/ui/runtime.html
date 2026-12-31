@@ -26,7 +26,7 @@ svg{flex:none}
 .app{font-size:13px;line-height:1.35}
 .win{background:var(--win);border-radius:12px;box-shadow:0 18px 50px #0008,0 0 0 1px #0003;overflow:hidden;display:flex;flex-direction:column}
 .tb{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);min-height:46px}
-.ttl{font-weight:700;white-space:nowrap}.ttl small{display:block;font-weight:400;color:var(--mut);font-size:13px}
+.ttl{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ttl small{display:block;font-weight:400;color:var(--mut);font-size:13px}
 .sp{flex:1}
 .g{display:flex;background:var(--alt);border-radius:9px;position:relative}
 .ib{border:0;background:none;padding:6px 7px;border-radius:8px;display:inline-flex;align-items:center;gap:2px;cursor:pointer}.ib:hover{background:var(--line)}.ib.on{background:var(--blue);color:#fff}
@@ -70,6 +70,15 @@ code,.mono{font:13px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 .menu{background:var(--win);border-radius:9px;box-shadow:0 8px 26px #0007,0 0 0 1px #0003;padding:5px;font-size:13px}
 .menu button,.menu .mi{width:100%;border:0;background:none;display:flex;gap:12px;justify-content:space-between;text-align:left;padding:4px 9px;border-radius:5px;cursor:pointer}.menu button:hover{background:var(--blue);color:#fff}.menu button:hover *{color:#fff}.menu kbd{font:inherit;color:var(--mut);white-space:nowrap}.menu hr{border:0;border-top:1px solid var(--line);margin:5px 9px}.menu h4{margin:5px 9px 2px;font-size:13px;color:var(--mut);font-weight:600}
 .pop{position:absolute;top:38px;left:0;z-index:5;width:250px}
+.pop.r{left:auto;right:0;width:150px}
+.ib.t{gap:6px;padding-inline:10px}
+.start{display:grid;align-content:center;justify-items:center;gap:16px;min-height:100%;padding:24px;text-align:center}
+.start h3{font-size:24px}.start p{margin:0;color:var(--mut)}
+.start .cards{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
+.start .cards button{width:230px;display:grid;align-content:start;justify-items:center;gap:6px;padding:22px 16px;border:1px solid var(--cl);border-radius:12px;background:var(--ctl);cursor:pointer}.start .cards button:hover{border-color:var(--blue);background:var(--alt)}.start .cards b{font-size:15px}
+.start .recent{width:min(476px,100%);text-align:left}.start .recent h4{margin:8px 9px 4px}
+.start .recent button{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;border-radius:6px;padding:5px 9px;text-align:left;cursor:pointer}.start .recent button:hover{background:var(--alt)}
+.start .recent span{white-space:nowrap}.start .recent small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;align-items:start}
 .cap{color:#fff;font-weight:600;margin:0 0 7px;font-size:14px}
 .ptab{display:flex;justify-content:center;gap:2px;flex-wrap:wrap;padding:6px 8px;border-bottom:1px solid var(--line)}.ptab a{display:grid;justify-items:center;gap:2px;padding:6px 8px;border-radius:8px;color:var(--mut);text-decoration:none}.ptab a[aria-current]{background:var(--alt);color:var(--link);font-weight:600}
@@ -118,7 +127,7 @@ const tbl=(h,r,o='')=>`<table ${o}><thead><tr>${h.map(x=>`<th>${x}</th>`).join('
 const pm = (extra = '') => `<div class="row" style="margin-top:8px">${btn('+')}${btn('−')}${extra}</div>`;
 const T = [];
 const nm=p=>p.split('/').pop(),up=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')):'',sz=b=>S.binarySizes ? (b>=1073741824?(b/1073741824).toFixed(1)+' GiB':b>=1048576?(b/1048576).toFixed(1)+' MiB':b>=1024?(b/1024).toFixed(1)+' KiB':b+' B') : b>=1e6?(b/1e6).toFixed(1)+' MB':b>=1e3?Math.round(b/1e3)+' KB':b+' B'
-const S={view:'outline',sel:'',open:new Set(),q:'',side:1,insp:1,hid:0,sort:'p',dir:1,alg:'SHA-256',menu:'',ps:0,pe:0}
+const S={view:'outline',sel:'',open:new Set(),q:'',side:0,insp:1,hid:0,sort:'p',dir:1,alg:'SHA-256',menu:'',ps:0,pe:0}
 const srt=a=>a.sort((x,y)=>{const k=S.sort=='m'&&'mEpoch' in x?'mEpoch':S.sort;return k=='p'&&(x.k=='Folder')!=(y.k=='Folder')?(x.k=='Folder'?-1:1):(x[k]>y[k]?1:x[k]<y[k]?-1:0)*S.dir})
 let archiveRows = null;
 let visibleRows = null;
@@ -236,26 +245,29 @@ function listing() {
     return `<table${virtualRows ? ' class="virtual-archive-table"' : ''}><thead><tr>${headings.map(([key,label])=>`<th${'scr'.includes(key)?' class="num"':''}><button type="button" data-act="sort:${key}" data-k="h${key}">${label}${S.sort==key?S.dir>0?' ▴':' ▾':''}</button></th>`).join('')}</tr></thead><tbody>${virtualRows ? virtualBody() : rows.map(tableRow).join('')}</tbody></table>`;
 }
 const MS = {};
-const tm=(i,l,m)=>`<span style="position:relative">${ib(i,l,{m:1,act:'menu:'+m,on:S.menu==m})}${S.menu==m?menu(MS[m].map(x=>Array.isArray(x)?[x[0],x[1],x[2],x[2]?'':x[3]]:x),'pop'):''}</span>`
+const lb=(i,l,text,act)=>`<button type="button" class="ib t" title="${l}" aria-label="${l}" data-act="${act}">${ic(i)}<span>${text}</span></button>`
+const pop=(m,button,side='')=>`<span style="position:relative;display:inline-flex">${button}${S.menu==m?menu(MS[m],'pop '+side):''}</span>`
+const views=[['rows','flat','Flat List'],['out','outline','Outline'],['cols','columns','Columns'],['grid','icons','Icons']]
 function main(o={}){const x=archiveRow(S.sel),noSel=o.info||!x
- const A0=o.t||'Untitled',info=noSel?`<div><b style="display:block;text-align:center;margin-bottom:8px">${A0}</b><dl class="dl">${Object.entries(o.over || {}).map(a=>`<dt>${a[0]}</dt><dd>${esc(a[1])}</dd>`).join('')}</dl></div>`:`<div><b style="display:block;text-align:center;margin-bottom:8px;overflow-wrap:anywhere">${esc(nm(x.p))}</b><dl class="dl">${[['Path',up(x.p)||'Top level'],['Kind',x.k],['Size',sz(x.s)],['Packed',x.c===null?'—':sz(x.c??x.s*x.r/100)],['Ratio',x.r===null?'—':x.r+'%'],['Modified',x.m]].map(a=>`<dt>${a[0]}</dt><dd>${esc(a[1])}</dd>`).join('')}</dl></div>`
+ const A0=o.t||'',info=noSel?`<div><b style="display:block;text-align:center;margin-bottom:8px">${A0}</b><dl class="dl">${Object.entries(o.over || {}).map(a=>`<dt>${a[0]}</dt><dd>${esc(a[1])}</dd>`).join('')}</dl></div>`:`<div><b style="display:block;text-align:center;margin-bottom:8px;overflow-wrap:anywhere">${esc(nm(x.p))}</b><dl class="dl">${[['Path',up(x.p)||'Top level'],['Kind',x.k],['Size',sz(x.s)],['Packed',x.c===null?'—':sz(x.c??x.s*x.r/100)],['Ratio',x.r===null?'—':x.r+'%'],['Modified',x.m]].map(a=>`<dt>${a[0]}</dt><dd>${esc(a[1])}</dd>`).join('')}</dl></div>`
  const list=o.body||listing()
- return `<div class="win" ${o.inert?'inert':''} style="width:min(1080px,100%);min-width:900px;height:${o.h||590}px"><div class="tb">${ib('left','Favorites sidebar',{act:'side',on:S.side})}<span class="ttl">${A0}${o.st?`<small>${o.st}</small>`:''}</span><span class="sp"></span><span class="g">${tm('save','Save','save')}${tm('extract','Extract','extract')}${ib('test','Test',{go:'test-archive'})}${tm('move','Move archive','move')}</span><span class="g">${ib('add','Add files',{go:'add-files'})}${tm('view','View item','view')}${tm('del','Delete','del')}${ib('nf','New folder')}</span><span class="g">${ib('direct','Direct Mode',{go:'direct-mode',on:o.direct})}${ib('collect','Collect Mode',{go:'collect-mode',on:o.collect})}</span><span class="g">${[['rows','flat','Flat list'],['out','outline','Outline'],['cols','columns','Columns'],['grid','icons','Icons']].map(v=>ib(v[0],v[2],{act:'view:'+v[1],on:S.view==v[1]})).join('')}</span>${ib('share','Share',{go:'share-sheet'})}<input type="search" id="q" style="width:92px" placeholder="Search" aria-label="Search inside archive" value="${esc(S.q)}">${ib('right','Info and preview',{act:'insp',on:S.insp})}</div>${o.strip||''}<div style="display:flex;flex:1;min-height:0">${S.side?`<aside class="side"><ul><li><b>Favorite Folders</b></li>${(o.favorites||[]).map((folder,index)=>`<li><button type="button" data-favorite-folder="${index}">${fic('Folder')}<span>${esc(folder.name)}</span><span class="n">${folder.count}</span></button></li>${S.favoriteIndex===index?folder.files.map((path,file)=>`<li style="padding-left:12px"><button type="button" data-favorite-file="${index}:${file}">${fic('archive')}${esc(nm(path))}</button></li>`).join(''):''}`).join('')}<li><button type="button" data-act="command:favorites">Edit Favorites…</button></li><li><b>Recent Archives</b></li>${(o.recent||[]).map((p,i)=>`<li><button type="button" data-recent="${i}">${fic('archive')}${esc(nm(p))}</button></li>`).join('')}</ul></aside>`:''}<div class="mid"><div class="path">${ic('back',13)}${ic('fwd',13)}${fic('archive',15)}${A0}${x&&!noSel?x.p.split('/').map(a=>`${ic('fwd',10)}<span>${esc(a)}</span>`).join(''):''}</div><div class="list" id="list">${list}</div></div>${S.insp?`<aside class="insp">${info}<div id="live-preview" aria-label="File preview"></div></aside>`:''}</div></div>`}
-const TABS=[['prefs-general','General','gear'],['prefs-save-presets','Presets','sl'],['prefs-filtering','Filtering','filter'],['prefs-archive-types','Archive types','cube'],['prefs-files','Files','file'],['prefs-passwords','Passwords','lock'],['prefs-places','Places','folder'],['prefs-quick-look','Extensions','ext'],['prefs-advanced','Advanced','gear']]
-const alias={'prefs-extract-presets':'prefs-save-presets','prefs-finder':'prefs-quick-look'}
+ return `<div class="win" ${o.inert?'inert':''} style="width:min(1080px,100%);min-width:900px;height:${o.h||590}px"><div class="tb">${ib('left','Sidebar',{act:'command:sidebar',on:S.side})}<span class="g">${lb('folder','Open Archive','Open','command:open')}${lb('cube','New Archive','New','command:new')}</span>${o.empty?'':`<span class="g">${lb('add','Add files','Add','command:add-files')}${lb('extract','Extract','Extract','command:extract')}${pop('extract',`<button type="button" class="ib" title="Extract to" aria-label="Extract to" aria-haspopup="menu" data-act="menu:extract" data-k="menu:extract">${ic('down',11)}</button>`)}${lb('del','Delete','Delete','command:delete')}</span>${o.modified?lb('save','Save','Save','command:save'):''}`}<span class="ttl">${A0}${o.st?`<small>${o.st}</small>`:''}</span><span class="sp"></span>${o.empty?'':`${pop('view',ib(views.find(v=>v[1]==S.view)[0],'Change view',{m:1,act:'menu:view',on:S.menu=='view'}),'r')}<input type="search" id="q" style="width:130px" placeholder="Search" aria-label="Search inside archive" value="${esc(S.q)}">${ib('right','Info and preview',{act:'command:inspector',on:S.insp})}`}</div>${o.strip||''}<div style="display:flex;flex:1;min-height:0">${S.side?`<aside class="side"><ul><li><b>Favorite Folders</b></li>${(o.favorites||[]).map((folder,index)=>`<li><button type="button" data-favorite-folder="${index}">${fic('Folder')}<span>${esc(folder.name)}</span><span class="n">${folder.count}</span></button></li>${S.favoriteIndex===index?folder.files.map((path,file)=>`<li style="padding-left:12px"><button type="button" data-favorite-file="${index}:${file}">${fic('archive')}${esc(nm(path))}</button></li>`).join(''):''}`).join('')}<li><button type="button" data-act="command:favorites">Edit Favorites…</button></li><li><b>Recent Archives</b></li>${(o.recent||[]).map((p,i)=>`<li><button type="button" data-recent="${i}">${fic('archive')}${esc(nm(p))}</button></li>`).join('')}</ul></aside>`:''}<div class="mid"><div class="path"${o.empty?' style="display:none"':''}>${ic('back',13)}${ic('fwd',13)}${fic('archive',15)}${A0}${x&&!noSel?x.p.split('/').map(a=>`${ic('fwd',10)}<span>${esc(a)}</span>`).join(''):''}</div><div class="list" id="list">${list}</div></div>${S.insp&&!o.empty?`<aside class="insp">${info}<div id="live-preview" aria-label="File preview"></div></aside>`:''}</div></div>`}
+const TABS=[['prefs-general','General','gear'],['prefs-save-presets','Presets and Filters','sl'],['prefs-passwords','Passwords','lock'],['prefs-archive-types','Integration','ext'],['prefs-advanced','Advanced','gear']]
+// Tabs with several pages. The first page opens with the tab.
+const PAGES=[[['prefs-general','Options'],['prefs-files','Double-click'],['prefs-places','Folders']],[['prefs-save-presets','Save'],['prefs-extract-presets','Extract'],['prefs-filtering','Filters']],[['prefs-archive-types','Archive Types'],['prefs-finder',window.bitSquashWindows?'File Explorer':'Finder']]]
 const prefs=(id,b)=>{
- const body=`<nav class="ptab" aria-label="Settings tabs">${TABS.map(([i,t,c])=>`<a href="#${i}"${(alias[id]||id)==i?' aria-current="page"':''}>${ic(c,21)}${t}</a>`).join('')}</nav><div class="pb">${b}</div>`
+ const pages=PAGES.find(group=>group.some(page=>page[0]==id)),tab=pages?pages[0][0]:id
+ const seg=pages?`<div style="text-align:center;margin-bottom:14px"><span class="seg">${pages.map(([page,title])=>`<a href="#${page}"${page==id?' aria-current="page"':''}>${title}</a>`).join('')}</span></div>`:''
+ const body=`<nav class="ptab" aria-label="Settings tabs">${TABS.map(([i,t,c])=>`<a href="#${i}"${tab==i?' aria-current="page"':''}>${ic(c,21)}${t}</a>`).join('')}</nav><div class="pb">${seg}${b}</div>`
  return body
 }
 const RUN='None|Reveal in Finder|Share|Copy path|Run a script…|Run a Shortcut…',REN='Keep names as they are|Make names safe for Windows|Spaces to underscores|Underscores to spaces|Underscores and dots to spaces',FMT='ZIP|7-Zip|TAR|TGZ|TBZ|TXZ|TAR + Zstandard|TAR + Brotli|Disk image (DMG)|ISO|XAR',FIL='No filter|Mac clutter|Version control folders|Build output|Files over 1 GB',CF='Ask me|Replace|Skip|Keep the newer one|Keep both',CD='Ask me|Merge|Replace|Skip|Keep the newer one|Keep both',ENC='None|ZIP classic (weak)|AES-256|AES-256, names hidden too (7z only)',COMP='Store only|Fastest|Normal|Good|Best',MV='Leave in place|Trash|Choose folder…'
 const settingsPages = new Map();
-const plist=(a,k)=>`<div><div class="lst" style="height:300px">${a.map((n,i)=>`<button type="button" class="${S[k]==i?'on':''}" data-act="preset:${k}:${i}" data-k="${k}${i}">${esc(n[0])}${n[4]?`<span style="margin-left:auto">default</span>`:''}</button>`).join('')}</div>${pm(sel('Actions|Duplicate|Restore built-in presets|Export presets…|Import presets…|Add to Services menu|Add to other launchers…',0,'Preset actions'))}</div>`
-const seg=(x)=>`<div style="text-align:center;margin-bottom:14px"><span class="seg"><a href="#prefs-extract-presets"${x?'':' aria-current="page"'}>Extract</a><a href="#prefs-save-presets"${x?' aria-current="page"':''}>Save</a></span></div>`
-const star=on=>`<button type="button" class="ib" title="Show on Drop Bar" aria-label="Show on Drop Bar">${ic('star',18,on?'on':'')}</button>`
-const PS=[['Zip for anyone',0,0,1,1],['Encrypted 7z',1,3,1],['Split for upload',0,0,1],['One zip per item',0,0,0],['Small backup',6,0,0]],PE=[['Unpack and tidy',0,1,1,1],['Unpack and trash archive',0,1,1],['Install app',2,0,0],['Flat to Desktop',1,2,0]]
-settingsPages.set('prefs-general', ()=>prefs('prefs-general',`${Ft('At start',cb('Open an empty archive window',1)+cb('Open the Drop Bar')+cb('Quit when the last window closes')+cb('Show icon in the menu bar',1))}${Ft('Opening archives',cb('Always use Direct Mode')+cb('Extract at once when opened from Finder',0,'Hold ⌃⌘ to do the opposite for one archive.'))}${F('Mac-only files when adding',sel('Ask me|Keep them|Leave them out'))}${F('File edited in another app',sel('Ask me|Ignore changes|Mark archive as changed|Save changes, even in Direct Mode'))}${F('If a file exists',sel(CF))}${F('If a folder exists',sel(CD))}${Ft('Updates',cb('Check automatically',1)+cb('Include early versions'))}${F('Update feed',tf('','HTTPS release feed'))}${F('Warnings',btn('Show all warnings again'))}`))
-settingsPages.set('prefs-save-presets', ()=>{const p=PS[S.ps];return prefs('prefs-save-presets',seg(1)+`<div class="two">${plist(PS,'ps')}<div style="--lw:170px">${F('',cb('Use as default',p[4]))}${F('Name',tf(p[0])+star(p[3]))}${F('Save to',sel('Next to originals|Ask each time|Desktop|Choose folder…'))}${F('Format',sel(FMT,p[1]))}${F('Encryption',sel(ENC,p[2])+btn('Set…',{go:'new-password'}))}${F('',cb('Remove Mac-only files',1))}<details open><summary style="padding:7px 0;cursor:pointer">More options</summary>${F('File name',tf('','Leave empty for the original name, or use [name] [date]'))}${F('Compression',sel(COMP,2))}${F('Split into parts of',tf(S.ps==2?'500':'','No split','s')+sel('KB|MB|GB',1,'Unit'))}${F('Extra parameters',tf('','For the archive tool'))}${F('Archive comment',tf('','Comment')+btn('Edit…'))}${F('Run when done',sel(RUN).replace('<select','<select data-name="completion-action"')+tf('','Script path or Shortcut name').replace('<input','<input data-name="completion-argument"'))}${F('Filter',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Move originals to',sel(MV))}${cb('Date the archive like its newest file')}${cb('Close the window when done')}${cb('Make one archive per item in the queue',S.ps==3)}${cb('Leave out the root folder if there is only one')}</details></div></div>`,820)})
-settingsPages.set('prefs-extract-presets', ()=>{const p=PE[S.pe];return prefs('prefs-extract-presets',seg(0)+`<div class="two">${plist(PE,'pe')}<div style="--lw:170px">${F('',cb('Use as default',p[4]))}${F('Name',tf(p[0])+star(p[3]))}${F('Extract to',sel('Next to archive|Desktop|Applications|Ask each time|Choose folder…',p[1]))}${F('Make an extra folder',sel('Never|If there is more than one item|Always',p[2]==2?0:p[2]))}${F('Leave out',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Windows ZIP text',sel('Detect automatically|Western (DOS)|Western (Windows)|Western (Mac OS Roman)|Japanese|Cyrillic'))}${F('',cb('Skip empty folders')+cb('Extract flat',S.pe==3))}<div class="box">${H('If something is already there')}${F('Files',sel(CF))}${F('Folders',sel(CD))}</div><div class="box">${H('After extracting')}${F('Move archive to',sel(MV,S.pe==1?1:0))}${F('Run when done',sel(RUN).replace('<select','<select data-name="completion-action"')+tf('','Script path or Shortcut name').replace('<input','<input data-name="completion-argument"'))}${F('',cb('Show files in Finder',1)+cb('Open files',S.pe==2)+cb('Close the archive window',1))}</div></div></div>`,820)})
+const plist=(a,k)=>`<div><div class="lst" style="height:300px">${a.map((n,i)=>`<button type="button" class="${S[k]==i?'on':''}" data-act="preset:${k}:${i}" data-k="${k}${i}">${esc(n[0])}${n[3]?`<span style="margin-left:auto">default</span>`:''}</button>`).join('')}</div>${pm(sel('Actions|Duplicate|Restore built-in presets|Export presets…|Import presets…|Add to Services menu|Add to other launchers…',0,'Preset actions'))}</div>`
+const PS=[['Zip for anyone',0,0,1],['Encrypted 7z',1,3],['Split for upload',0,0],['One zip per item',0,0],['Small backup',6,0]],PE=[['Unpack and tidy',0,1,1],['Unpack and trash archive',0,1],['Install app',2,0],['Flat to Desktop',1,2]]
+settingsPages.set('prefs-general', ()=>prefs('prefs-general',`${Ft('At start',cb('Open an empty archive window',1)+cb('Quit when the last window closes')+cb('Show icon in the menu bar',1))}${Ft('Opening archives',cb('Save changes automatically').replace('<input','<input data-name="always-use-direct-mode"')+cb('Extract at once when opened from Finder',0,'Hold ⌃⌘ to do the opposite for one archive.'))}${F('Mac-only files when adding',sel('Ask me|Keep them|Leave them out'))}${F('File edited in another app',sel('Ask me|Ignore changes|Mark archive as changed|Always save changes to the archive'))}${F('If a file exists',sel(CF))}${F('If a folder exists',sel(CD))}${Ft('Updates',cb('Check automatically',1)+cb('Include early versions'))}${F('Warnings',btn('Show all warnings again'))}`))
+settingsPages.set('prefs-save-presets', ()=>{const p=PS[S.ps];return prefs('prefs-save-presets',`<div class="two">${plist(PS,'ps')}<div style="--lw:170px">${F('',cb('Use as default',p[3]))}${F('Name',tf(p[0]))}${F('Save to',sel('Next to originals|Ask each time|Desktop|Choose folder…'))}${F('Format',sel(FMT,p[1]))}${F('Encryption',sel(ENC,p[2])+btn('Set…',{go:'new-password'}))}${F('',cb('Remove Mac-only files',1))}<details open><summary style="padding:7px 0;cursor:pointer">More options</summary>${F('File name',tf('','Leave empty for the original name, or use [name] [date]'))}${F('Compression',sel(COMP,2))}${F('Split into parts of',tf(S.ps==2?'500':'','No split','s')+sel('KB|MB|GB',1,'Unit'))}${F('Extra parameters',tf('','For the archive tool'))}${F('Archive comment',tf('','Comment')+btn('Edit…'))}${F('Run when done',sel(RUN).replace('<select','<select data-name="completion-action"')+tf('','Script path or Shortcut name').replace('<input','<input data-name="completion-argument"'))}${F('Filter',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Move originals to',sel(MV))}${cb('Date the archive like its newest file')}${cb('Close the window when done')}${cb('Make one archive per item in the queue',S.ps==3)}${cb('Leave out the root folder if there is only one')}</details></div></div>`,820)})
+settingsPages.set('prefs-extract-presets', ()=>{const p=PE[S.pe];return prefs('prefs-extract-presets',`<div class="two">${plist(PE,'pe')}<div style="--lw:170px">${F('',cb('Use as default',p[3]))}${F('Name',tf(p[0]))}${F('Extract to',sel('Next to archive|Desktop|Applications|Ask each time|Choose folder…',p[1]))}${F('Make an extra folder',sel('Never|If there is more than one item|Always',p[2]==2?0:p[2]))}${F('Leave out',sel(FIL,1))}${F('Rename items',sel(REN))}${F('Windows ZIP text',sel('Detect automatically|Western (DOS)|Western (Windows)|Western (Mac OS Roman)|Japanese|Cyrillic'))}${F('',cb('Skip empty folders')+cb('Extract flat',S.pe==3))}<div class="box">${H('If something is already there')}${F('Files',sel(CF))}${F('Folders',sel(CD))}</div><div class="box">${H('After extracting')}${F('Move archive to',sel(MV,S.pe==1?1:0))}${F('Run when done',sel(RUN).replace('<select','<select data-name="completion-action"')+tf('','Script path or Shortcut name').replace('<input','<input data-name="completion-argument"'))}${F('',cb('Show files in Finder',1)+cb('Open files',S.pe==2)+cb('Close the archive window',1))}</div></div></div>`,820)})
 settingsPages.set('prefs-filtering', ()=>prefs('prefs-filtering',`<div class="lst">${tbl(['Filter','What it does'],[['Mac clutter','Leaves out ._ files, __MACOSX and .DS_Store'],['Version control folders','Leaves out .git, .svn and CVS'],['Build output','Leaves out build, dist and node_modules'],['Files over 1 GB','Leaves out large files'],['Only pictures','Keeps JPEG, PNG, HEIC and TIFF']])}</div>${pm(btn('Edit…',{go:'filter-editor'})+'<span class="sp"></span>'+btn('Restore defaults'))}`))
 const AT='Name|Path|Kind|Size|Date modified'
 function rules(t,set,m=0){return `<div class="row">${t?'':sel('Leave out|Keep only',0,'Direction')}<span>${t||'items where'}</span></div><div class="row" style="margin:8px 0">${sel('Any|All|None',m,'Match')}<span>of these are true</span><span class="sp"></span>${btn('+')}${btn('+ Group')}</div>${(set||[[AT,1,'is like','.git'],[AT,0,'ends with','.log'],[AT,3,'is greater than','1'],[AT,4,'is before','1 Jan 2020']]).map(([a,i,o,v],n)=>`<div class="row" style="padding:5px 0 5px 22px;border-top:1px solid var(--line)">${sel(a,i,'Attribute')}${sel(i==3?'is greater than|is less than|is|is not|is at most|is at least':i==4?'is before|is after|within last (days to years)':[o,...'is|is not|contains|begins with|ends with|is like|matches regex'.split('|').filter(x=>x!=o)].join('|'),0,'Test')}<input style="width:90px" value="${v}" aria-label="Value ${n+1}">${i==3?sel('GB|MB|KB|bytes',set?1:0,'Unit'):''}<span class="sp"></span>${btn('−')}${btn('+')}</div>`).join('')}`}
@@ -264,10 +276,10 @@ settingsPages.set('prefs-archive-types', ()=>prefs('prefs-archive-types',`<div c
 settingsPages.set('prefs-files', ()=>prefs('prefs-files',`<div class="lst">${tbl(['Extensions','Double-click','App or folder','Preview'],[['jpg|jpeg|png|heic',0,'Preview',2],['txt|md|log',0,'TextEdit',1],['pdf',0,'Preview',3],['html|webarchive',0,'Default browser',5],['app',1,'Applications',4],['Known types',0,'Default app',0],['Unknown types',2,'',0]].map(([a,i,b,p])=>[`<code>${a}</code>`,sel('Open|Extract|Ignore',i,'Action for '+a),tf(b,'Default'),sel('Default|Text|Image|PDF|Quick Look|Web page',p,'Preview for '+a)]))}</div>${pm()}<div class="box" style="--lw:130px">${H('Text preview for selected type')}${F('Font',sel('Menlo, 12 pt|System, 13 pt|Other…'))}${F('',cb('Wrap long lines',1))}</div>${cb('Open packages like folders')}`,820))
 settingsPages.set('prefs-passwords', ()=>prefs('prefs-passwords',`<div class="row">${btn('Change master password…')}${ib('unlock','Lock vault')}<b class="ok">Vault open</b></div><div class="two" style="margin-top:14px;grid-template-columns:240px minmax(0,1fr)"><div><div class="lst">${['••••••••••••','•••••••••','••••••••••••••••','••••••••'].map((a,i)=>`<button type="button" class="${i?'':'on'}">${a}</button>`).join('')}</div>${pm(sel('Actions|Edit as text…|Remove all passwords|Reset vault…',0,'Password actions'))}</div><div>${H('Lock the vault')}<div class="row">${cb('After',1)}<input class="s" style="width:60px" value="10" aria-label="Minutes">minutes idle</div>${cb('When BitSquash quits',1)}${cb('When another app is in front')}${cb('When the Mac sleeps or restarts',1)}${H('Saved passwords')}<label>Use${' '+sel('Try them automatically|Only offer them in the password box|Never keep passwords')}</label>${cb('Save every password I type')}</div></div><div class="box" style="--lw:130px">${H('Password suggestions')}${F('Style',sel('Words I can remember|Random letters and digits'))}${F('Words in each','<input class="s" type="number" value="4" min="2" max="10" aria-label="Words in each">')}${F('Word list',sel('Built in|Choose file…'))}</div>`))
 settingsPages.set('prefs-places', ()=>prefs('prefs-places',`<div class="lst">${tbl(['Folder','Sidebar','Move menu','Extract menu','Finder'],[['Desktop',1,1,1,1],['Documents',0,0,1,0],['Downloads',1,0,1,1],['Archive shelf',1,1,0,0]].map(a=>[`${fic('Folder')} ${a[0]}`,...a.slice(1).map((v,i)=>`<input type="checkbox" aria-label="${a[0]} in ${['sidebar','Move menu','Extract menu','Finder'][i]}"${v?' checked':''}>`)]))}</div>${pm('<span class="sp"></span>'+btn('Restore defaults'))}${cb('Offer the Trash in the Move menu',1)}`))
-const eseg=x=>seg(x).replace('#prefs-extract-presets','#prefs-quick-look').replace('#prefs-save-presets','#prefs-finder').replace('>Extract<','>Quick Look<').replace('>Save<','>Finder<')
-settingsPages.set('prefs-quick-look', ()=>prefs('prefs-quick-look',eseg(0)+`${Ft('Columns',['Date modified','Size','Packed size','Ratio','Kind','Attributes'].map((a,i)=>cb(a,i<2)).join(''))}${Ft('Listing',cb('Open packages like folders')+cb('Show hidden files')+`<div class="row">${cb('Skip TAR files over',1)}<input class="s" type="number" min="1" max="20480" style="width:70px" value="500" aria-label="Size in MB" data-preference-key="prefs-quick-look/size-in-mb">MB</div>`)}`))
-settingsPages.set('prefs-finder', ()=>prefs('prefs-finder',eseg(1)+`${Ft('Show',cb('Button in Finder windows',1)+cb('Menu when I right-click',1)+cb('Icon beside the menu',1)+cb('Show progress on files',1))}${Ft('Menu',cb('Only the default action')+cb('Extra actions: open, test, collect, checksums',1)+cb('Always list both kinds of preset'))}${Ft('Folders',cb('Only work in these folders')+`<div class="lst" style="max-width:300px"><button type="button">${fic('Folder')}Projects</button></div>`+pm())}`))
-settingsPages.set('prefs-advanced', ()=>prefs('prefs-advanced',`${H('Speed')}${F('Jobs at once',sel('Automatic|1|2|3|4|6|8|16'))}${F('Threads per job','<input class="s" type="number" min="1" max="64" placeholder="Auto" aria-label="Threads per job">')}${F('',cb('Run at low priority'))}${H('Logs and files')}${F('Log detail',sel('Normal|Do not write logs|Errors only|Warnings|Everything'))}${F('Delete old logs',sel('Never|After 1 day|After 1 week|After 1 month|After 6 months|After 1 year',3))}${F('Temporary folder',tf('Default')+btn('Choose…'))}${F('Old ZIP text',sel('Western (DOS)|Western (Windows)|Western (Mac OS Roman)'))}${F('Detect encoding from','<input type="range" value="70" aria-label="Confidence"> 70% sure')}${F('Time estimates',btn('Reset'))}${H('Behavior')}${Ft('Window',cb('One click runs Save, Extract and View; hold for menu')+cb('Show notifications',1)+cb('Open the queue when a job starts')+cb('Say Today and Yesterday',1)+cb('Show sizes in KiB, MiB and GiB')+cb('List all Shortcuts in script menus'))}${Ft('Saving',cb('Show hidden files in dialogs')+cb('Drop numbers at the end of names',0,'photo 1.jpg becomes photo.zip')+cb('Drop the extension',1,'photo.jpg becomes photo.zip')+cb('Save button always uses the default preset')+cb('Start the save dialog with the default preset',1))}${Ft('Security',cb('Show real password length in presets')+cb('Do not quarantine extracted apps',0,'Less safe: macOS will not check them on first launch.'))}`))
+const rightClickMenu=()=>F('Right-click menu',sel('No Menus|Basic Menus|Advanced Menus',2,'Right-click menu'))+F('','<small>Basic Menus open, compress and extract. Advanced Menus add presets, tests and checksums.</small>')
+settingsPages.set('prefs-finder', ()=>prefs('prefs-finder',`<div data-page="${window.bitSquashWindows?'prefs-explorer':'prefs-finder'}">${rightClickMenu()}</div>`+(window.bitSquashWindows?'':`<div data-page="prefs-quick-look">${Ft('Quick Look columns',['Date modified','Size','Packed size','Ratio','Kind','Attributes'].map((a,i)=>cb(a,i<2)).join(''))}${Ft('Quick Look list',cb('Show hidden files'))}</div>`)))
+const native=(l,action)=>btn(l).replace('<button',`<button data-native="${action}"`)
+settingsPages.set('prefs-advanced', ()=>prefs('prefs-advanced',`${H('Speed')}${F('Jobs at once',sel('Automatic|1|2|3|4|6|8|16'))}${F('Threads per job','<input class="s" type="number" min="1" max="64" placeholder="Auto" aria-label="Threads per job">')}${F('',cb('Run at low priority'))}${H('Logs and files')}${F('Log detail',sel('Normal|Do not write logs|Errors only|Warnings|Everything'))}${F('Delete old logs',sel('Never|After 1 day|After 1 week|After 1 month|After 6 months|After 1 year',3))}${F('Temporary folder',tf('Default')+btn('Choose…'))}${F('Old ZIP text',sel('Western (DOS)|Western (Windows)|Western (Mac OS Roman)'))}${F('Detect encoding from','<input type="range" value="70" aria-label="Confidence"> 70% sure')}${F('Time estimates',btn('Reset'))}${H('Behavior')}${Ft('Window',cb('Show notifications',1)+cb('Open the queue when a job starts')+cb('Say Today and Yesterday',1)+cb('Show sizes in KiB, MiB and GiB')+cb('List all Shortcuts in script menus'))}${Ft('Saving',cb('Show hidden files in dialogs')+cb('Drop numbers at the end of names',0,'photo 1.jpg becomes photo.zip')+cb('Drop the extension',1,'photo.jpg becomes photo.zip')+cb('Save button always uses the default preset')+cb('Start the save dialog with the default preset',1))}${Ft('Security',cb('Show real password length in presets')+cb('Do not quarantine extracted apps',0,'Less safe: macOS will not check them on first launch.'))}${window.bitSquashWindows?'':`<div data-page="prefs-quick-look">${Ft('Quick Look',cb('Open packages like folders')+`<div class="row">${cb('Skip TAR files over',1)}<input class="s" type="number" min="1" max="20480" style="width:70px" value="500" aria-label="Size in MB" data-preference-key="prefs-quick-look/size-in-mb">MB</div>`)}</div>`}${H('Support')}<div data-page="prefs-general">${F('Update feed',tf('','HTTPS release feed'))}</div>${F('Files',native('Show Support Folder','support-folder')+native('Show Settings File','settings-file'))}${window.bitSquashWindows?'':F('Command-line tool',native('Install…','install-cli')+native('Remove…','remove-cli'))}`))
 
 const $ = selector => document.querySelector(selector);
 const archiveViews = {'main-window': 'outline', 'flat-list': 'flat', 'column-view': 'columns', 'icon-view': 'icons'};
@@ -302,11 +314,10 @@ const A = {
     sel: path => { S.sel = path; },
     tog: path => { if (S.open.has(path)) S.open.delete(path); else S.open.add(path); },
     sort: key => { if (S.sort === key) S.dir *= -1; else { S.sort = key; S.dir = 1; } },
-    side: () => { S.side = !S.side; },
-    insp: () => { S.insp = !S.insp; },
     menu: name => { S.menu = S.menu === name ? '' : name; },
     view: name => {
         const id = Object.keys(archiveViews).find(key => archiveViews[key] === name);
+        S.menu = '';
         if (id && cur.id !== id) location.hash = id;
     }
 };
@@ -326,7 +337,10 @@ $('#m').addEventListener('input', event => {
     if (event.target.id === 'q') { S.q = event.target.value; $('#list').innerHTML = listing(); }
 });
 addEventListener('keydown', event => {
-    if (!window.bitSquashPreferencesDialog && event.key === 'Escape' && S.menu) { S.menu = ''; draw(); }
+    if (!window.bitSquashPreferencesDialog && event.key === 'Escape') {
+        document.querySelector('#context-menu')?.remove();
+        if (S.menu) { S.menu = ''; draw(); }
+    }
 });
 addEventListener('hashchange', go);
 // Tells the app which control is under the pointer. The app shows its description in the status bar.
@@ -359,21 +373,9 @@ window.installBitSquashView = () => {
     let archive = {};
     let preferencesLoaded = false;
     const command = (label, id) => [label, '', '', 'command:' + id];
-    MS.save = [command('Save…', 'save'), command('Save As…', 'save-as'),
-        '-', '#Save with preset', command('ZIP for anyone…', 'new-zip'),
-        command('Encrypted ZIP…', 'new-encrypted-zip'), command('Edit save preset…', 'save-presets')];
-    MS.extract = ['#Extract to', command('Next to archive', 'extract-next'),
-        command('Desktop', 'extract-desktop'), command('Downloads', 'extract-downloads'),
-        command('Other folder…', 'extract'), '-', '#Extract with preset',
-        command('Unpack and tidy…', 'extract-preset'),
-        command('Edit extract preset…', 'extract-presets')];
-    MS.move = ['#Move archive to', command('Desktop', 'move-desktop'),
-        command('Choose folder…', 'move-folder'), command('Trash…', 'trash'),
-        '-', command('Rename archive…', 'rename-archive')];
-    MS.view = [command('Open in default app', 'open-item'), command('Quick Look', 'preview-item'),
-        command('Slideshow', 'slideshow'), command('Hashes…', 'hashes')];
-    MS.del = [command('Selected items…', 'delete'), command('Mac-only files…', 'delete-mac'),
-        command('Empty folders…', 'delete-empty'), command('With filter…', 'delete-filter')];
+    MS.extract = [command('Next to archive', 'extract-next'),
+        command('Desktop', 'extract-desktop'), command('Downloads', 'extract-downloads'), '-',
+        command('With default preset…', 'extract-preset'), command('Edit presets…', 'extract-presets')];
 
     S.thumbnails = new Map();
     const requestedThumbnails = new Set();
@@ -501,7 +503,7 @@ window.installBitSquashView = () => {
         selectionIndex = index;
         updateSelection(selectionHistory[index]);
     };
-    const hiddenColumns = new Set();
+    const hiddenColumns = new Set([3, 4]);
     const updateColumns = () => {
         for (const row of document.querySelectorAll('#list tr')) {
             if (row.hasAttribute('data-spacer')) {
@@ -535,27 +537,44 @@ window.installBitSquashView = () => {
             updateList();
         });
     }, true);
+    const closeContextMenu = () => document.querySelector('#context-menu')?.remove();
+    const openContextMenu = (event, items) => {
+        closeContextMenu();
+        const panel = document.createElement('div');
+        panel.id = 'context-menu';
+        panel.style.cssText = 'position:fixed;z-index:10;min-width:180px';
+        panel.innerHTML = menu(items);
+        document.querySelector('#m').append(panel);
+        // Keep the whole menu inside the window. Zooming scales the position too.
+        const zoom = Number(document.body.style.zoom) || 1;
+        const place = (at, size, room) => Math.max(4, Math.min(at, room - size - 4)) / zoom + 'px';
+        const box = panel.getBoundingClientRect();
+        panel.style.left = place(event.clientX, box.width, innerWidth);
+        panel.style.top = place(event.clientY, box.height, innerHeight);
+    };
     A.column = value => {
         const index = Number(value);
         if (hiddenColumns.has(index)) hiddenColumns.delete(index);
         else hiddenColumns.add(index);
-        document.querySelector('#columns-menu')?.remove();
+        closeContextMenu();
+        action('columns', [...hiddenColumns].join(','));
+    };
+    A['recent-remove'] = index => {
+        closeContextMenu();
+        action('recent-remove', archive.recent[Number(index)]);
     };
     window.bitSquashViewCommand = command => {
         const [name, value] = command.split('=');
         if (name === 'binary-sizes') { S.binarySizes = value === 'true'; draw(); }
         else if (name === 'packages') { S.packages = value === 'true'; draw(); }
-        else if (name === 'quick-clicks') S.quickClicks = value === 'true';
         else if (name === 'zoom-in' || name === 'zoom-out') {
             if (S.view === 'icons') { S.iconSize = Math.max(28, Math.min(144, (S.iconSize||54) + (name === 'zoom-in' ? 12 : -12))); draw(); }
             else document.body.style.zoom = String(Math.max(0.6, Math.min(2, (Number(document.body.style.zoom)||1) + (name === 'zoom-in' ? 0.1 : -0.1))));
         }
         else if (name === 'collect') { S.collect = value === 'true'; draw(); }
         else if (name === 'saved') { archive.modified = false; draw(); }
-        else if (name === 'sidebar') { A.side(); draw(); }
-        else if (name === 'inspector') { A.insp(); draw(); }
-        else if (name === 'hidden' || name === 'flat-folders' || name === 'path-bar') {
-            const key = {'hidden':'hid', 'flat-folders':'flatFolders', 'path-bar':'pathBar'}[name];
+        else if (['sidebar', 'inspector', 'hidden', 'flat-folders', 'path-bar'].includes(name)) {
+            const key = {'sidebar':'side', 'inspector':'insp', 'hidden':'hid', 'flat-folders':'flatFolders', 'path-bar':'pathBar'}[name];
             const next = value === undefined ? !(S[key] ?? (name === 'path-bar')) : value === 'true';
             S[key] = next;
             draw();
@@ -571,39 +590,61 @@ window.installBitSquashView = () => {
     };
     const archiveWindow = () => {
         const empty = !archive.title;
+        MS.view = views.map(([, view, label]) => [(S.view === view ? '✓ ' : '') + label, '', '', 'view:' + view]);
+        const recent = archive.recent || [];
         return main({
-            t: esc(archive.title || 'Untitled'),
-            direct: !!archive.direct,
-            collect: !!S.collect,
-            st: S.picked.size > 1 ? S.picked.size + ' items selected' : S.collect ? "Collecting" : empty ? "Not saved yet" : archive.direct ? "Direct Mode" : archive.modified ? "Edited" : "",
-            over: empty ? {
-                Where: 'Not saved', Format: '—', Items: 'None yet',
-                Size: '0 B', Packed: '0 B', Ratio: '—', Encrypted: '—', Created: '—'
-            } : archive.details || {},
-            recent: archive.recent || [],
+            t: esc(archive.title || ''),
+            empty,
+            modified: !!archive.modified,
+            st: S.picked.size > 1 ? S.picked.size + ' items selected' : S.collect ? 'Adding copied files' : archive.direct ? 'Saves automatically' : archive.modified ? 'Edited' : '',
+            over: archive.details || {},
+            recent,
             favorites: archive.favorites || [],
-            body: empty ? `<div style="display:grid;place-content:center;justify-items:center;height:100%;gap:12px;text-align:center;padding:20px">
-                ${ic('add',54)}<h3 style="font-size:24px">Drop files here</h3>
-                <div class="row">${btn('Add files…',{act:'command:add-files'})}
-                ${btn(S.collect ? 'Stop collecting' : 'Collect from Finder',{act:'command:collect-mode'})}
-                ${btn('Open archive…',{act:'command:open'})}</div></div>` : undefined
+            body: empty ? `<div class="start"><h3>Open or create an archive</h3>
+                <div class="cards">
+                <button type="button" data-act="command:open">${ic('folder', 38)}<b>Open an archive</b><small>See what is inside and take files out</small></button>
+                <button type="button" data-act="command:new">${ic('cube', 38)}<b>Create an archive</b><small>Pack files and folders into one file</small></button></div>
+                <p>You can also drop files anywhere in this window.</p>
+                ${S.collect ? btn('Stop adding copied files', {act: 'command:collect-mode'}) : ''}
+                ${recent.length && !S.side ? `<div class="recent"><h4>Recent archives</h4>${recent.map((path, index) =>
+                    `<button type="button" data-recent="${index}" title="${esc(path)}">${fic('archive')}<span>${esc(nm(path))}</span><small>${esc(up(path))}</small></button>`).join('')}</div>` : ''}
+                </div>` : undefined
         });
     };
     archiveRenderer = archiveWindow;
 
     const stage = document.querySelector('#m');
     stage.addEventListener('contextmenu', event => {
-        if (!event.target.closest('#list th')) return;
+        if (event.target.closest('input, textarea')) return;
         event.preventDefault();
-        document.querySelector('#columns-menu')?.remove();
-        const panel = document.createElement('div');
-        panel.id = 'columns-menu';
-        panel.style.cssText = 'position:fixed;z-index:10;left:' +
-            Math.min(event.clientX, innerWidth - 190) + 'px;top:' + event.clientY + 'px';
-        panel.innerHTML = menu(['#List columns', ...['Modified','Size','Packed','Ratio','Kind'].map(
-            (label,index) => [(hiddenColumns.has(index+1) ? '' : '✓ ') + label,'','','column:'+(index+1)]
-        )]);
-        stage.append(panel);
+        closeContextMenu();
+        const recent = event.target.closest('[data-recent]');
+        if (recent) {
+            openContextMenu(event, [['Remove from Recent Archives', '', '', 'recent-remove:' + recent.dataset.recent],
+                command('Clear Recent Archives', 'recent-clear')]);
+            return;
+        }
+        if (event.target.closest('#list th')) {
+            openContextMenu(event, ['#List columns', ...['Modified','Size','Packed','Ratio','Kind'].map(
+                (label,index) => [(hiddenColumns.has(index+1) ? '' : '✓ ') + label,'','','column:'+(index+1)])]);
+            return;
+        }
+        const item = event.target.closest('#list [data-act^="sel:"]');
+        if (!item) return;
+        const path = item.dataset.act.slice(4);
+        if (!isSelected(path)) {
+            S.allSelected = false;
+            S.picked = new Set([path]);
+            anchor = path;
+            // Icon and column views open the folder in S.sel, so a right-click must not go there.
+            if ((S.view !== 'icons' && S.view !== 'columns') || archiveRow(path)?.k !== 'Folder') S.sel = path;
+            draw(item.dataset.k);
+            action('select-many', JSON.stringify([path]));
+        }
+        openContextMenu(event, [command('Preview', 'preview-item'), command('Open in default app', 'open-item'),
+            command('Extract…', 'extract'), '-',
+            ...(archive.editable ? [command('Rename…', 'rename-entry'), command('Delete…', 'delete'), '-'] : []),
+            command('Copy path', 'copy')]);
     });
     stage.addEventListener('input', event => {
         if (event.target.id === 'q') {
@@ -615,11 +656,6 @@ window.installBitSquashView = () => {
         // Shift-click would otherwise select the text between the rows.
         if (event.shiftKey && event.target.closest('#list')) event.preventDefault();
     });
-    const labelCommands = {
-        'Open Archive': 'open', 'New Archive': 'new', 'Test': 'test',
-        'Add files': 'add-files', 'New folder': 'new-folder', 'Direct Mode': 'direct',
-        'Collect Mode': 'collect-mode', 'Share': 'share',
-    };
     window.bitSquashHelpKey = control => {
         const {act = '', recent, favoriteFolder, favoriteFile} = control.dataset;
         if (recent !== undefined) return 'recent:' + archive.recent[Number(recent)];
@@ -631,34 +667,10 @@ window.installBitSquashView = () => {
         if (control.id === 'q') return 'search';
         if (act.startsWith('command:')) return act.slice(8);
         // File names do not matter for the description.
-        if (/^(sel|tog|sort|column):/.test(act)) return act.split(':')[0];
-        return {'menu:save': 'save', 'menu:extract': 'extract-to', 'menu:move': 'move', 'menu:view': 'view-menu', 'menu:del': 'delete-menu',
-            side: 'sidebar', insp: 'inspector'}[act] || act || labelCommands[control.getAttribute('aria-label')] || '';
+        if (/^(sel|tog|sort|column|recent-remove):/.test(act)) return act.split(':')[0];
+        return {'menu:extract': 'extract-menu', 'menu:view': 'view-menu'}[act] || act;
     };
     reportHelp(window.bitSquashHelpKey);
-    // With quick clicks on, a click runs the usual action and holding the button opens its menu.
-    const quickActions = {save: 'save', extract: 'extract', view: 'preview-item'};
-    const quickButton = event => S.quickClicks && !S.menu && event.target.closest('[data-act^="menu:"]');
-    let holdTimer = 0, held = false;
-    stage.addEventListener('pointerdown', event => {
-        const button = quickButton(event);
-        const menu = button?.dataset.act.slice(5);
-        held = false;
-        clearTimeout(holdTimer);
-        if (!quickActions[menu]) return;
-        holdTimer = setTimeout(() => { held = true; S.menu = menu; draw(); }, 400);
-    });
-    addEventListener('pointerup', () => clearTimeout(holdTimer));
-    stage.addEventListener('click', event => {
-        const menu = event.target.closest('[data-act^="menu:"]')?.dataset.act.slice(5);
-        if (held) {
-            held = false;
-            event.stopImmediatePropagation();
-        } else if (quickButton(event) && quickActions[menu]) {
-            event.stopImmediatePropagation();
-            action(quickActions[menu]);
-        }
-    }, true);
     stage.addEventListener('dblclick', event => {
         if (event.metaKey || event.shiftKey) return;
         const item = event.target.closest('[data-act^="sel:"]');
@@ -685,7 +697,7 @@ window.installBitSquashView = () => {
         action('rename-entry', S.sel);
     }, true);
     stage.addEventListener('click', event => {
-        if (!event.target.closest('#columns-menu')) document.querySelector('#columns-menu')?.remove();
+        if (!event.target.closest('#context-menu')) closeContextMenu();
         const row = (event.metaKey || event.shiftKey) && !event.target.closest('.tw') && event.target.closest('#list [data-act^="sel:"]');
         if (row) {
             event.preventDefault();
@@ -713,14 +725,19 @@ window.installBitSquashView = () => {
             action('recent', archive.recent[Number(button.dataset.recent)]);
             return;
         }
-        const click = labelCommands[button.getAttribute('aria-label')] || (button.dataset.act?.startsWith('command:') ? button.dataset.act.slice(8) : '');
+        const click = button.dataset.act?.startsWith('command:') ? button.dataset.act.slice(8) : '';
         if (!click) return;
         event.preventDefault();
         event.stopImmediatePropagation();
+        closeContextMenu();
         if (S.menu) { S.menu = ''; draw(); }
         action(click);
     }, true);
 
+    window.bitSquashRecent = paths => {
+        archive.recent = paths;
+        draw();
+    };
     window.bitSquashFavorites = folders => {
         archive.favorites = folders;
         S.favoriteIndex = -1;
@@ -738,7 +755,10 @@ window.installBitSquashView = () => {
             S.pathBar = data.viewPreferences.pathBar;
             S.binarySizes = data.viewPreferences.binarySizes;
             S.packages = data.viewPreferences.packages;
-            S.quickClicks = data.viewPreferences.quickClicks;
+            S.side = data.viewPreferences.sidebar;
+            S.insp = data.viewPreferences.inspector;
+            hiddenColumns.clear();
+            for (const index of data.viewPreferences.hiddenColumns.split(',').filter(Boolean)) hiddenColumns.add(Number(index));
             preferencesLoaded = true;
         }
         const rows = new Map();
@@ -778,10 +798,6 @@ window.installBitSquashView = () => {
         restoreTableOffset();
         updateList();
         renderPreview();
-        const commands = document.createElement('span');
-        commands.className = 'g';
-        commands.innerHTML = ib('folder', 'Open Archive') + ib('add', 'New Archive');
-        toolbar.prepend(commands);
     };
 };
 
@@ -820,7 +836,7 @@ window.installBitSquashPreferences = () => {
                         preset.id = row.id;
                         preset.template = row.template ?? Number(row.id.slice(8));
                         preset[0] = stored[screen + '/' + row.id + '/name'] || preset[0];
-                        preset[4] = row.id === (stored[defaultKey(screen)] || 'builtin-0');
+                        preset[3] = row.id === (stored[defaultKey(screen)] || 'builtin-0');
                         return preset;
                     });
                 group.rows.splice(0, group.rows.length, ...rows);
@@ -865,7 +881,6 @@ window.installBitSquashPreferences = () => {
             'prefs-files': ['+', '−'],
             'prefs-passwords': ['word-list', '+', '−'],
             'prefs-places': ['+', '−'],
-            'prefs-finder': ['button-in-finder-windows'],
             'prefs-advanced': ['detect-encoding-from', 'Reset', 'list-all-shortcuts-in-script-menus', 'show-hidden-files-in-dialogs',
                 'save-button-always-uses-the-default-preset', 'show-real-password-length-in-presets'],
         };
@@ -875,17 +890,7 @@ window.installBitSquashPreferences = () => {
             'prefs-files': ['Edit Double-click Rules…', 'file-rules'],
             'prefs-places': ['Edit Favorite Folders…', 'favorites'],
         };
-        const folderKey = 'prefs-finder/folders';
-        const finderFolders = () => [stored[folderKey] || []].flat();
         const prepare = stage => {
-            if (window.bitSquashWindows && ['prefs-quick-look', 'prefs-finder'].includes(cur.id)) {
-                const toggle = (key, title) => '<label class="ck"><input type="checkbox" checked data-preference-key="prefs-explorer/' +
-                    key + '"><span>' + title + '</span></label>';
-                stage.querySelector('.pb').innerHTML = Ft('File Explorer',
-                    toggle('show-presets', 'Show archive presets') +
-                    toggle('show-extra-actions', 'Show test and checksum commands')) +
-                    Ft('Archive previews', '<span>Choose archive previews when you run the BitSquash installer.</span>');
-            }
             const absent = new Set(unavailable[cur.id] || []);
             for (const field of stage.querySelectorAll('input, select, textarea')) {
                 if (!absent.has(identify(field))) continue;
@@ -922,18 +927,6 @@ window.installBitSquashPreferences = () => {
             }
             if (cur.id === 'prefs-files') {
                 for (const option of stage.querySelectorAll('option')) if (option.text === 'Other…') option.remove();
-            }
-            if (cur.id === 'prefs-finder') {
-                const folders = finderFolders();
-                S.finderFolder = Math.min(S.finderFolder || 0, Math.max(0, folders.length - 1));
-                stage.querySelector('.lst')?.replaceChildren(...folders.map((folder, index) => {
-                    const row = document.createElement('button');
-                    row.type = 'button';
-                    row.textContent = folder;
-                    row.dataset.finderFolder = index;
-                    row.className = index === S.finderFolder ? 'on' : '';
-                    return row;
-                }));
             }
         };
         const bind = () => {
@@ -972,10 +965,11 @@ window.installBitSquashPreferences = () => {
                 const count = repeated.get(label) || 0;
                 repeated.set(label, count + 1);
                 const rule = field.closest('[data-rule]')?.dataset.rule;
-                const key = field.dataset.preferenceKey || pageKey + (rule ? rule + '/' : '') + label + (count && !rule ? '-' + count : '');
+                const owner = field.closest('[data-page]')?.dataset.page;
+                const key = field.dataset.preferenceKey || (owner ? owner + '/' : pageKey) + (rule ? rule + '/' : '') + label + (count && !rule ? '-' + count : '');
                 field.dataset.preferenceKey = key;
                 applyValue(field, stored[field.dataset.preferenceKey]);
-                if (label === 'use-as-default' && preset) field.checked = preset[4];
+                if (label === 'use-as-default' && preset) field.checked = preset[3];
                 if (field.type === 'number' || field.type === 'range') {
                     field.addEventListener('input', () => {
                         if (field.validity.valid) write(key, getValue(field));
@@ -986,7 +980,7 @@ window.installBitSquashPreferences = () => {
                     if (preset && label === 'use-as-default') {
                         if (!field.checked) { field.checked = true; return; }
                         write(defaultKey(cur.id), preset.id);
-                        for (const row of groupFor().rows) row[4] = row.id === preset.id;
+                        for (const row of groupFor().rows) row[3] = row.id === preset.id;
                         draw();
                         return;
                     }
@@ -1008,8 +1002,6 @@ window.installBitSquashPreferences = () => {
                 });
             }
             if (preset) {
-                const favorite = stage.querySelector('[aria-label="Show on Drop Bar"]');
-                favorite?.setAttribute('aria-pressed', String(!!(stored[pageKey + 'starred'] ?? preset[3])));
                 const locationField = stage.querySelector('[data-preference-key$="/save-to"],[data-preference-key$="/extract-to"]');
                 if (locationField?.value === 'Choose folder…') {
                     const folder = document.createElement('button');
@@ -1039,7 +1031,7 @@ window.installBitSquashPreferences = () => {
                 id, template: duplicate ? source.template : 0
             });
             row[0] = duplicate ? source[0] + ' copy' : 'New preset';
-            row[4] = false;
+            row[3] = false;
             const prefix = cur.id + '/' + source.id + '/';
             if (duplicate) {
                 for (const [key, value] of Object.entries(stored)) {
@@ -1055,7 +1047,6 @@ window.installBitSquashPreferences = () => {
         window.bitSquashHelpKey = control => {
             const text = control.getAttribute('aria-label') || control.textContent.trim();
             if (control.dataset.native) return control.dataset.native;
-            if (control.dataset.finderFolder !== undefined) return 'settings/folder';
             if (control.dataset.chooseFolder !== undefined) return 'settings/choose-folder';
             if (control.dataset.act?.startsWith('preset:')) return 'settings/preset';
             if (control.tagName === 'A') return 'settings/tab';
@@ -1098,15 +1089,6 @@ window.installBitSquashPreferences = () => {
             const button = event.target.closest('button');
             if (!button) return;
             const text = button.getAttribute('aria-label') || button.textContent.trim();
-            if (button.dataset.finderFolder !== undefined || (cur.id === 'prefs-finder' && ['+', '−'].includes(text))) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                if (text === '+') bridge.addFolder(folderKey);
-                else if (text === '−') write(folderKey, finderFolders().filter((_, index) => index !== S.finderFolder));
-                else S.finderFolder = Number(button.dataset.finderFolder);
-                draw();
-                return;
-            }
             const nativeAction = button.dataset.native || (
                 cur.id === 'prefs-filtering' && ['Edit…', '+', '−'].includes(text) ? 'filters' :
                 cur.id === 'prefs-files' && ['+', '−'].includes(text) ? 'file-rules' :
@@ -1120,7 +1102,7 @@ window.installBitSquashPreferences = () => {
                 return;
             }
             const preset = currentPreset();
-            const handled = (preset && ['+', '−', 'Show on Drop Bar'].includes(text)) ||
+            const handled = (preset && ['+', '−'].includes(text)) ||
                 (cur.id === 'filter-editor' && ['+', '−'].includes(text)) ||
                 (cur.id === 'prefs-archive-types' && ['Claim all', 'Claim none'].includes(text)) ||
                 (text === 'Choose…' && cur.id === 'prefs-advanced') ||
@@ -1158,13 +1140,9 @@ window.installBitSquashPreferences = () => {
                 if (group.rows.length <= 1 || !confirm('Remove this preset?')) return;
                 group.rows.splice(S[group.selected], 1);
                 S[group.selected] = Math.max(0, S[group.selected] - 1);
-                if (preset[4]) write(defaultKey(cur.id), group.rows[S[group.selected]].id);
+                if (preset[3]) write(defaultKey(cur.id), group.rows[S[group.selected]].id);
                 saveRows(group);
                 restore();
-                draw();
-            } else if (preset && text === 'Show on Drop Bar') {
-                const key = cur.id + '/' + preset.id + '/starred';
-                write(key, !(stored[key] ?? preset[3]));
                 draw();
             } else if (text.startsWith('Claim')) {
                 for (const box of stage.querySelectorAll('.lst input[type=checkbox]')) {
@@ -1202,7 +1180,7 @@ window.installBitSquashPreferences = () => {
             const field = Array.from(stage.querySelectorAll('[data-preference-key]'))
                 .find(element => element.dataset.preferenceKey === key);
             if (field) applyValue(field, value);
-            if (key.endsWith('/chosen-folder') || key === folderKey) draw();
+            if (key.endsWith('/chosen-folder')) draw();
         });
         addEventListener('hashchange', () => {
             if (!allowed.has(location.hash.slice(1))) location.hash = 'prefs-general';

@@ -1,6 +1,7 @@
 #include "PresetRules.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
@@ -244,7 +245,7 @@ QStringList extractionRoots(const std::vector<ArchiveEntry>& entries, const Extr
 }
 
 QString suggestedArchiveName(const QString& input) {
-    const QFileInfo file(input);
+    const QFileInfo file(QDir::cleanPath(input)); // A slash at the end would hide the name of a folder
     // A folder has no extension, even when its name contains a dot.
     auto name = !file.isDir() && preference("prefs-advanced", "drop-the-extension", true).toBool()
         ? file.completeBaseName() : file.fileName();
@@ -253,7 +254,8 @@ QString suggestedArchiveName(const QString& input) {
         const auto shorter = QString(name).remove(number);
         if (!shorter.isEmpty() && !shorter.startsWith('.')) name = shorter;
     }
-    return name.isEmpty() ? file.fileName() : name;
+    if (name.isEmpty()) name = file.fileName();
+    return name.isEmpty() ? QStringLiteral("Archive") : name; // A whole disk has no name here
 }
 
 bool opensAsArchive(const QString& path) {
@@ -278,6 +280,32 @@ QString extraFolderName(int mode, const QString& archivePath, const std::vector<
     const QFileInfo archive(archivePath);
     const auto base = archive.completeBaseName();
     return base.isEmpty() || base == "." || base == ".." ? archive.fileName() + ".contents" : base;
+}
+
+void convertMenuSettings() {
+    QSettings settings;
+    if (!settings.value("welcomeShown", false).toBool()) {
+        // New installations start with the short menus.
+        for (const auto* page : {"prefs-finder", "prefs-explorer"}) {
+            const auto key = QStringLiteral("preferences/%1/right-click-menu").arg(page);
+            if (!settings.contains(key)) settings.setValue(key, 1);
+        }
+    }
+    settings.beginGroup("preferences");
+    const auto on = [&](const char* key, bool fallback) { return settings.value(QLatin1String(key), fallback).toBool(); };
+    const auto convert = [&](const QString& page, std::initializer_list<const char*> old, int level) {
+        const auto key = page + QStringLiteral("/right-click-menu");
+        const bool used = std::any_of(old.begin(), old.end(), [&](const char* name) {
+            return settings.contains(page + '/' + QLatin1String(name));
+        });
+        if (used && !settings.contains(key)) settings.setValue(key, level);
+        for (const auto* name : old) settings.remove(page + '/' + QLatin1String(name));
+    };
+    convert("prefs-finder", {"menu-when-i-right-click", "only-the-default-action", "extra-actions-open-test-collect-checksums",
+                             "always-list-both-kinds-of-preset", "only-work-in-these-folders", "folders"},
+            !on("prefs-finder/menu-when-i-right-click", true) ? 0 : on("prefs-finder/only-the-default-action", false) ? 1 : 2);
+    convert("prefs-explorer", {"show-presets", "show-extra-actions"},
+            on("prefs-explorer/show-presets", true) || on("prefs-explorer/show-extra-actions", true) ? 2 : 1);
 }
 
 void publishPresets() {

@@ -32,6 +32,8 @@ const Texts& commandTexts() {
         {"new", QT_TR_NOOP("Create an archive from files and folders you choose.")},
         {"open", QT_TR_NOOP("Open an archive to see and change its contents.")},
         {"open-recent", QT_TR_NOOP("Open one of the last ten archives again.")},
+        {"recent-clear", QT_TR_NOOP("Empty the list of recent archives. The archives stay where they are.")},
+        {"recent-remove", QT_TR_NOOP("Take this archive off the list. The archive stays where it is.")},
         {"batch-extract", QT_TR_NOOP("Choose several archives and extract them one after another in the queue.")},
         {"batch-compress", QT_TR_NOOP("Choose several files and compress each one to its own ZIP in the queue.")},
         {"vault", QT_TR_NOOP("See, edit or remove the archive passwords you saved.")},
@@ -42,7 +44,6 @@ const Texts& commandTexts() {
         {"save", QT_TR_NOOP("Write your changes to the archive file.")},
         {"save-as", QT_TR_NOOP("Save the archive under a new name or in another folder.")},
         {"save-with-preset", QT_TR_NOOP("Create an archive with settings you saved earlier.")},
-        {"named-save-presets", QT_TR_NOOP("Create an archive with one of your save presets.")},
         {"named-extract-presets", QT_TR_NOOP("Extract the open archive with one of your extract presets.")},
         {"new-zip", QT_TR_NOOP("Create a ZIP that opens on any computer.")},
         {"new-encrypted-zip", QT_TR_NOOP("Create a ZIP that needs a password to open.")},
@@ -77,7 +78,6 @@ const Texts& commandTexts() {
         {"paste", QT_TR_NOOP("Move the cut items here, or add the files you copied in Finder.")},
         {"select-all", QT_TR_NOOP("Select every item in the archive.")},
         {"rename-entry", QT_TR_NOOP("Give the selected item a new name.")},
-        {"delete-menu", QT_TR_NOOP("Delete selected items, Mac-only files, empty folders or filter matches.")},
         {"delete", QT_TR_NOOP("Remove the selected items from the archive.")},
         {"delete-filter", QT_TR_NOOP("Remove all items that match a filter. You review them first.")},
         {"filters", QT_TR_NOOP("Edit the filters that choose which files to keep or leave out.")},
@@ -85,7 +85,7 @@ const Texts& commandTexts() {
         {"delete-empty", QT_TR_NOOP("Remove folders that contain nothing.")},
         {"search", QT_TR_NOOP("Find items in the archive by name.")},
         // View
-        {"view-menu", QT_TR_NOOP("Open or preview the selected item, or see image files as a slideshow.")},
+        {"view-menu", QT_TR_NOOP("Choose how the list shows the items in the archive.")},
         {"view:flat", QT_TR_NOOP("Show all files in one list, with their full paths.")},
         {"view:outline", QT_TR_NOOP("Show folders that you can open in place.")},
         {"view:columns", QT_TR_NOOP("Show each folder in its own column.")},
@@ -104,11 +104,13 @@ const Texts& commandTexts() {
         {"slideshow", QT_TR_NOOP("Show the images in the archive one after another.")},
         {"archive-comment", QT_TR_NOOP("Read or change the comment stored in the archive.")},
         {"hashes", QT_TR_NOOP("Calculate a hash of the archive file to check that a copy is identical.")},
+        {"extract-menu", QT_TR_NOOP("Choose a folder or a preset for extracting.")},
+        {"checksum-menu", QT_TR_NOOP("Calculate checksums of the archive or of a file inside it.")},
+        {"clean-up", QT_TR_NOOP("Remove Mac-only files, empty folders or the items that match a filter.")},
         {"checksums", QT_TR_NOOP("Calculate and compare checksums of any files on your Mac.")},
         {"entry-checksum", QT_TR_NOOP("Calculate a checksum of the selected file in the archive.")},
         {"share", QT_TR_NOOP("Send the archive by Mail, Messages, AirDrop or another app.")},
         // Window and help
-        {"drop-bar", QT_TR_NOOP("Open a small window where you can drop files on your starred presets.")},
         {"queue", QT_TR_NOOP("See, pause or cancel running and waiting jobs.")},
         {"transcript", QT_TR_NOOP("Read the log of what BitSquash did.")},
         {"minimize", QT_TR_NOOP("Move this window to the Dock.")},
@@ -124,7 +126,6 @@ const Texts& commandTexts() {
         {"check-updates", QT_TR_NOOP("Look for a newer version of BitSquash.")},
         {"about", QT_TR_NOOP("Show the version of BitSquash.")},
         {"show-window", QT_TR_NOOP("Show or hide the main window.")},
-        {"show-drop-bar", QT_TR_NOOP("Show or hide the Drop Bar.")},
         // Parts of the archive view
         {"navigate:back", QT_TR_NOOP("Go back to the item you selected before.")},
         {"navigate:forward", QT_TR_NOOP("Go forward to the item you selected next.")},
@@ -138,9 +139,7 @@ const Texts& commandTexts() {
         // Settings
         {"settings/tab", QT_TR_NOOP("Show this group of settings.")},
         {"settings/preset", QT_TR_NOOP("Select this preset to see and change its options.")},
-        {"settings/folder", QT_TR_NOOP("Select this folder.")},
         {"settings/choose-folder", QT_TR_NOOP("Choose the folder this preset uses.")},
-        {"settings/Show on Drop Bar", QT_TR_NOOP("Show or hide this preset on the Drop Bar.")},
         {"settings/Preset actions", QT_TR_NOOP("Duplicate, export or import presets, or restore the built-in ones.")},
         {"settings/Password actions", QT_TR_NOOP("Manage your saved passwords or delete the whole vault.")},
         {"settings/Restore defaults", QT_TR_NOOP("Set the options on this page back to their original values.")},
@@ -151,10 +150,7 @@ const Texts& commandTexts() {
         {"settings/prefs-save-presets/−", QT_TR_NOOP("Remove the selected preset.")},
         {"settings/prefs-extract-presets/+", QT_TR_NOOP("Add a new preset.")},
         {"settings/prefs-extract-presets/−", QT_TR_NOOP("Remove the selected preset.")},
-        {"settings/prefs-explorer/show-presets", QT_TR_NOOP("Show saved compression and extraction presets in the Windows 11 context menu.")},
-        {"settings/prefs-explorer/show-extra-actions", QT_TR_NOOP("Show archive testing and checksum commands in the Windows 11 context menu.")},
-        {"settings/prefs-finder/+", QT_TR_NOOP("Add a folder where the Finder menu appears.")},
-        {"settings/prefs-finder/−", QT_TR_NOOP("Remove the selected folder from the list.")},
+        {"settings/Right-click menu", QT_TR_NOOP("Choose how many BitSquash commands appear when you right-click files.")},
     };
     return texts;
 }
@@ -166,8 +162,9 @@ const Texts& buttonTexts() {
         {"Cancel", QT_TR_NOOP("Close without making changes.")},
         {"Close", QT_TR_NOOP("Close this window.")},
         {"Help", QT_TR_NOOP("Read how this window works.")},
-        {"Continue", QT_TR_NOOP("Go on to choose the format and where to save the archive.")},
         {"Done", QT_TR_NOOP("Keep your choices and close.")},
+        {"Create", QT_TR_NOOP("Create the archive with these options.")},
+        {"More options", QT_TR_NOOP("Show or hide the options that you need less often.")},
         {"Save", QT_TR_NOOP("Save your changes.")},
         {"Extract", QT_TR_NOOP("Start extracting with these options.")},
         {"Choose", QT_TR_NOOP("Choose a file or folder on your Mac.")},
@@ -237,12 +234,10 @@ const Texts& buttonTexts() {
         {"Show in Finder", QT_TR_NOOP("Show the selected log file in Finder.")},
         {"Move Log to Trash", QT_TR_NOOP("Move the selected log file to the Trash.")},
         {"Clear Old Logs", QT_TR_NOOP("Delete the logs of earlier sessions.")},
-        // Welcome, Drop Bar and preview
+        // Welcome and preview
         {"Choose Default Archive Types", QT_TR_NOOP("Choose which archive formats open in BitSquash.")},
         {"Enable Finder and Quick Look Extensions", QT_TR_NOOP("Open System Settings, where you can turn the extensions on.")},
         {"Get Started", QT_TR_NOOP("Close this window and start using BitSquash.")},
-        {"New Archive", QT_TR_NOOP("Click, or drop files here, to create an archive.")},
-        {"Test Archives", QT_TR_NOOP("Click, or drop archives here, to check them for damage.")},
         {"Open in Default App", QT_TR_NOOP("Open this item in its usual app.")},
     };
     return texts;

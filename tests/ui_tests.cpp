@@ -24,6 +24,7 @@
 #include "ui/MainWindow.h"
 #include "ui/OperationsQueue.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/Theme.h"
 #include "ui/Slideshow.h"
 
 #include <QApplication>
@@ -55,6 +56,9 @@
 #include <QEnterEvent>
 #include <QStatusBar>
 #include <QMenuBar>
+#include <QStyleHints>
+#include <QUrlQuery>
+#include <QAbstractButton>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
@@ -147,14 +151,18 @@ private slots:
     void routesEmptyWorkspaceActions();
     void finderSelectionPrefillsNewArchive();
     void quitOnLastWindowSettingAppliesImmediately();
+    void colorsFollowTheSystem();
+    void recentArchivesCanBeRemoved();
+    void folderNamesTheArchive();
+    void menusShowTheirState();
+    void newArchiveTakesFilesInOneWindow();
     void settingsPageShowsStoredValues();
     void everySettingHasAnEffect();
     void namingAndEncodingSettings();
     void packagesStayClosed();
-    void clickRunsActionWhenChosen();
     void documentsExtractAtOnceWhenChosen();
     void speedSettingsReachTheJob();
-    void choosesFinderFolders();
+    void convertsMenuSettings();
     void settingsPageMatchesPresetDefaults_data();
     void settingsPageMatchesPresetDefaults();
     void dialogsFollowBuiltInPresets();
@@ -820,11 +828,11 @@ void UiTests::routesEmptyWorkspaceActions() {
     bs::ArchiveScreen screen;
     screen.show();
     QSignalSpy actions(&screen, &bs::ArchiveScreen::archiveAction);
-    QTRY_VERIFY(browserValue(&screen, "document.querySelector('#stage h3')?.textContent === 'Drop files here'").toBool());
+    QTRY_VERIFY(browserValue(&screen, "document.querySelector('#stage h3')?.textContent === 'Open or create an archive'").toBool());
     QVERIFY(browserValue(&screen, "!document.querySelector('#rail, #bitsquash-spec')").toBool());
-    QVERIFY(browserValue(&screen, R"JS(document.querySelector('[data-act="command:add-files"]').click(); true)JS").toBool());
+    QVERIFY(browserValue(&screen, R"JS(document.querySelector('.start [data-act="command:new"]').click(); true)JS").toBool());
     QTRY_COMPARE(actions.size(), 1);
-    QCOMPARE(actions.takeFirst().at(0).toString(), QStringLiteral("add-files"));
+    QCOMPARE(actions.takeFirst().at(0).toString(), QStringLiteral("new"));
 }
 
 QWebEngineView* openSettings(QWidget& parent, const QString& page) {
@@ -837,37 +845,208 @@ QWebEngineView* openSettings(QWidget& parent, const QString& page) {
     return view;
 }
 
+void UiTests::colorsFollowTheSystem() {
+#ifdef Q_OS_MACOS
+    QSKIP("macOS colors its own menus and windows");
+#endif
+    const auto palette = QApplication::palette();
+    bs::followColorScheme(*qApp);
+    bs::ArchiveScreen screen;
+    screen.show();
+    QTRY_VERIFY(browserValue(&screen, "Boolean(document.querySelector('.start'))").toBool());
+    const QString background = "getComputedStyle(document.querySelector('#stage')).backgroundColor";
+    // An open window changes with the system, and its native and web parts stay the same color.
+    for (const auto scheme : {Qt::ColorScheme::Light, Qt::ColorScheme::Dark, Qt::ColorScheme::Light}) {
+        qApp->styleHints()->setColorScheme(scheme);
+        QTRY_COMPARE(qApp->styleHints()->colorScheme(), scheme);
+        const auto window = QApplication::palette().color(QPalette::Window);
+        QCOMPARE(window, QColor(scheme == Qt::ColorScheme::Dark ? "#262629" : "#ffffff"));
+        QTRY_COMPARE(browserValue(&screen, background).toString(),
+                     QStringLiteral("rgb(%1, %2, %3)").arg(window.red()).arg(window.green()).arg(window.blue()));
+        QVERIFY(qApp->styleSheet().contains("QMenu { background: " + window.name()));
+    }
+    qApp->styleHints()->unsetColorScheme();
+    disconnect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, qApp, nullptr);
+    qApp->setStyleSheet({});
+    qApp->setPalette(palette);
+}
+
+void UiTests::recentArchivesCanBeRemoved() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("a.txt"), "a"));
+    const auto path = temp.filePath("kept.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("a.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    QSettings().setValue("recentArchives", QStringList{"/tmp/one.zip", "/tmp/two.zip"});
+    bs::MainWindow window;
+    window.show();
+    auto* screen = window.findChild<bs::ArchiveScreen*>();
+    QVERIFY(screen);
+    QTRY_VERIFY(browserValue(screen, "document.querySelectorAll('[data-recent]').length === 2").toBool());
+    emit screen->archiveAction("recent-remove", "/tmp/one.zip");
+    QCOMPARE(QSettings().value("recentArchives").toStringList(), QStringList{"/tmp/two.zip"});
+    QTRY_COMPARE(browserValue(screen, "[...document.querySelectorAll('[data-recent]')].map(b => b.textContent.trim()).join()").toString(), "two.zip");
+
+    // An open archive that was removed stays off the list, even when it is edited.
+    window.openArchive(path);
+    QTRY_VERIFY(window.windowTitle().startsWith("kept.zip"));
+    QCOMPARE(QSettings().value("recentArchives").toStringList().value(0), path);
+    emit screen->archiveAction("recent-remove", path);
+    QTimer::singleShot(0, qApp, [] {
+        if (auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+            dialog->setTextValue("Folder");
+            dialog->accept();
+        }
+    });
+    findMenuAction(window, "New Folder…")->trigger();
+    QTRY_VERIFY(window.findChild<QTabBar*>()->tabText(0).endsWith(QStringLiteral("•")));
+    QCOMPARE(QSettings().value("recentArchives").toStringList(), QStringList{"/tmp/two.zip"});
+
+    findMenuAction(window, "Clear Recent Archives")->trigger();
+    QTRY_VERIFY(QSettings().value("recentArchives").toStringList().isEmpty());
+    QTRY_VERIFY(browserValue(screen, "!document.querySelector('[data-recent]')").toBool());
+}
+
+void UiTests::folderNamesTheArchive() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("Summer Photos/a.txt"), "a"));
+    const auto folder = temp.filePath("Summer Photos");
+    QCOMPARE(bs::suggestedArchiveName(folder + '/'), "Summer Photos");
+
+    // Finder sends folders as an address that ends with a slash.
+    QUrlQuery query;
+    query.addQueryItem("file", QString::fromLatin1(QUrl::fromLocalFile(folder + '/').toEncoded()));
+    QUrl address("bitsquash://compress");
+    address.setQuery(query);
+    const auto link = bs::parseAppLink(address);
+    QCOMPARE(link.files, QStringList{folder});
+
+    for (const auto& input : {folder, folder + '/'}) {
+        QTimer::singleShot(0, qApp, [] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->accept();
+        });
+        const auto request = bs::chooseSave(nullptr, {input}, true, false, {});
+        QVERIFY(request);
+        QCOMPARE(request->path, temp.filePath("Summer Photos.zip"));
+        QCOMPARE(request->inputs, QStringList{folder});
+    }
+
+    bs::OperationsQueue queue(nullptr, [](const QString&, const QString&) {});
+    queue.add(bs::BatchOperation::Compress, {folder + '/'}, temp.path());
+    QTRY_VERIFY(!queue.hasWork());
+    QVERIFY(QFileInfo::exists(temp.filePath("Summer Photos.zip")));
+}
+
+void UiTests::menusShowTheirState() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("a.txt"), "a"));
+    const auto path = temp.filePath("state.zip");
+    QVERIFY(bs::createArchive(path.toStdString(), {temp.filePath("a.txt").toStdString()}, bs::ArchiveFormat::Zip));
+    bs::MainWindow window;
+    window.show();
+    const auto item = [&window](const char* title) { return findMenuAction(window, QString::fromUtf8(title)); };
+    for (const auto* title : {"Extract…", "Test Archive…", "Save", "Delete…", "Close Archive", "Undo"}) QVERIFY2(!item(title)->isEnabled(), title);
+    QVERIFY(item("New Archive…")->isEnabled() && item("Add Files…")->isEnabled());
+    window.openArchive(path);
+    QTRY_VERIFY(item("Extract…")->isEnabled());
+    QVERIFY(item("Save")->isEnabled() && !item("Undo")->isEnabled());
+
+    QVERIFY(item("Outline")->isChecked());
+    item("Icons")->trigger();
+    QTRY_VERIFY(item("Icons")->isChecked() && !item("Outline")->isChecked());
+    QVERIFY(item("Info and Preview")->isChecked());
+    item("Info and Preview")->trigger();
+    QVERIFY(!item("Info and Preview")->isChecked());
+    QCOMPARE(QSettings().value("inspector").toBool(), false);
+    QSettings().remove("inspector");
+    // Declining the question leaves the item off.
+    QTimer::singleShot(0, qApp, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::No)->click();
+    });
+    item("Save Changes Automatically")->trigger();
+    QVERIFY(!item("Save Changes Automatically")->isChecked());
+    QSet<QKeySequence> used;
+    for (auto* menu : window.menuBar()->findChildren<QMenu*>()) {
+        for (auto* action : menu->actions()) {
+            if (action->shortcut().isEmpty()) continue;
+            QVERIFY2(!used.contains(action->shortcut()), qPrintable(action->text()));
+            used.insert(action->shortcut());
+        }
+    }
+}
+
+void UiTests::newArchiveTakesFilesInOneWindow() {
+    QTemporaryDir temp;
+    QVERIFY(writeText(temp.filePath("notes.txt"), "a"));
+    QVERIFY(writeText(temp.filePath("other.txt"), "b"));
+    QStringList problems;
+    const auto check = [&problems](bool passed, const char* text) { if (!passed) problems << text; };
+    QTimer::singleShot(0, qApp, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* create = findButton(dialog, "Create");
+        auto* list = dialog->findChild<QListWidget*>();
+        QLineEdit* path = nullptr;
+        QLineEdit* password = nullptr;
+        for (auto* field : dialog->findChildren<QLineEdit*>()) {
+            if (field->text().endsWith(".zip")) path = field;
+            if (!password && field->echoMode() == QLineEdit::Password) password = field;
+        }
+        auto* split = dialog->findChild<QSpinBox*>();
+        auto* more = dialog->findChild<QAbstractButton*>("moreOptions");
+        if (!create || !list || !path || !password || !split || !more) { problems << "controls"; dialog->reject(); return; }
+        check(!create->isEnabled(), "nothing to create yet");
+        check(password->isHidden(), "password hidden");
+        check(!split->isVisible(), "options hidden");
+        more->click();
+        check(split->isVisible(), "options shown");
+        for (auto* box : dialog->findChildren<QCheckBox*>()) if (box->text().startsWith("Encrypt")) { box->click(); check(!password->isHidden(), "password shown"); box->click(); }
+        list->addItem(temp.filePath("notes.txt"));
+        check(create->isEnabled(), "can create");
+        check(path->text() == temp.filePath("notes.zip"), "name follows the file");
+        path->selectAll();
+        QTest::keyClicks(path, temp.filePath("Chosen.zip"));
+        list->addItem(temp.filePath("other.txt"));
+        check(path->text() == temp.filePath("Chosen.zip"), "typed name stays");
+        for (auto* box : dialog->findChildren<QComboBox*>()) if (box->findText("Encrypted 7z") > 0) box->setCurrentIndex(0), box->setCurrentText("Zip for anyone");
+        check(path->text() == temp.filePath("Chosen.zip"), "typed name survives a preset");
+        dialog->accept();
+    });
+    const auto request = bs::chooseSave(nullptr, {}, true, false, {});
+    QSettings().remove("more-options");
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join("; ")));
+    QVERIFY(request);
+    QCOMPARE(request->inputs, (QStringList{temp.filePath("notes.txt"), temp.filePath("other.txt")}));
+    QCOMPARE(request->path, temp.filePath("Chosen.zip"));
+}
+
 void UiTests::settingsPageShowsStoredValues() {
     QSettings settings;
     settings.beginGroup("preferences");
 #ifdef Q_OS_WIN
     // Windows shows the File Explorer options in place of Quick Look.
-    settings.setValue("prefs-explorer/show-presets", false);
-    settings.setValue("prefs-explorer/show-extra-actions", true);
+    settings.setValue("prefs-explorer/right-click-menu", 1);
     QWidget parent;
-    auto* view = openSettings(parent, "prefs-quick-look");
+    auto* view = openSettings(parent, "prefs-finder");
     QVERIFY(view);
-    const auto field = [](const QString& key) {
-        return QStringLiteral("document.querySelector('[data-preference-key=\"prefs-explorer/%1\"]')").arg(key);
-    };
-    QTRY_COMPARE(browserValue(view, field("show-presets") + ".checked"), QVariant(false));
-    QTRY_COMPARE(browserValue(view, field("show-extra-actions") + ".checked"), QVariant(true));
-    browserValue(view, field("show-presets") + ".click(); true");
-    QTRY_COMPARE(QSettings().value("preferences/prefs-explorer/show-presets").toBool(), true);
+    const QString field = "document.querySelector('[data-preference-key=\"prefs-explorer/right-click-menu\"]')";
+    QTRY_COMPARE(browserValue(view, field + ".selectedOptions[0].text").toString(), "Basic Menus");
+    browserValue(view, "(() => { const f = " + field + "; f.selectedIndex = 0; f.dispatchEvent(new Event('change', {bubbles: true})); return 1; })()");
+    QTRY_COMPARE(QSettings().value("preferences/prefs-explorer/right-click-menu").toInt(), 0);
     settings.remove("prefs-explorer");
 #else
     settings.setValue("prefs-quick-look/kind", true);
     settings.setValue("prefs-quick-look/size", false);
     settings.setValue("prefs-quick-look/size-in-mb", 42);
     QWidget parent;
-    auto* view = openSettings(parent, "prefs-quick-look");
+    auto* view = openSettings(parent, "prefs-finder");
     QVERIFY(view);
     const auto field = [](const QString& key) {
         return QStringLiteral("document.querySelector('[data-preference-key=\"prefs-quick-look/%1\"]')").arg(key);
     };
     QTRY_COMPARE(browserValue(view, field("kind") + ".checked"), QVariant(true));
     QTRY_COMPARE(browserValue(view, field("size") + ".checked"), QVariant(false));
-    QTRY_COMPARE(browserValue(view, field("size-in-mb") + ".value").toString(), "42");
+    browserValue(view, "location.hash = 'prefs-advanced'; true");
+    QTRY_COMPARE(browserValue(view, field("size-in-mb") + "?.value").toString(), "42");
     // Changing the control must write the key that the Quick Look extension reads.
     browserValue(view, "(() => { const f = " + field("size-in-mb") + "; f.value = 77; f.dispatchEvent(new Event('input')); return 1; })()");
     QTRY_COMPARE(QSettings().value("preferences/prefs-quick-look/size-in-mb").toInt(), 77);
@@ -879,10 +1058,10 @@ void UiTests::settingsPageShowsStoredValues() {
 // Hide a control in installBitSquashPreferences() until it does something.
 void UiTests::everySettingHasAnEffect() {
     QMap<QString, QStringList> handled{
-        {"prefs-general", {"open-an-empty-archive-window", "open-the-drop-bar", "quit-when-the-last-window-closes",
+        {"prefs-general", {"open-an-empty-archive-window", "quit-when-the-last-window-closes",
             "show-icon-in-the-menu-bar", "always-use-direct-mode", "extract-at-once-when-opened-from-finder",
             "mac-only-files-when-adding", "file-edited-in-another-app", "if-a-file-exists", "if-a-folder-exists",
-            "check-automatically", "include-early-versions", "update-feed"}},
+            "check-automatically", "include-early-versions"}},
         {"prefs-save-presets", {"use-as-default", "name", "save-to", "format", "encryption", "remove-mac-only-files", "file-name",
             "compression", "split-into-parts-of", "unit", "extra-parameters", "archive-comment", "completion-action",
             "completion-argument", "filter", "rename-items", "move-originals-to", "date-the-archive-like-its-newest-file",
@@ -895,12 +1074,9 @@ void UiTests::everySettingHasAnEffect() {
         {"prefs-files", {"font", "wrap-long-lines", "open-packages-like-folders"}},
         {"prefs-passwords", {"after", "minutes", "when-another-app-is-in-front", "use", "save-every-password-i-type", "style", "words-in-each"}},
         {"prefs-places", {"offer-the-trash-in-the-move-menu"}},
-        {"prefs-quick-look", {"date-modified", "size", "packed-size", "ratio", "kind", "attributes", "open-packages-like-folders",
-            "show-hidden-files", "skip-tar-files-over", "size-in-mb"}},
-        {"prefs-finder", {"menu-when-i-right-click", "icon-beside-the-menu", "show-progress-on-files", "only-the-default-action",
-            "extra-actions-open-test-collect-checksums", "always-list-both-kinds-of-preset", "only-work-in-these-folders"}},
+        {"prefs-finder", {"right-click-menu", "date-modified", "size", "packed-size", "ratio", "kind", "attributes", "show-hidden-files"}},
         {"prefs-advanced", {"jobs-at-once", "threads-per-job", "run-at-low-priority", "log-detail", "delete-old-logs", "temporary-folder",
-            "old-zip-text", "one-click-runs-save-extract-and-view-hold-for-menu", "show-notifications", "open-the-queue-when-a-job-starts",
+            "old-zip-text", "update-feed", "open-packages-like-folders", "skip-tar-files-over", "size-in-mb", "show-notifications", "open-the-queue-when-a-job-starts",
             "say-today-and-yesterday", "show-sizes-in-kib-mib-and-gib", "drop-numbers-at-the-end-of-names", "drop-the-extension",
             "start-the-save-dialog-with-the-default-preset", "do-not-quarantine-extracted-apps"}},
     };
@@ -908,11 +1084,12 @@ void UiTests::everySettingHasAnEffect() {
         {"prefs-save-presets", {"+", "−"}}, {"prefs-extract-presets", {"+", "−"}}, {"prefs-filtering", {"+", "−", "Edit…"}},
         {"prefs-archive-types", {"Choose Default Archive Types…"}}, {"prefs-files", {"Edit Double-click Rules…"}},
         {"prefs-passwords", {"Change master password…"}},
-        {"prefs-places", {"Edit Favorite Folders…", "Restore defaults"}}, {"prefs-finder", {"+", "−"}}, {"prefs-advanced", {"Choose…"}},
+        {"prefs-places", {"Edit Favorite Folders…", "Restore defaults"}}, {"prefs-advanced", {"Choose…", "Show Support Folder", "Show Settings File", "Install…", "Remove…"}},
     };
 #ifdef Q_OS_WIN
-    handled["prefs-quick-look"] = handled["prefs-finder"] = {"show-presets", "show-extra-actions"};
-    buttons.remove("prefs-finder");
+    handled["prefs-finder"] = {"right-click-menu"};
+    for (const auto* key : {"open-packages-like-folders", "skip-tar-files-over", "size-in-mb"}) handled["prefs-advanced"].removeOne(key);
+    buttons["prefs-advanced"] = {"Choose…", "Show Support Folder", "Show Settings File"};
 #endif
     QWidget parent;
     auto* view = openSettings(parent, "prefs-general");
@@ -1003,29 +1180,6 @@ void UiTests::packagesStayClosed() {
     QTRY_VERIFY(!has("[data-act=\"sel:Tool.app/icon.png\"]"));
 }
 
-void UiTests::clickRunsActionWhenChosen() {
-    bs::ArchiveScreen screen;
-    screen.show();
-    QSignalSpy actions(&screen, &bs::ArchiveScreen::archiveAction);
-    screen.setArchive({{"title", "Quick"}, {"entries", QJsonArray{QJsonObject{{"p", "a.txt"}, {"k", "File"}, {"m", ""}, {"s", 1}, {"c", 1}, {"r", 100}}}}});
-    const QString button = "document.querySelector('[data-act=\"menu:extract\"]')";
-    const QString menuOpen = "Boolean(document.querySelector('[data-act=\"command:extract-desktop\"]'))";
-    QTRY_VERIFY(browserValue(&screen, "Boolean(" + button + ")").toBool());
-    browserValue(&screen, button + ".click(); true");
-    QTRY_VERIFY(browserValue(&screen, menuOpen).toBool());
-    browserValue(&screen, button + ".click(); true");
-    QTRY_VERIFY(!browserValue(&screen, menuOpen).toBool());
-    QCOMPARE(actions.size(), 0);
-    screen.viewCommand("quick-clicks=true");
-    browserValue(&screen, button + ".click(); true");
-    QTRY_COMPARE(actions.size(), 1);
-    QCOMPARE(actions.takeFirst().at(0).toString(), "extract");
-    // Holding the button still opens the menu.
-    browserValue(&screen, button + ".dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); true");
-    QTRY_VERIFY(browserValue(&screen, menuOpen).toBool());
-    QCOMPARE(actions.size(), 0);
-}
-
 void UiTests::documentsExtractAtOnceWhenChosen() {
     QTemporaryDir temp;
     QVERIFY(writeText(temp.filePath("file.txt"), "data"));
@@ -1074,22 +1228,37 @@ void UiTests::speedSettingsReachTheJob() {
     settings.remove("");
 }
 
-void UiTests::choosesFinderFolders() {
-#ifdef Q_OS_WIN
-    QSKIP("Finder folder selection is macOS-specific");
-#endif
-    const QString key = "preferences/prefs-finder/folders";
-    QSettings().setValue(key, QStringList{"/one", "/two"});
-    QWidget parent;
-    auto* view = openSettings(parent, "prefs-finder");
-    QVERIFY(view);
-    const QString names = "[...document.querySelectorAll('[data-finder-folder]')].map(row => row.textContent).join()";
-    QTRY_COMPARE(browserValue(view, names).toString(), "/one,/two");
-    browserValue(view, "document.querySelectorAll('[data-finder-folder]')[1].click(); true");
-    browserValue(view, "[...document.querySelectorAll('#stage button.b')].find(b => b.textContent === '−').click(); true");
-    QTRY_COMPARE(browserValue(view, names).toString(), "/one");
-    QTRY_COMPARE(QSettings().value(key).toStringList(), QStringList{"/one"});
-    QSettings().remove("preferences/prefs-finder");
+void UiTests::convertsMenuSettings() {
+    QSettings settings;
+    // New installations start with the basic menus. Others keep what they have.
+    settings.setValue("welcomeShown", false);
+    bs::convertMenuSettings();
+    settings.setValue("welcomeShown", true);
+    QCOMPARE(settings.value("preferences/prefs-finder/right-click-menu").toInt(), 1);
+    QCOMPARE(settings.value("preferences/prefs-explorer/right-click-menu").toInt(), 1);
+    settings.beginGroup("preferences");
+    settings.remove("prefs-explorer");
+    const auto converted = [&](const QString& page, const QVariantMap& old) {
+        settings.remove(page);
+        for (auto it = old.begin(); it != old.end(); ++it) settings.setValue(page + '/' + it.key(), it.value());
+        bs::convertMenuSettings();
+        for (const auto& key : old.keys()) if (settings.contains(page + '/' + key)) return -2;
+        const auto level = settings.value(page + "/right-click-menu", -1).toInt();
+        settings.remove(page);
+        return level;
+    };
+    QCOMPARE(converted("prefs-finder", {}), -1);
+    QCOMPARE(converted("prefs-finder", {{"menu-when-i-right-click", false}, {"only-the-default-action", true}}), 0);
+    QCOMPARE(converted("prefs-finder", {{"only-the-default-action", true}, {"extra-actions-open-test-collect-checksums", true}}), 1);
+    QCOMPARE(converted("prefs-finder", {{"only-work-in-these-folders", true}, {"folders", QStringList{"/one"}}}), 2);
+    QCOMPARE(converted("prefs-explorer", {{"show-presets", false}, {"show-extra-actions", false}}), 1);
+    QCOMPARE(converted("prefs-explorer", {{"show-presets", false}}), 2);
+    // A choice already made in Settings wins.
+    settings.setValue("prefs-finder/right-click-menu", 0);
+    settings.setValue("prefs-finder/only-the-default-action", true);
+    bs::convertMenuSettings();
+    QCOMPARE(settings.value("prefs-finder/right-click-menu").toInt(), 0);
+    settings.remove("prefs-finder");
 }
 
 void UiTests::settingsPageMatchesPresetDefaults_data() {
@@ -1300,8 +1469,9 @@ void UiTests::savedArchiveKeepsQuarantine() {
     window.openArchive(path);
     QTRY_VERIFY(window.windowTitle().startsWith("window.zip"));
     const auto trigger = [&window](const QString& title) {
-        for (auto* action : window.findChildren<QAction*>()) if (action->text() == title) { action->trigger(); return true; }
-        return false;
+        auto* action = findMenuAction(window, title);
+        if (action) action->trigger();
+        return action != nullptr;
     };
     QTimer::singleShot(0, qApp, [] {
         if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click();
@@ -1388,9 +1558,9 @@ void UiTests::cancelsMainWindowExtraction() {
     auto* cancel = window.findChild<QPushButton*>("cancelJob");
     QVERIFY(cancel && !cancel->isVisible());
     const auto extract = [&window] {
+        for (auto* menu : window.findChildren<QMenu*>()) if (menu->title() == "Extract To") emit menu->aboutToShow();
         for (auto* menu : window.findChildren<QMenu*>()) {
             if (menu->title() != "Favorite Folders") continue;
-            QMetaObject::invokeMethod(menu, "aboutToShow");
             for (auto* action : menu->actions()) if (action->text() == "Output" && action->toolTip() == "Output") { action->trigger(); return true; }
         }
         return false;
@@ -1688,24 +1858,24 @@ void UiTests::everyArchiveButtonHasHelp() {
     }
     browserValue(screen, "location.hash = 'main-window'; true");
     QTest::qWait(50);
-    for (const auto* menu : {"save", "extract", "move", "view", "del"}) {
+    for (const auto* menu : {"extract", "view"}) {
         browserValue(screen, QStringLiteral("document.querySelector('[data-act=\"menu:%1\"]').click(); true").arg(menu));
         QTRY_VERIFY(browserValue(screen, "Boolean(document.querySelector('#stage .menu.pop'))").toBool());
         missing << withoutHelp(screen, "#stage .menu.pop button", &count);
         browserValue(screen, QStringLiteral("document.querySelector('[data-act=\"menu:%1\"]').click(); true").arg(menu));
     }
     browserValue(screen, "document.querySelector('#list th').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true})); true");
-    missing << withoutHelp(screen, "#columns-menu button", &count);
+    missing << withoutHelp(screen, "#context-menu button", &count);
     missing.removeDuplicates();
-    QVERIFY(count > 100);
+    QVERIFY(count > 60);
     QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
 
     // The text really reaches the status bar, and leaves it again.
     const auto hover = [&](const QString& selector) {
         browserValue(screen, QStringLiteral("document.querySelector('%1').dispatchEvent(new MouseEvent('mouseover', {bubbles: true})); true").arg(selector));
     };
-    hover("[aria-label=\"Test\"] svg");
-    QTRY_COMPARE(window.statusBar()->currentMessage(), bs::helpText("test"));
+    hover("[aria-label=\"Extract\"] svg");
+    QTRY_COMPARE(window.statusBar()->currentMessage(), bs::helpText("extract"));
     hover("[data-recent]");
     QTRY_COMPARE(window.statusBar()->currentMessage(), "Open /tmp/old.zip");
     hover("#stage .ttl");
@@ -1713,7 +1883,6 @@ void UiTests::everyArchiveButtonHasHelp() {
 }
 
 void UiTests::everySettingsButtonHasHelp() {
-    QSettings().setValue("preferences/prefs-finder/folders", QStringList{"/tmp"});
     QSettings().setValue("preferences/prefs-extract-presets/builtin-0/extract-to", 4);
     QWidget parent;
     auto* view = openSettings(parent, "prefs-general");
@@ -1721,13 +1890,12 @@ void UiTests::everySettingsButtonHasHelp() {
     QStringList missing;
     int count = 0;
     for (const auto* page : {"prefs-general", "prefs-save-presets", "prefs-extract-presets", "prefs-filtering", "prefs-archive-types",
-                             "prefs-files", "prefs-passwords", "prefs-places", "prefs-quick-look", "prefs-finder", "prefs-advanced"}) {
+                             "prefs-files", "prefs-passwords", "prefs-places", "prefs-finder", "prefs-advanced"}) {
         browserValue(view, QStringLiteral("location.hash = '%1'; true").arg(page));
         QTest::qWait(60);
         QCOMPARE(browserValue(view, "location.hash").toString(), QStringLiteral("#") + page);
-        for (const auto& text : withoutHelp(view, "#stage button, #stage a, #stage select[aria-label$=\" actions\"]", &count)) missing << page + (": " + text);
+        for (const auto& text : withoutHelp(view, "#stage button, #stage a, #stage select[aria-label$=\" actions\"], #stage select[aria-label=\"Right-click menu\"]", &count)) missing << page + (": " + text);
     }
-    QSettings().remove("preferences/prefs-finder/folders");
     QSettings().remove("preferences/prefs-extract-presets");
     QVERIFY(count > 100);
     QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
@@ -1751,7 +1919,8 @@ void UiTests::everyDialogButtonHasHelp() {
         seen.insert(dialog->windowTitle());
         auto* line = dialog->findChild<QLabel*>("helpLine", Qt::FindDirectChildrenOnly);
         if (!line) missing << dialog->windowTitle() + " has no help line";
-        for (auto* button : dialog->findChildren<QPushButton*>()) {
+        for (auto* button : dialog->findChildren<QAbstractButton*>()) {
+            if (qobject_cast<QCheckBox*>(button) || button->text().isEmpty()) continue;
             QEnterEvent enter(QPointF(2, 2), QPointF(2, 2), QPointF(2, 2));
             QApplication::sendEvent(button, &enter);
             if (!line || line->text().isEmpty()) missing << dialog->windowTitle() + " > " + button->text();
@@ -1785,10 +1954,10 @@ void UiTests::everyDialogButtonHasHelp() {
         }
         QTest::qWait(1);
     };
-    for (const auto* title : {"New Archive…", "Extract…", "ZIP for Anyone…", "Manage Archive Filters…", "Favorite Folders…", "Checksums…",
-                              "Drop Bar", "Operations Queue", "Transcript", "Welcome…"}) run(QString::fromUtf8(title));
+    for (const auto* title : {"New Archive…", "Extract…", "Archive Filters…", "Favorite Folders…", "File Checksums…",
+                              "Operations Queue", "Transcript", "Welcome…"}) run(QString::fromUtf8(title));
     QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
-    QVERIFY2(seen.size() >= 9, qPrintable(QStringList(seen.begin(), seen.end()).join(", ")));
+    QVERIFY2(seen.size() >= 8, qPrintable(QStringList(seen.begin(), seen.end()).join(", ")));
 }
 
 void UiTests::helpKeepsOtherMessages() {
@@ -1831,7 +2000,9 @@ void UiTests::saveFieldsShowTheirText() {
         checked = checked && split->width() >= split->fontMetrics().horizontalAdvance(split->specialValueText()) + 40;
         dialog->reject();
     });
+    QSettings().setValue("more-options/create", true);
     bs::chooseSave(nullptr, {temp.filePath("a.txt")}, true, true, {});
+    QSettings().remove("more-options/create");
     QVERIFY(checked);
 }
 
@@ -2008,12 +2179,11 @@ void UiTests::archiveViewCommandsWork() {
     screen.viewCommand("zoom-out");
     QTRY_VERIFY(std::abs(zoom() - 1.0) < 0.01);
 
-    // Collecting shows in both the title and the toolbar.
+    // Collecting shows in the title.
     screen.viewCommand("collect=true");
-    QTRY_VERIFY(eval("document.querySelector('#stage .ttl small')?.textContent === 'Collecting'").toBool());
-    QTRY_VERIFY(eval("document.querySelector('[aria-label=\"Collect Mode\"]').classList.contains('on')").toBool());
+    QTRY_VERIFY(eval("document.querySelector('#stage .ttl small')?.textContent === 'Adding copied files'").toBool());
     screen.viewCommand("collect=false");
-    QTRY_VERIFY(!eval("Boolean(document.querySelector('[aria-label=\"Collect Mode\"]').classList.contains('on'))").toBool());
+    QTRY_VERIFY(!has("#stage .ttl small"));
 
     // Sidebar and inspector toggles remove and restore their panes.
     screen.viewCommand("sidebar");
@@ -2033,7 +2203,7 @@ void UiTests::archiveViewCommandsWork() {
                      "document.querySelectorAll('#list tr.on').length > 0").toBool());
 
     // Keyboard pane navigation visits the neighboring panes.
-    eval("document.querySelector('[data-act=\"menu:save\"]').focus(); true");
+    eval("document.querySelector('[data-act=\"menu:extract\"]').focus(); true");
     screen.viewCommand("next-pane");
     QTRY_VERIFY(eval("Boolean(document.activeElement?.closest('.side'))").toBool());
     screen.viewCommand("previous-pane");
@@ -2075,7 +2245,6 @@ void UiTests::archiveViewCommandsWork() {
     settings.setValue("path-bar", false);
     settings.setValue("flat-folders", true);
     settings.setValue("preferences/prefs-files/open-packages-like-folders", false);
-    settings.setValue("preferences/prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu", true);
     settings.setValue("preferences/prefs-advanced/show-sizes-in-kib-mib-and-gib", true);
     {
         bs::ArchiveScreen presetScreen;
@@ -2092,17 +2261,12 @@ void UiTests::archiveViewCommandsWork() {
         QCOMPARE(presetEval("document.querySelector('#list tr[data-act=\"sel:big.bin\"]').children[2].textContent").toString(), QStringLiteral("2.0 KiB"));
         presetEval("location.hash = 'flat-list'; true");
         QTRY_VERIFY(presetEval("Boolean(document.querySelector('#list tr[data-act=\"sel:docs\"]'))").toBool());
-        QSignalSpy quickActions(&presetScreen, &bs::ArchiveScreen::archiveAction);
-        presetEval("document.querySelector('[data-act=\"menu:save\"]').click(); true");
-        QCOMPARE(takeAction(quickActions, "save"), QString());
-        QVERIFY(!presetHas("#stage .menu.pop"));
     }
     settings.remove("hidden");
     settings.remove("path-bar");
     settings.remove("flat-folders");
     settings.remove("preferences/prefs-files");
     settings.remove("preferences/prefs-advanced/show-sizes-in-kib-mib-and-gib");
-    settings.remove("preferences/prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu");
 }
 
 void UiTests::archivePageActionsRouteCorrectly() {
@@ -2166,18 +2330,14 @@ void UiTests::archivePageActionsRouteCorrectly() {
     QTRY_VERIFY(has("#list [data-act=\"sel:docs/a.txt\"]"));
 
     // Toolbar buttons and toolbar menus.
-    eval("document.querySelector('[data-act=\"menu:save\"]').click(); true");
-    QTRY_VERIFY(has("#stage .menu.pop [data-act=\"command:save\"]"));
-    eval("document.querySelector('#stage .menu.pop [data-act=\"command:save\"]').click(); true");
-    QCOMPARE(takeAction(actions, "save"), QString());
+    QVERIFY(!has("[data-act=\"command:save\"]")); // Only shown while there is something to save
     for (const auto& [selector, name] : {std::pair{"[aria-label=\"Open Archive\"]", "open"},
                                          std::pair{"[aria-label=\"New Archive\"]", "new"},
-                                         std::pair{"[aria-label=\"New folder\"]", "new-folder"},
                                          std::pair{"[aria-label=\"Add files\"]", "add-files"},
-                                         std::pair{"[aria-label=\"Direct Mode\"]", "direct"},
-                                         std::pair{"[aria-label=\"Collect Mode\"]", "collect-mode"},
-                                         std::pair{"[aria-label=\"Test\"]", "test"},
-                                         std::pair{"[aria-label=\"Share\"]", "share"}}) {
+                                         std::pair{"[aria-label=\"Extract\"]", "extract"},
+                                         std::pair{"[aria-label=\"Delete\"]", "delete"},
+                                         std::pair{"[aria-label=\"Sidebar\"]", "sidebar"},
+                                         std::pair{"[aria-label=\"Info and preview\"]", "inspector"}}) {
         QVERIFY2(eval(QStringLiteral("(() => { const b = document.querySelector('%1'); b.click(); return true; })()").arg(selector)).toBool(), selector);
         QCOMPARE(takeAction(actions, name), QString());
     }
@@ -2185,10 +2345,37 @@ void UiTests::archivePageActionsRouteCorrectly() {
     QTRY_VERIFY(has("#stage .menu.pop [data-act=\"command:extract-desktop\"]"));
     eval("document.querySelector('#stage .menu.pop [data-act=\"command:extract-desktop\"]').click(); true");
     QCOMPARE(takeAction(actions, "extract-desktop"), QString());
-    eval("document.querySelector('[data-act=\"menu:del\"]').click(); true");
-    QTRY_VERIFY(has("#stage .menu.pop [data-act=\"command:delete\"]"));
-    eval("document.querySelector('#stage .menu.pop [data-act=\"command:delete\"]').click(); true");
-    QCOMPARE(takeAction(actions, "delete"), QString());
+    eval("document.querySelector('[data-act=\"menu:view\"]').click(); true");
+    QTRY_VERIFY(has("#stage .menu.pop [data-act=\"view:flat\"]"));
+    eval("document.querySelector('#stage .menu.pop [data-act=\"view:flat\"]').click(); true");
+    QTRY_VERIFY(eval("location.hash === '#flat-list'").toBool());
+    QTRY_VERIFY(!has("#stage .menu.pop"));
+    eval("location.hash = 'main-window'; true");
+    QTRY_VERIFY(has("#list tr[data-act=\"sel:docs\"]"));
+
+    // A right-click selects the row, unless it is part of the selection, and offers the usual commands.
+    const auto rightClick = [&eval](const QString& selector) {
+        eval(QStringLiteral("document.querySelector('%1').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 40, clientY: 40})); true").arg(selector));
+    };
+    rightClick("#list tr[data-act=\"sel:pics\"]");
+    QCOMPARE(takeAction(actions, "select-many"), QStringLiteral("[\"pics\"]"));
+    QVERIFY(has("#list tr.on[data-act=\"sel:pics\"]"));
+    QVERIFY(has("#context-menu [data-act=\"command:rename-entry\"]"));
+    eval("document.querySelector('#context-menu [data-act=\"command:extract\"]').click(); true");
+    QCOMPARE(takeAction(actions, "extract"), QString());
+    QVERIFY(!has("#context-menu"));
+    rightClick("#list tr[data-act=\"sel:pics\"]");
+    QVERIFY(has("#context-menu"));
+    QVERIFY(actions.isEmpty());
+
+    // Recent archives can leave the list one by one or all at once.
+    rightClick("[data-recent=\"0\"]");
+    QVERIFY(has("#context-menu [data-act=\"command:recent-clear\"]"));
+    eval("document.querySelector('#context-menu [data-act=\"recent-remove:0\"]').click(); true");
+    QCOMPARE(takeAction(actions, "recent-remove"), QStringLiteral("/tmp/recent.zip"));
+    QVERIFY(!has("#context-menu"));
+    screen.setRecent({});
+    QTRY_VERIFY(!has("[data-recent]"));
 
     // Double-click opens folders, activates files and reports packages.
     eval("document.querySelector('#list tr[data-act=\"sel:pics\"]').dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true})); true");
@@ -2213,10 +2400,11 @@ void UiTests::archivePageActionsRouteCorrectly() {
 
     // Column headers toggle one column at a time from their context menu.
     eval("document.querySelector('#list thead th').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true})); true");
-    QTRY_VERIFY(has("#columns-menu [data-act=\"column:1\"]"));
-    eval("document.querySelector('#columns-menu [data-act=\"column:1\"]').click(); true");
-    QTRY_VERIFY(!has("#columns-menu"));
+    QTRY_VERIFY(has("#context-menu [data-act=\"column:1\"]"));
+    eval("document.querySelector('#context-menu [data-act=\"column:1\"]').click(); true");
+    QTRY_VERIFY(!has("#context-menu"));
     QTRY_VERIFY(eval("document.querySelector('#list tbody tr:not([data-spacer]) td:nth-child(2)').hidden").toBool());
+    QCOMPARE(takeAction(actions, "columns"), QStringLiteral("3,4,1"));
 }
 
 void UiTests::preferencesBridgeValidatesAndRoutes() {
@@ -2247,7 +2435,8 @@ void UiTests::preferencesBridgeValidatesAndRoutes() {
 
     // Actions only run when they are on the whitelist.
     const QStringList allowed{"archive-types", "vault", "lock-vault", "change-vault-password", "reset-vault",
-                              "filters", "extensions", "favorites", "file-rules", "places-reset"};
+                              "filters", "extensions", "favorites", "file-rules", "places-reset",
+                              "install-cli", "remove-cli", "support-folder", "settings-file"};
     for (const auto& action : allowed) {
         bridge->runAction(action);
         QCOMPARE(requested.size(), 1);
@@ -2334,16 +2523,6 @@ void UiTests::preferencesControlsWork() {
     QTRY_COMPARE(eval(QStringLiteral("document.querySelector('%1').value").arg(nameField)).toString(), QStringLiteral("My preset"));
     QCOMPARE(QSettings().value("preferences/prefs-save-presets/" + id + "/name").toString(), QStringLiteral("My preset"));
 
-    // Starring a preset toggles and saves its Drop Bar choice.
-    QTRY_COMPARE(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').getAttribute('aria-pressed')").toString(), QStringLiteral("true"));
-    QVERIFY(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').click(); true").toBool());
-    QTRY_VERIFY(QSettings().contains("preferences/prefs-save-presets/" + id + "/starred"));
-    QTRY_VERIFY(!QSettings().value("preferences/prefs-save-presets/" + id + "/starred").toBool());
-    QTRY_COMPARE(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').getAttribute('aria-pressed')").toString(), QStringLiteral("false"));
-    QVERIFY(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').click(); true").toBool());
-    QTRY_VERIFY(QSettings().value("preferences/prefs-save-presets/" + id + "/starred").toBool());
-    QTRY_COMPARE(eval("document.querySelector('[aria-label=\"Show on Drop Bar\"]').getAttribute('aria-pressed')").toString(), QStringLiteral("true"));
-
     // Making it the default updates the saved choice and the row badge.
     const auto defaultField = QStringLiteral("[data-preference-key=\"prefs-save-presets/%1/use-as-default\"]").arg(id);
     QTRY_VERIFY(eval(QStringLiteral("Boolean(document.querySelector('%1'))").arg(defaultField)).toBool());
@@ -2362,7 +2541,6 @@ void UiTests::preferencesControlsWork() {
     const auto copyId = records.constLast().toMap().value("id").toString();
     QVERIFY(copyId.startsWith("custom-") && copyId != id);
     QCOMPARE(QSettings().value("preferences/prefs-save-presets/" + copyId + "/name").toString(), QStringLiteral("My preset copy"));
-    QVERIFY(QSettings().value("preferences/prefs-save-presets/" + copyId + "/starred").toBool());
     QTRY_COMPARE(eval("document.querySelectorAll('#stage .lst button').length").toInt(), 7);
     QVERIFY(eval("[...document.querySelectorAll('#stage button.b')].find(b => b.textContent.trim() === '−').click(); true").toBool());
     QTRY_COMPARE(presetRecords().size(), 6);
@@ -2449,13 +2627,6 @@ void UiTests::settingsChangesReachMainWindow() {
     auto* bridge = window.findChild<bs::PreferencesBridge*>();
     QVERIFY(bridge);
 
-    // Quick clicks route a toolbar menu button straight to its default action.
-    bridge->setValue("prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu", true);
-    QTRY_VERIFY(eval("document.querySelector('[data-act=\"menu:save\"]').click(); !document.querySelector('#stage .menu.pop')").toBool());
-    bridge->setValue("prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu", false);
-    QTRY_VERIFY(eval("document.querySelector('[data-act=\"menu:save\"]').click(); Boolean(document.querySelector('#stage .menu.pop'))").toBool());
-    eval("document.querySelector('[data-act=\"menu:save\"]').click(); true");
-
     // Packages and binary sizes change the open archive at once.
     bridge->setValue("prefs-files/open-packages-like-folders", false);
     QTRY_VERIFY(!has("[data-act=\"tog:Tool.app\"]"));
@@ -2480,7 +2651,6 @@ void UiTests::settingsChangesReachMainWindow() {
     QTRY_VERIFY(!settings.contains("favoriteFolderVisibility"));
     QTRY_VERIFY(!settings.contains("preferences/prefs-places"));
 
-    settings.remove("preferences/prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu");
     settings.remove("preferences/prefs-files/open-packages-like-folders");
     settings.remove("preferences/prefs-advanced/show-sizes-in-kib-mib-and-gib");
 }
@@ -2512,9 +2682,9 @@ void UiTests::mainWindowViewMenuReachesPage() {
         return true;
     };
 
-    QVERIFY(trigger("Favorites Sidebar"));
+    QVERIFY(trigger("Sidebar"));
     QTRY_VERIFY(!has("#stage .side"));
-    QVERIFY(trigger("Favorites Sidebar"));
+    QVERIFY(trigger("Sidebar"));
     QTRY_VERIFY(has("#stage .side"));
     QVERIFY(trigger("Info and Preview"));
     QTRY_VERIFY(!has("#stage .insp"));
@@ -2552,10 +2722,10 @@ void UiTests::mainWindowViewMenuReachesPage() {
 
     QVERIFY(trigger("Select All"));
     QTRY_VERIFY(eval("document.querySelectorAll('#list tr.on').length > 0").toBool());
-    QVERIFY(trigger("Find in Archive"));
+    QVERIFY(trigger("Find…"));
     QTRY_VERIFY(eval("document.activeElement?.id === 'q'").toBool());
 
-    eval("document.querySelector('[data-act=\"menu:save\"]').focus(); true");
+    eval("document.querySelector('[data-act=\"menu:extract\"]').focus(); true");
     QVERIFY(trigger("Next Pane"));
     QTRY_VERIFY(eval("Boolean(document.activeElement?.closest('.side'))").toBool());
     QVERIFY(trigger("Previous Pane"));
@@ -3205,6 +3375,7 @@ int main(int argc, char** argv) {
     app.setApplicationName("BitSquashUiTest");
     QSettings().setValue("welcomeShown", true);
     QSettings().setValue("favoriteFolders", QStringList());
+    QSettings().setValue("sidebar", true);
     QSettings().setValue("preferences/prefs-general/show-icon-in-the-menu-bar", false);
     QSettings().setValue("preferences/prefs-advanced/log-detail", 1);
     QSettings().setValue("preferences/prefs-advanced/index-archives-in-spotlight", false);

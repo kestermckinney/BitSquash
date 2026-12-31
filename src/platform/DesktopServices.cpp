@@ -50,7 +50,6 @@ void manageArchiveTypes(QWidget* parent) {
 
 void openExtensionSettings() {}
 void setDockIconVisible(bool) {}
-void notifyFinderSettings() {}
 void publishFinderProgress(const QString&, int) {}
 void registerScripts() {}
 

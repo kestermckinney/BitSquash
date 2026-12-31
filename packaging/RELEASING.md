@@ -39,7 +39,9 @@ pictured window changed, make them again and look at them before you commit:
 cmake --build build/debug --target help-pictures
 ```
 
-This needs a Retina display and Qt 6.8 or later. Windows open and close by
+This needs Qt 6.8 or later, and on a Mac a Retina display. On Windows it leaves out the
+Quick Look and Welcome pictures, which show macOS features. It stops if a picture
+would show your home folder. Windows open and close by
 themselves for about 20 seconds. To add a topic, add an `<article>` to the page.
 If the app opens the topic itself, also add it to `src/ui/HelpWindow.h`.
 
@@ -94,7 +96,7 @@ certificate subject and set `BITSQUASH_SIGNING_THUMBPRINT` in the packaging
 environment for signed builds. The signing certificate must be available to
 SignTool and trusted on the test system. The signed build includes the Windows 11
 Explorer identity package. An unsigned development installer uses classic menu
-verbs. Archive previews (ZIP, 7z and TAR) are a separate installer option. Explorer on Arm PCs needs an Arm64
+verbs. The installer calls these options **Explorer Menus** and **Explorer Previews** (ZIP, 7z and TAR). **Command Line** is off by default and puts the `bitsquash` command on the PATH of the user. Explorer on Arm PCs needs an Arm64
 preview handler, so the build makes one next to the x64 handler and the installer registers the one that fits the PC. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
 `BITSQUASH_7ZZ_EXECUTABLE` to a Windows x64 console executable and place its
 companion `7z.dll` and license next to it as applicable.

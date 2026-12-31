@@ -5,13 +5,12 @@
 #import <FinderSync/FinderSync.h>
 #import <CoreFoundation/CoreFoundation.h>
 
-#include <pwd.h>
-#include <unistd.h>
+// The order of the Right-click menu choices in Settings.
+enum MenuLevel { NoMenus, BasicMenus, AdvancedMenus };
 
-static BOOL finderSetting(NSString* key, BOOL fallback) {
-    id value = CFBridgingRelease(bs::copySharedSetting(
-        (__bridge CFStringRef)[@"preferences/prefs-finder/" stringByAppendingString:key]));
-    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
+static int menuLevel() {
+    id value = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-finder/right-click-menu")));
+    return [value respondsToSelector:@selector(intValue)] ? [value intValue] : AdvancedMenus;
 }
 
 @interface BSFinder : FIFinderSync
@@ -22,47 +21,22 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
 
 @implementation BSFinder
 
-- (void)loadFolders {
-    auto* directories = [NSMutableSet<NSURL*> set];
-    if (finderSetting(@"only-work-in-these-folders", NO)) {
-        id chosen = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-finder/folders")));
-        // QSettings stores a list with one item as a plain string.
-        if ([chosen isKindOfClass:NSString.class]) chosen = @[chosen];
-        for (id path in [chosen isKindOfClass:NSArray.class] ? chosen : @[]) {
-            if ([path isKindOfClass:NSString.class]) [directories addObject:[NSURL fileURLWithPath:path isDirectory:YES]];
-        }
-        FIFinderSyncController.defaultController.directoryURLs = directories;
-        return;
-    }
-    const auto* user = getpwuid(getuid());
-    if (user && user->pw_dir) {
-        NSURL* home = [NSURL fileURLWithFileSystemRepresentation:user->pw_dir isDirectory:YES relativeToURL:nil];
-        for (NSString* folder in @[@"Desktop", @"Documents", @"Downloads"]) {
-            [directories addObject:[home URLByAppendingPathComponent:folder isDirectory:YES]];
-        }
-    }
-    auto* defaults = bs::copySharedSetting(CFSTR("favoriteFolderVisibility"));
-    if (defaults && CFGetTypeID(defaults) == CFDictionaryGetTypeID()) {
-        auto* folders = (__bridge NSDictionary*)defaults;
-        for (NSString* path in folders) {
-            if ([folders[path] respondsToSelector:@selector(intValue)] && ([folders[path] intValue] & 4)) {
-                auto* url = [NSURL fileURLWithPath:path isDirectory:YES];
-                if (url.isFileURL) [directories addObject:url];
-            }
-        }
-    }
-    if (defaults) CFRelease(defaults);
+// The menu works in every folder. Other disks are listed by name because they come and go.
+- (void)watchAllFolders {
+    auto* directories = [NSMutableSet<NSURL*> setWithObject:[NSURL fileURLWithPath:@"/" isDirectory:YES]];
+    [directories addObjectsFromArray:[NSFileManager.defaultManager mountedVolumeURLsIncludingResourceValuesForKeys:nil
+        options:NSVolumeEnumerationSkipHiddenVolumes] ?: @[]];
     FIFinderSyncController.defaultController.directoryURLs = directories;
 }
 
-- (void)settingsChanged:(NSNotification*)notice {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self loadFolders]; });
+- (void)volumesChanged:(NSNotification*)notice {
+    [self watchAllFolders];
 }
 
 - (instancetype)init {
     self = [super init];
     if (!self) return nil;
-    [self loadFolders];
+    [self watchAllFolders];
     auto* controller = FIFinderSyncController.defaultController;
     self.visibleFiles = [NSMutableDictionary dictionary];
     self.activeJobs = [NSMutableDictionary dictionary];
@@ -90,8 +64,9 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
         }];
         [controller setBadgeImage:image label:label forBadgeIdentifier:identifier];
     }
-    [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged:)
-        name:bs::finderSettingsNotification object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+    for (NSNotificationName name in @[NSWorkspaceDidMountNotification, NSWorkspaceDidUnmountNotification]) {
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(volumesChanged:) name:name object:nil];
+    }
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(receiveProgress:)
         name:bs::finderProgressNotification object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     return self;
@@ -99,6 +74,7 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
 
 - (void)dealloc {
     [NSDistributedNotificationCenter.defaultCenter removeObserver:self];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
 }
 
 - (void)applyProgress:(NSNumber*)progress toURL:(NSURL*)url {
@@ -196,10 +172,10 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
 - (NSMenu*)menuForFiles:(NSArray<NSURL*>*)selected kind:(FIMenuKind)kind {
     auto* menu = [[NSMenu alloc] initWithTitle:@"BitSquash"];
     if (selected.count == 0) return menu;
-    if (kind != FIMenuKindToolbarItemMenu && !finderSetting(@"menu-when-i-right-click", YES)) return menu;
-    const BOOL onlyDefault = finderSetting(@"only-the-default-action", NO);
-    const BOOL bothKinds = finderSetting(@"always-list-both-kinds-of-preset", NO);
-    const BOOL extras = !onlyDefault && finderSetting(@"extra-actions-open-test-collect-checksums", YES);
+    const int level = menuLevel();
+    // People add the toolbar button themselves, so it keeps its menu.
+    if (level == NoMenus && kind != FIMenuKindToolbarItemMenu) return menu;
+    const BOOL advanced = level != BasicMenus;
     auto* archives = [NSSet setWithArray:@[@"zip", @"7z", @"rar", @"tar", @"gz", @"tgz", @"bz2", @"xz",
         @"tbz", @"txz", @"zst", @"xar", @"iso", @"cbz", @"cbr", @"001"]];
     id excluded = CFBridgingRelease(bs::copySharedSetting(CFSTR("preferences/prefs-archive-types/never-treat-these-as-archives")));
@@ -216,38 +192,36 @@ static BOOL finderSetting(NSString* key, BOOL fallback) {
         isArchive &= [archives containsObject:extension] && ![never containsObject:extension];
     }
     if (isArchive) {
-        if (extras) [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
+        [self addAction:@"Open in BitSquash" selector:@selector(openArchives:) toMenu:menu];
         [self addAction:@"Extract…" selector:@selector(extractArchives:) toMenu:menu];
-        if (!onlyDefault) {
-            auto* places = [self addSubmenu:@"Extract To" toMenu:menu];
-            [self addAction:@"This Folder" selector:@selector(extractHere:) toMenu:places];
-            [self addAction:@"Desktop" selector:@selector(extractToDesktop:) toMenu:places];
+        auto* places = [self addSubmenu:@"Extract To" toMenu:menu];
+        [places addItemWithTitle:@"This Folder" action:@selector(extractHere:) keyEquivalent:@""].target = self;
+        [places addItemWithTitle:@"Desktop" action:@selector(extractToDesktop:) keyEquivalent:@""].target = self;
+        if (advanced) {
             [self addPresets:@"extract" title:@"Extract With" selector:@selector(extractWithPreset:) toMenu:menu];
-            if (bothKinds) [self addPresets:@"save" title:@"Compress With" selector:@selector(compressWithPreset:) toMenu:menu];
+            [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
         }
-        if (extras) [self addAction:@"Test Archives…" selector:@selector(testArchives:) toMenu:menu];
     } else {
         [self addAction:@"Compress…" selector:@selector(compressFiles:) toMenu:menu];
-        if (!onlyDefault) {
+        if (advanced) {
             [self addPresets:@"save" title:@"Compress With" selector:@selector(compressWithPreset:) toMenu:menu];
-            if (bothKinds) [self addPresets:@"extract" title:@"Extract With" selector:@selector(extractWithPreset:) toMenu:menu];
             [self addAction:@"Add to New Archive…" selector:@selector(addToNewArchive:) toMenu:menu];
+            [self addAction:@"Start Collecting" selector:@selector(startCollecting:) toMenu:menu];
         }
-        if (extras) [self addAction:@"Start Collecting" selector:@selector(startCollecting:) toMenu:menu];
     }
-    if (extras) [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
+    if (advanced) [self addAction:@"Checksums…" selector:@selector(checksums:) toMenu:menu];
     return menu;
 }
 
 - (void)addAction:(NSString*)title selector:(SEL)selector toMenu:(NSMenu*)menu {
     auto* item = [menu addItemWithTitle:title action:selector keyEquivalent:@""];
     item.target = self;
-    if (finderSetting(@"icon-beside-the-menu", YES)) item.image = [self toolbarItemImage];
+    item.image = [self toolbarItemImage];
 }
 
 - (NSMenu*)addSubmenu:(NSString*)title toMenu:(NSMenu*)menu {
     auto* item = [menu addItemWithTitle:title action:nil keyEquivalent:@""];
-    if (finderSetting(@"icon-beside-the-menu", YES)) item.image = [self toolbarItemImage];
+    item.image = [self toolbarItemImage];
     item.submenu = [[NSMenu alloc] initWithTitle:title];
     return item.submenu;
 }

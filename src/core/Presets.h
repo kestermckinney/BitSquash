@@ -53,11 +53,13 @@ inline QVariant presetDefault(const QString& kind, int templateIndex, const QStr
 // Gives the Finder and Quick Look extensions the current names of all presets.
 void publishPresets();
 
+// Replaces the older checkboxes for the Finder and File Explorer menus with one choice: none, basic or advanced.
+void convertMenuSettings();
+
 struct Preset {
     QString id;
     QString name;
     int templateIndex;
-    bool starred;
 };
 
 inline QList<Preset> presets(const QString& kind) {
@@ -78,8 +80,7 @@ inline QList<Preset> presets(const QString& kind) {
         const auto id = fields.value("id").toString();
         const auto index = fields.value("template", -1).toInt();
         if (id.isEmpty() || index < 0 || index >= names.size()) continue;
-        results.append(Preset{id, presetPreference(kind, "name", names[index], id).toString(), index,
-                              presetPreference(kind, "starred", saving ? index < 3 : index < 2, id).toBool()});
+        results.append(Preset{id, presetPreference(kind, "name", names[index], id).toString(), index});
     }
     return results;
 }
@@ -102,7 +103,6 @@ inline void storePreset(const QString& kind, const QString& name, QVariantMap va
     const auto id = "custom-" + QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
     const auto base = "preferences/" + tab + '/' + id + '/';
     values.insert("name", name);
-    values.insert("starred", false);
     for (auto it = values.cbegin(); it != values.cend(); ++it) settings.setValue(base + it.key(), it.value());
     records.append(QVariantMap{{"id", id}, {"template", 0}});
     settings.setValue(key, records);

@@ -37,29 +37,34 @@ const std::array actions{
     Action{L"Collect checksums", L"checksums", false},
 };
 
-bool showPreference(PCWSTR name) {
+// The order of the Right-click menu choices in Settings.
+enum MenuLevel { NoMenus, BasicMenus, AdvancedMenus };
+
+int menuLevel() {
     constexpr auto key = LR"(Software\BitSquash\BitSquash\preferences\prefs-explorer)";
-    DWORD number = 0;
+    // QSettings picks the registry type from the size of the number.
+    unsigned long long number = 0;
     DWORD bytes = sizeof(number);
-    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &number, &bytes) == ERROR_SUCCESS) {
-        return number != 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, key, L"right-click-menu", RRF_RT_REG_DWORD | RRF_RT_REG_QWORD,
+                     nullptr, &number, &bytes) == ERROR_SUCCESS) {
+        return static_cast<int>(number);
     }
-    wchar_t value[16]{};
-    bytes = sizeof(value);
-    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, value, &bytes) == ERROR_SUCCESS) {
-        return _wcsicmp(value, L"false") != 0 && wcscmp(value, L"0") != 0;
+    wchar_t text[16]{};
+    bytes = sizeof(text);
+    if (RegGetValueW(HKEY_CURRENT_USER, key, L"right-click-menu", RRF_RT_REG_SZ, nullptr, text, &bytes) == ERROR_SUCCESS) {
+        return _wtoi(text);
     }
-    return true;
+    return AdvancedMenus;
 }
 
 std::vector<Action> menuActions() {
-    const bool extras = showPreference(L"show-extra-actions");
+    const bool advanced = menuLevel() != BasicMenus;
     std::vector<Action> result;
     for (const auto& action : actions) {
         const std::wstring_view verb(action.verb);
-        if (extras || (verb != L"test" && verb != L"checksums")) result.push_back(action);
+        if (advanced || (verb != L"test" && verb != L"checksums")) result.push_back(action);
     }
-    if (!showPreference(L"show-presets")) return result;
+    if (!advanced) return result;
     for (const auto* key : {L"save-presets", L"extract-presets"}) {
         const bool extracting = std::wstring_view(key) == L"extract-presets";
         std::array<wchar_t, 8192> values{};
@@ -248,6 +253,10 @@ public:
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* tip) override { *tip = nullptr; return E_NOTIMPL; }
     IFACEMETHODIMP GetCanonicalName(GUID* name) override { *name = __uuidof(Command); return S_OK; }
     IFACEMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) override {
+        if (!action_ && state && menuLevel() == NoMenus) {
+            *state = ECS_HIDDEN;
+            return S_OK;
+        }
         return selectionState(items, action_ ? *action_ : actions[1], state);
     }
     IFACEMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override {

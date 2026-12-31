@@ -223,7 +223,8 @@ void OperationsQueue::choose(BatchOperation operation, QStringList paths) {
 
 void OperationsQueue::add(BatchOperation operation, const QStringList& paths, const QString& output,
                           const ExtractOptions& settings, std::function<QString(const QString&, const QString&)> whenComplete) {
-    for (const auto& path : paths) {
+    for (const auto& input : paths) {
+        const auto path = QDir::cleanPath(input); // Folders dropped from Finder end with a slash.
         auto job = std::make_shared<Job>();
         job->operation = operation;
         job->input = path;
@@ -370,10 +371,8 @@ void OperationsQueue::dispatch() {
 
 void OperationsQueue::refreshFinder(const QString& path) {
     int progress = -2;
-    if (preference("prefs-finder", "show-progress-on-files", true).toBool()) {
-        for (const auto& job : jobs_) {
-            if (job->input == path && job->active) progress = std::max(progress, job->progress > 0 ? job->progress / 100 : -1);
-        }
+    for (const auto& job : jobs_) {
+        if (job->input == path && job->active) progress = std::max(progress, job->progress > 0 ? job->progress / 100 : -1);
     }
     publishFinderProgress(path, progress);
 }

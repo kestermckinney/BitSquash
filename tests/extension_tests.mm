@@ -66,18 +66,13 @@ void testFinderMenu() {
     copy.title = @"Removed";
     CHECK([finder presetForItem:copy kind:@"save"] == nil);
 
-    set(@"preferences/prefs-finder/always-list-both-kinds-of-preset", @YES);
-    CHECK([menu(archive) itemWithTitle:@"Compress With"] != nil);
-    CHECK([menu(text) itemWithTitle:@"Extract With"] != nil);
-    set(@"preferences/prefs-finder/only-the-default-action", @YES);
-    CHECK([titles(menu(archive)) isEqualToString:@"Extract…"]);
+    set(@"preferences/prefs-finder/right-click-menu", @1);
+    CHECK([titles(menu(archive)) isEqualToString:@"Open in BitSquash,Extract…,Extract To"]);
     CHECK([titles(menu(text)) isEqualToString:@"Compress…"]);
-    set(@"preferences/prefs-finder/only-the-default-action", nil);
-    set(@"preferences/prefs-finder/always-list-both-kinds-of-preset", nil);
-    set(@"preferences/prefs-finder/menu-when-i-right-click", @NO);
+    set(@"preferences/prefs-finder/right-click-menu", @0);
     CHECK(menu(text).numberOfItems == 0);
     CHECK(menu(text, FIMenuKindToolbarItemMenu).numberOfItems > 0);
-    set(@"preferences/prefs-finder/menu-when-i-right-click", nil);
+    set(@"preferences/prefs-finder/right-click-menu", nil);
 }
 
 void testSlides(NSURL* folder) {

@@ -1,6 +1,7 @@
 #include "SaveDialog.h"
 
 #include "HelpWindow.h"
+#include "MoreOptions.h"
 #include "Preferences.h"
 #include "PasswordSuggestion.h"
 #include "core/ArchiveAccess.h"
@@ -22,9 +23,13 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QDragEnterEvent>
+#include <QListWidget>
+#include <QMimeData>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -52,13 +57,65 @@ constexpr FormatChoice formats[]{
     {"TAR with compress", "tar.Z", ArchiveFormat::TarCompress},
 };
 
+class InputList final : public QListWidget {
+public:
+    explicit InputList(QWidget* parent) : QListWidget(parent) {
+        setAcceptDrops(true);
+        setSelectionMode(ExtendedSelection);
+        setDragDropMode(DropOnly);
+    }
+
+    void addPaths(const QStringList& paths) {
+        for (const auto& path : paths) {
+            // Folders dropped from Finder end with a slash.
+            const auto absolute = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+            if (findItems(absolute, Qt::MatchExactly).isEmpty()) addItem(absolute);
+        }
+    }
+
+    QStringList paths() const {
+        QStringList result;
+        for (int row = 0; row < count(); ++row) result << item(row)->text();
+        return result;
+    }
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if (event->mimeData()->hasUrls()) event->acceptProposedAction();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        if (event->mimeData()->hasUrls()) event->acceptProposedAction();
+    }
+
+    void dropEvent(QDropEvent* event) override {
+        QStringList paths;
+        for (const auto& url : event->mimeData()->urls()) {
+            if (url.isLocalFile()) paths << url.toLocalFile();
+        }
+        addPaths(paths);
+        if (!paths.isEmpty()) event->acceptProposedAction();
+    }
+};
+
+QString withoutSuffix(QString path) {
+    for (const auto& entry : formats) {
+        const QString suffix = QStringLiteral(".") + QLatin1String(entry.suffix);
+        if (path.endsWith(suffix, Qt::CaseInsensitive)) {
+            path.chop(suffix.size());
+            break;
+        }
+    }
+    return path;
+}
+
 } // namespace
 
 std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs, bool zipPreset,
-                                      bool encrypted, const QString& presetId, const QString& archiveName) {
+                                      bool encrypted, const QString& presetId) {
     QDialog dialog(parent);
-    dialog.setWindowTitle(QDialog::tr("Save Archive"));
-    dialog.resize(585, 690);
+    dialog.setWindowTitle(QDialog::tr("New Archive"));
+    dialog.resize(585, 430);
     auto* layout = new QVBoxLayout(&dialog);
     auto* scroll = new QScrollArea(&dialog);
     scroll->setWidgetResizable(true);
@@ -68,25 +125,59 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     layout->addWidget(scroll);
     auto* form = new QFormLayout(content);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow); // macOS keeps text fields short
-    const auto sourceFolder = QFileInfo(inputs.constFirst()).absolutePath();
-    const auto sourceName = !archiveName.isEmpty() ? archiveName : inputs.size() == 1
-        ? suggestedArchiveName(inputs.constFirst()) : QDialog::tr("Archive");
+    form->addRow(new QLabel(QDialog::tr("Drop files and folders here, or add them below."), &dialog));
+    auto* list = new InputList(&dialog);
+    list->setAccessibleName(QDialog::tr("Files to archive"));
+    list->setFixedHeight(96);
+    list->addPaths(inputs);
+    form->addRow(list);
+    auto* inputRow = new QHBoxLayout;
+    auto* addInputs = new QPushButton(QDialog::tr("Add Files…"), &dialog);
+    auto* addFolder = new QPushButton(QDialog::tr("Add Folder…"), &dialog);
+    auto* removeInputs = new QPushButton(QDialog::tr("Remove"), &dialog);
+    inputRow->addWidget(addInputs);
+    inputRow->addWidget(addFolder);
+    inputRow->addWidget(removeInputs);
+    inputRow->addStretch();
+    form->addRow(inputRow);
+    QObject::connect(addInputs, &QPushButton::clicked, &dialog, [&] {
+        list->addPaths(QFileDialog::getOpenFileNames(&dialog, QDialog::tr("Add Files")));
+    });
+    QObject::connect(addFolder, &QPushButton::clicked, &dialog, [&] {
+        const auto folder = QFileDialog::getExistingDirectory(&dialog, QDialog::tr("Add Folder"));
+        if (!folder.isEmpty()) list->addPaths({folder});
+    });
+    QObject::connect(removeInputs, &QPushButton::clicked, &dialog, [list] {
+        for (const auto* item : list->selectedItems()) delete list->takeItem(list->row(item));
+    });
+
+    // The suggested name follows the first file until the user types another one.
+    QString sourceFolder;
+    QString sourceName;
+    bool nameChosen = false;
+    const auto readInputs = [&] {
+        const auto paths = list->paths();
+        sourceFolder = paths.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                                       : QFileInfo(paths.constFirst()).absolutePath();
+        if (!nameChosen) sourceName = paths.size() == 1 ? suggestedArchiveName(paths.constFirst()) : QDialog::tr("Archive");
+    };
+    readInputs();
     const auto available = presets("save");
     auto* choosePreset = new QComboBox(&dialog);
     choosePreset->addItem(QDialog::tr("Custom"));
     for (const auto& preset : available) choosePreset->addItem(preset.name);
     form->addRow(QDialog::tr("Preset"), choosePreset);
+    auto* destination = new QLineEdit(&dialog);
+    destination->setText(QDir(sourceFolder).filePath(sourceName + ".zip"));
+    auto* browse = new QPushButton(QDialog::tr("Choose…"), &dialog);
+    auto* destRow = new QHBoxLayout;
+    destRow->addWidget(destination);
+    destRow->addWidget(browse);
+    form->addRow(QDialog::tr("Save as"), destRow);
+    auto* destinationLabel = qobject_cast<QLabel*>(form->labelForField(destRow));
     auto* format = new QComboBox(&dialog);
     for (const auto& entry : formats) format->addItem(QDialog::tr(entry.label));
     form->addRow(QDialog::tr("Format"), format);
-    auto* compression = new QComboBox(&dialog);
-    compression->addItems({QDialog::tr("Store"), QDialog::tr("Fast"), QDialog::tr("Normal"),
-                           QDialog::tr("High"), QDialog::tr("Maximum")});
-    compression->setCurrentIndex(2);
-    form->addRow(QDialog::tr("Compression"), compression);
-    auto* extraParameters = new QLineEdit(&dialog);
-    extraParameters->setPlaceholderText(QDialog::tr("7-Zip options, e.g. -m0=LZMA2 -mmt=4"));
-    form->addRow(QDialog::tr("Extra parameters"), extraParameters);
     auto* encrypt = new QCheckBox(QDialog::tr("Encrypt with AES-256"), &dialog);
     auto* password = new QLineEdit(&dialog);
     auto* confirmation = new QLineEdit(&dialog);
@@ -102,9 +193,23 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     form->addRow(suggest);
     form->addRow(remember);
     remember->setChecked(preference("prefs-passwords", "save-every-password-i-type", false).toBool());
+    const auto fit = [&] {
+        content->layout()->activate();
+        const int rest = dialog.height() - scroll->height(); // The buttons and the help line
+        dialog.resize(dialog.width(), std::min(content->sizeHint().height() + rest, 760));
+    };
+    auto* more = addMoreOptions(form, "create", fit);
+    auto* compression = new QComboBox(&dialog);
+    compression->addItems({QDialog::tr("Store"), QDialog::tr("Fast"), QDialog::tr("Normal"),
+                           QDialog::tr("High"), QDialog::tr("Maximum")});
+    compression->setCurrentIndex(2);
+    more->addRow(QDialog::tr("Compression"), compression);
+    auto* extraParameters = new QLineEdit(&dialog);
+    extraParameters->setPlaceholderText(QDialog::tr("7-Zip options, e.g. -m0=LZMA2 -mmt=4"));
+    more->addRow(QDialog::tr("Extra parameters"), extraParameters);
     auto* comment = new QPlainTextEdit(&dialog);
     comment->setFixedHeight(65);
-    form->addRow(QDialog::tr("ZIP comment"), comment);
+    more->addRow(QDialog::tr("ZIP comment"), comment);
     auto* split = new QSpinBox(&dialog);
     split->setRange(0, 1000000);
     split->setSpecialValueText(QDialog::tr("Single file"));
@@ -115,43 +220,35 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     auto* partRow = new QHBoxLayout;
     partRow->addWidget(split);
     partRow->addWidget(unit);
-    form->addRow(QDialog::tr("Split into parts"), partRow);
+    more->addRow(QDialog::tr("Split into parts"), partRow);
     const auto filters = archiveFilters();
     auto* filter = new QComboBox(&dialog);
     filter->addItem(QDialog::tr("No filter"));
     for (const auto& item : filters) filter->addItem(item.name, item.id);
-    form->addRow(QDialog::tr("Filter"), filter);
+    more->addRow(QDialog::tr("Filter"), filter);
     auto* rename = new QComboBox(&dialog);
     rename->addItems({QDialog::tr("Keep names"), QDialog::tr("Make safe for Windows"),
                       QDialog::tr("Spaces to underscores"), QDialog::tr("Underscores to spaces"),
                       QDialog::tr("Underscores and dots to spaces")});
-    form->addRow(QDialog::tr("Rename items"), rename);
+    more->addRow(QDialog::tr("Rename items"), rename);
     auto* omitRoot = new QCheckBox(QDialog::tr("Leave out the root folder if there is only one"), &dialog);
-    form->addRow(omitRoot);
+    more->addRow(omitRoot);
     auto* gitIgnore = new QCheckBox(QDialog::tr("Follow .gitignore files"), &dialog);
-    form->addRow(gitIgnore);
+    more->addRow(gitIgnore);
     auto* hidden = new QCheckBox(QDialog::tr("Include hidden files"), &dialog);
     auto* macFiles = new QCheckBox(QDialog::tr("Remove Mac-only files"), &dialog);
     auto* newestDate = new QCheckBox(QDialog::tr("Use the newest input’s modification date"), &dialog);
-    form->addRow(hidden);
-    form->addRow(macFiles);
-    form->addRow(newestDate);
+    more->addRow(hidden);
+    more->addRow(macFiles);
+    more->addRow(newestDate);
     auto* perItem = new QCheckBox(QDialog::tr("Create one archive per input"), &dialog);
-    form->addRow(perItem);
+    more->addRow(perItem);
     auto* moveOriginals = new QComboBox(&dialog);
     moveOriginals->addItems({QDialog::tr("Leave in Place"), QDialog::tr("Move to Trash"), QDialog::tr("Move to Folder…")});
-    form->addRow(QDialog::tr("Originals after saving"), moveOriginals);
+    more->addRow(QDialog::tr("Originals after saving"), moveOriginals);
     QString originalsFolder;
     auto* closeWhenDone = new QCheckBox(QDialog::tr("Close the window when done"), &dialog);
-    form->addRow(closeWhenDone);
-    auto* destination = new QLineEdit(&dialog);
-    destination->setText(QDir(sourceFolder).filePath(sourceName + ".zip"));
-    auto* browse = new QPushButton(QDialog::tr("Choose…"), &dialog);
-    auto* destRow = new QHBoxLayout;
-    destRow->addWidget(destination);
-    destRow->addWidget(browse);
-    form->addRow(QDialog::tr("Save as"), destRow);
-    auto* destinationLabel = qobject_cast<QLabel*>(form->labelForField(destRow));
+    more->addRow(closeWhenDone);
     QObject::connect(perItem, &QCheckBox::toggled, &dialog, [&, destinationLabel](bool enabled) {
         if (destinationLabel) destinationLabel->setText(enabled ? QDialog::tr("Output folder") : QDialog::tr("Save as"));
         if (enabled) destination->setText(QFileInfo(destination->text()).absolutePath());
@@ -166,6 +263,10 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         show->setEnabled(enabled);
         suggest->setEnabled(enabled);
         remember->setEnabled(enabled && preference("prefs-passwords", "use", 0).toInt() != 2);
+        for (auto* field : std::initializer_list<QWidget*>{password, confirmation, show, suggest, remember}) {
+            form->setRowVisible(field, enabled);
+        }
+        QTimer::singleShot(0, &dialog, fit);
     };
     const bool sevenZipAvailable = !sevenZipExecutable().isEmpty();
     auto updateFormat = [&](int index) {
@@ -178,14 +279,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         encrypt->setText(sevenZip ? QDialog::tr("Encrypt file contents and names") : QDialog::tr("Encrypt with AES-256"));
         updatePassword();
         if (perItem->isChecked()) return;
-        auto path = destination->text().trimmed();
-        for (const auto& entry : formats) {
-            const QString suffix = QStringLiteral(".") + QLatin1String(entry.suffix);
-            if (path.endsWith(suffix, Qt::CaseInsensitive)) {
-                path.chop(suffix.size());
-                break;
-            }
-        }
+        const auto path = withoutSuffix(destination->text().trimmed());
         if (!path.isEmpty()) destination->setText(path + '.' + QLatin1String(formats[index].suffix));
     };
     // Match compound suffixes before their component suffixes.
@@ -202,6 +296,12 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         confirmation->setText(suggestion);
         show->setChecked(true);
     });
+    const auto chooseName = [&] {
+        if (perItem->isChecked()) return;
+        sourceName = withoutSuffix(QFileInfo(destination->text().trimmed()).fileName());
+        nameChosen = true;
+    };
+    QObject::connect(destination, &QLineEdit::textEdited, &dialog, chooseName);
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
         if (perItem->isChecked()) {
             const auto output = QFileDialog::getExistingDirectory(&dialog, QDialog::tr("Choose Output Folder"), destination->text());
@@ -214,10 +314,28 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         picker.setAcceptMode(QFileDialog::AcceptSave);
         picker.setDefaultSuffix(suffix);
         picker.setOption(QFileDialog::DontConfirmOverwrite);
-        if (picker.exec() == QDialog::Accepted) destination->setText(picker.selectedFiles().constFirst());
+        if (picker.exec() != QDialog::Accepted) return;
+        destination->setText(picker.selectedFiles().constFirst());
+        chooseName();
     });
 
-    CompletionControl completion(form);
+    CompletionControl completion(more);
+    const auto presetFolder = [&](const Preset& preset) {
+        const int location = presetValue("save", preset, "save-to", 0).toInt();
+        return location == 2 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
+            : location == 3 ? presetValue("save", preset, "chosen-folder", sourceFolder).toString() : sourceFolder;
+    };
+    const auto presetName = [&](int index) {
+        auto name = sourceName;
+        if (index && !nameChosen) {
+            const auto now = QDateTime::currentDateTime();
+            name = presetValue("save", available[index - 1], "file-name", sourceName).toString().trimmed();
+            name.replace("[name]", sourceName).replace("[date]", now.date().toString(Qt::ISODate))
+                .replace("[time]", now.time().toString("HH-mm-ss")).replace("[user]", qEnvironmentVariable("USER"));
+            if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) name = sourceName;
+        }
+        return name + '.' + QLatin1String(formats[format->currentIndex()].suffix);
+    };
     int unavailableEncryption = 0;
     auto applyPreset = [&](int index) {
         if (!index) {
@@ -250,21 +368,20 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
         unit->setCurrentIndex(std::clamp(value("unit", 1).toInt(), 0, 2));
         completion.setAction(value("completion-action", 0).toInt(), value("completion-argument").toString());
         filter->setCurrentIndex(std::clamp(presetFilterIndex("save", preset), 0, filter->count() - 1));
-        const int location = value("save-to", 0).toInt();
-        const auto folder = location == 2 ? QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
-            : location == 3 ? value("chosen-folder", sourceFolder).toString() : sourceFolder;
         perItem->setChecked(value("make-one-archive-per-item-in-the-queue").toBool());
-        auto filename = value("file-name", sourceName).toString().trimmed();
-        const auto now = QDateTime::currentDateTime();
-        filename.replace("[name]", sourceName).replace("[date]", now.date().toString(Qt::ISODate))
-            .replace("[time]", now.time().toString("HH-mm-ss")).replace("[user]", qEnvironmentVariable("USER"));
-        if (filename.isEmpty() || filename == "." || filename == ".." || filename.contains('/') || filename.contains('\\')) {
-            filename = sourceName;
-        }
-        const auto filenameWithExtension = filename + '.' + QLatin1String(formats[format->currentIndex()].suffix);
-        destination->setText(perItem->isChecked() ? folder : QDir(folder).filePath(filenameWithExtension));
+        const auto folder = presetFolder(preset);
+        destination->setText(perItem->isChecked() ? folder : QDir(folder).filePath(presetName(index)));
     };
     QObject::connect(choosePreset, &QComboBox::currentIndexChanged, &dialog, applyPreset);
+    const auto inputsChanged = [&] {
+        readInputs();
+        if (nameChosen) return;
+        // Moving the archive must not reset the other options, so only its path changes.
+        const auto folder = choosePreset->currentIndex() ? presetFolder(available[choosePreset->currentIndex() - 1]) : sourceFolder;
+        destination->setText(perItem->isChecked() ? folder : QDir(folder).filePath(presetName(choosePreset->currentIndex())));
+    };
+    QObject::connect(list->model(), &QAbstractItemModel::rowsInserted, &dialog, inputsChanged);
+    QObject::connect(list->model(), &QAbstractItemModel::rowsRemoved, &dialog, inputsChanged);
     auto activePreset = presetId;
     if (activePreset.isEmpty() && !encrypted &&
         (zipPreset || preference("prefs-advanced", "start-the-save-dialog-with-the-default-preset", true).toBool())) {
@@ -277,6 +394,12 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     addHelpButton(buttons, HelpTopic::CreateArchive);
+    auto* create = buttons->button(QDialogButtonBox::Save);
+    create->setText(QDialog::tr("Create"));
+    const auto allowCreate = [list, create] { create->setEnabled(list->count() > 0); };
+    QObject::connect(list->model(), &QAbstractItemModel::rowsInserted, &dialog, allowCreate);
+    QObject::connect(list->model(), &QAbstractItemModel::rowsRemoved, &dialog, allowCreate);
+    allowCreate();
     auto* store = buttons->addButton(QDialog::tr("Save Preset…"), QDialogButtonBox::ActionRole);
     QObject::connect(store, &QPushButton::clicked, &dialog, [&] {
         bool accepted = false;
@@ -314,7 +437,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
             problem = QDialog::tr("Type the same nonempty password twice.");
         }
         if (!problem.isEmpty()) {
-            QMessageBox::warning(&dialog, QDialog::tr("Save Archive"), problem);
+            QMessageBox::warning(&dialog, QDialog::tr("New Archive"), problem);
             return;
         }
         if (!perItem->isChecked() && split->value() == 0 && QFileInfo::exists(path) &&
@@ -327,6 +450,7 @@ std::optional<SaveRequest> chooseSave(QWidget* parent, const QStringList& inputs
     if (dialog.exec() != QDialog::Accepted) return std::nullopt;
 
     SaveRequest result;
+    result.inputs = list->paths();
     result.path = destination->text().trimmed();
     result.format = formats[format->currentIndex()].format;
     result.suffix = QLatin1String(formats[format->currentIndex()].suffix);

@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 #include "core/AppLink.h"
 #include "platform/DesktopServices.h"
 
@@ -81,9 +82,8 @@ public:
     void showWindow(bs::MainWindow& window) {
         window_ = &window;
         // Without the window there must be another way to reach the app.
-        const bool reachable = window_->hasMenuBarIcon() || bs::preference("prefs-general", "open-the-drop-bar", false).toBool();
-        if (!reachable || bs::preference("prefs-general", "open-an-empty-archive-window", true).toBool()) window_->show();
-        else if (window_->hasMenuBarIcon()) bs::setDockIconVisible(false);
+        if (!window_->hasMenuBarIcon() || bs::preference("prefs-general", "open-an-empty-archive-window", true).toBool()) window_->show();
+        else bs::setDockIconVisible(false);
         for (const auto& request : std::exchange(pending_, {})) {
             QTimer::singleShot(0, this, [this, request] { open(request); });
         }
@@ -133,6 +133,7 @@ int main(int argc, char* argv[]) {
     app.setApplicationVersion(QStringLiteral(BITSQUASH_VERSION));
     app.setQuitOnLastWindowClosed(bs::preference("prefs-general", "quit-when-the-last-window-closes", false).toBool());
     bs::registerScripts();
+    bs::convertMenuSettings();
     bs::publishPresets();
     bs::appLinkKey();
 #ifndef Q_OS_MACOS
@@ -140,6 +141,7 @@ int main(int argc, char* argv[]) {
     app.setWindowIcon(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")));
 #endif
 
+    bs::followColorScheme(app);
     bs::MainWindow window;
     app.showWindow(window);
     if (app.arguments().size() > 1) {

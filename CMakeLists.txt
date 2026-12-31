@@ -77,21 +77,22 @@ endif()
 add_library(bitsquash-ui STATIC
     src/ui/MainWindow.cpp
     src/ui/ArchiveMenus.cpp
-    src/ui/ArchiveDraft.cpp
     src/ui/ArchiveFilters.cpp
     src/ui/AppSetup.cpp
     src/ui/ChecksumsDialog.cpp
     src/ui/CompletionAction.cpp
-    src/ui/DropBar.cpp
     src/ui/ExtractDialog.cpp
     src/ui/Favorites.cpp
     src/ui/FileRules.cpp
     src/ui/HelpLine.cpp
     src/ui/HelpWindow.cpp
+    src/ui/MoreOptions.cpp
     src/ui/OperationsQueue.cpp
     src/ui/SaveDialog.cpp
     src/ui/Slideshow.cpp
+    src/ui/Theme.cpp
     src/ui/Transcript.cpp
+    src/ui/TrayIcon.cpp
     src/ui/Updates.cpp
     src/ui/Passwords.cpp
     src/ui/ArchiveScreen.cpp
@@ -302,12 +303,16 @@ set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;
 # Makes the pictures in help/images from the real windows. Run it by hand:
 # cmake --build build/debug --target help-pictures
 # ---------------------------------------------------------------------------
-if(APPLE AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
-    add_executable(bitsquash-help-pictures EXCLUDE_FROM_ALL tools/help_pictures.cpp tools/help_quick_look.mm extensions/macos/Preset.mm)
-    target_compile_options(bitsquash-help-pictures PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-    target_compile_definitions(bitsquash-help-pictures PRIVATE BITSQUASH_SETTINGS_DOMAIN="org.bitsquash.HelpPictures")
-    target_link_libraries(bitsquash-help-pictures PRIVATE bitsquash-ui
-        "-framework AppKit" "-framework QuickLookUI" "-framework UniformTypeIdentifiers")
+if((APPLE OR WIN32) AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    add_executable(bitsquash-help-pictures EXCLUDE_FROM_ALL tools/help_pictures.cpp)
+    target_link_libraries(bitsquash-help-pictures PRIVATE bitsquash-ui)
+    if(APPLE)
+        target_sources(bitsquash-help-pictures PRIVATE tools/help_quick_look.mm extensions/macos/Preset.mm)
+        target_compile_options(bitsquash-help-pictures PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+        target_compile_definitions(bitsquash-help-pictures PRIVATE BITSQUASH_SETTINGS_DOMAIN="org.bitsquash.HelpPictures")
+        target_link_libraries(bitsquash-help-pictures PRIVATE
+            "-framework AppKit" "-framework QuickLookUI" "-framework UniformTypeIdentifiers")
+    endif()
     qt_add_resources(bitsquash-help-pictures bitsquash_help_runtime_assets PREFIX "/bitsquash" FILES src/ui/runtime.html)
     add_custom_target(help-pictures
         COMMAND bitsquash-help-pictures "${CMAKE_CURRENT_SOURCE_DIR}/help/images"

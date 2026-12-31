@@ -4,7 +4,6 @@
 #include "core/Presets.h"
 #include "PreferencesDialog.h"
 #include "Preferences.h"
-#include "platform/DesktopServices.h"
 #include <QFile>
 #include <QWebChannel>
 
@@ -78,15 +77,20 @@ ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
     load(runtimePage);
 }
 
+bool viewChoice(const QString& name) {
+    return QSettings().value(name, name == "path-bar" || name == "inspector").toBool();
+}
+
 void ArchiveScreen::setArchive(const QJsonObject& archive) {
     archive_ = archive;
-    const QSettings settings;
     archive_["viewPreferences"] = QJsonObject{
-        {"hidden", settings.value("hidden", false).toBool()},
-        {"flatFolders", settings.value("flat-folders", false).toBool()},
-        {"pathBar", settings.value("path-bar", true).toBool()},
+        {"hidden", viewChoice("hidden")},
+        {"flatFolders", viewChoice("flat-folders")},
+        {"pathBar", viewChoice("path-bar")},
+        {"sidebar", viewChoice("sidebar")},
+        {"inspector", viewChoice("inspector")},
+        {"hiddenColumns", QSettings().value("hidden-columns", "3,4").toString()},
         {"packages", preference("prefs-files", "open-packages-like-folders", false).toBool()},
-        {"quickClicks", preference("prefs-advanced", "one-click-runs-save-extract-and-view-hold-for-menu", false).toBool()},
         {"binarySizes", preference("prefs-advanced", "show-sizes-in-kib-mib-and-gib", false).toBool()}
     };
     renderArchive();
@@ -112,6 +116,12 @@ void ArchiveScreen::setFavorites(const QJsonArray& favorites) {
     if (!loaded_) return;
     const auto json = QJsonDocument(favorites).toJson(QJsonDocument::Compact);
     page()->runJavaScript(QStringLiteral("window.bitSquashFavorites?.(%1)").arg(QString::fromUtf8(json)));
+}
+
+void ArchiveScreen::setRecent(const QJsonArray& paths) {
+    archive_["recent"] = paths;
+    const auto json = QJsonDocument(paths).toJson(QJsonDocument::Compact);
+    page()->runJavaScript(QStringLiteral("window.bitSquashRecent?.(%1)").arg(QString::fromUtf8(json)));
 }
 
 void ArchiveScreen::renderArchive() {
@@ -171,8 +181,6 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
             }
         };
         if (key == "prefs-files/open-packages-like-folders") apply("packages");
-        if (key == "prefs-advanced/one-click-runs-save-extract-and-view-hold-for-menu") apply("quick-clicks");
-        if (key.startsWith("prefs-finder/")) notifyFinderSettings();
         if (key.isEmpty() || key.contains("-presets")) publishPresets();
         if (key == "prefs-advanced/show-sizes-in-kib-mib-and-gib") {
             if (auto* browser = parent->findChild<ArchiveScreen*>()) {

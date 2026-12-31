@@ -52,7 +52,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
-    void buildMenus(QMenu* file, QMenu* view);
+    void buildMenus();
     void runMenuCommand(const QString& action, const QString& place = {});
     void selectPath(const QString& path);
     void selectPaths(const QStringList& paths);
@@ -100,7 +100,6 @@ private:
     void appendTranscript(const QString& message, const QString& archive = {});
     OperationsQueue* operationsQueue();
     void showQueue();
-    void showDropBar();
     void updateMenuBarIcon();
     void quitApplication();
     void toggleCollectMode();
@@ -119,8 +118,10 @@ private:
     void extractPreset(const QString& directory);
     QString dataPath() const;
     void addRecent(const QString& path);
+    void setRecent(const QStringList& paths);
+    void updateRecentMenu();
     void createArchive(QStringList inputs = {}, bool zipPreset = false, bool encrypted = false,
-                       const QString& presetId = {}, bool reviewInputs = false);
+                       const QString& presetId = {});
     void extractArchive(const QString& presetId = {});
     void testArchive();
     void filterEntries(const QString& query);
@@ -178,10 +179,7 @@ private:
     bool thumbnailsRunning_ = false;
     QString pendingThumbnails_;
     unsigned previewRevision_ = 0;
-    QAction* open_ = nullptr;
-    QAction* create_ = nullptr;
-    QAction* extract_ = nullptr;
-    QAction* test_ = nullptr;
+    QHash<QString, QAction*> commands_; // Menu items by the command they run
     QMenu* recent_ = nullptr;
     QTreeWidget* tree_ = nullptr;
 

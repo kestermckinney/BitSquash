@@ -3,6 +3,8 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "WinMessages.nsh"
+!include "Sections.nsh"
 
 !ifndef BITSQUASH_BUILD
     !error "Pass the configured CMake build folder as BITSQUASH_BUILD."
@@ -36,15 +38,17 @@ ShowInstDetails show
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-Function .onInit
-    SetRegView 64
-FunctionEnd
-
 Function un.onInit
     SetRegView 64
 FunctionEnd
 
-Section "BitSquash"
+; Puts the folder of the bitsquash command on the PATH of the user, or takes it off.
+!macro CommandLinePath mode
+    ExecWait '$\"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe$\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $\"$INSTDIR\app\CommandLine.ps1$\" -Mode ${mode} -Folder $\"$INSTDIR\bin$\"' $0
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+!macroend
+
+Section "BitSquash" SecApp
     SectionIn RO
     SetShellVarContext current
     SetRegView 64
@@ -62,6 +66,7 @@ Section "BitSquash"
     SetOutPath "$INSTDIR\app.next"
     ClearErrors
     File /r "${BITSQUASH_BUILD}\deploy\Release\*"
+    File "CommandLine.ps1"
     ${If} ${Errors}
         SetOutPath "$INSTDIR"
         RMDir /r "$INSTDIR\app.next"
@@ -149,7 +154,7 @@ SectionEnd
     !insertmacro ClassicArchiveTypes "remove"
 !macroend
 
-Section "File Explorer integration"
+Section "Explorer Menus" SecMenus
     SetRegView 64
 !ifdef BITSQUASH_SIGNED_MSIX
     SetOutPath "$INSTDIR\app"
@@ -204,7 +209,7 @@ SectionEnd
     !insertmacro PreviewType "${mode}" ".xz" "PreviousPreview.xz"
 !macroend
 
-Section /o "Archive previews in File Explorer"
+Section /o "Explorer Previews" SecPreviews
     SetRegView 64
     WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "" "BitSquash Archive Preview"
     WriteRegStr HKCU "Software\Classes\CLSID\${PREVIEW_CLSID}" "AppID" "{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}"
@@ -221,6 +226,45 @@ Section /o "Archive previews in File Explorer"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
+Section /o "Command Line" SecCommandLine
+    ; A folder of its own, because the app folder has BitSquash.exe, which would open the window.
+    SetOutPath "$INSTDIR\bin"
+    File "bitsquash.cmd"
+    SetOutPath "$INSTDIR"
+    !insertmacro CommandLinePath Install
+    ${If} $0 != 0
+        DetailPrint "Could not add the bitsquash command to the PATH."
+    ${EndIf}
+SectionEnd
+
+; Setup starts with the command line ticked when it is installed. Clearing the box removes it.
+Section "-RemoveCommandLine"
+    ${IfNot} ${SectionIsSelected} ${SecCommandLine}
+    ${AndIf} ${FileExists} "$INSTDIR\bin\bitsquash.cmd"
+        !insertmacro CommandLinePath Uninstall
+        Delete "$INSTDIR\bin\bitsquash.cmd"
+        RMDir "$INSTDIR\bin"
+    ${EndIf}
+SectionEnd
+
+Function .onInit
+    SetRegView 64
+    ${If} ${FileExists} "$INSTDIR\bin\bitsquash.cmd"
+        !insertmacro SelectSection ${SecCommandLine}
+    ${EndIf}
+FunctionEnd
+
+LangString DescApp ${LANG_ENGLISH} "The BitSquash app, with shortcuts on the desktop and in the Start menu. Always installed."
+LangString DescMenus ${LANG_ENGLISH} "Adds BitSquash to the menu you see when you right-click files, folders and archives in File Explorer."
+LangString DescPreviews ${LANG_ENGLISH} "Shows what is inside ZIP, 7z and TAR archives in the Preview pane of File Explorer. Press Alt+P there to show the pane."
+LangString DescCommandLine ${LANG_ENGLISH} "Lets you type bitsquash in Command Prompt, PowerShell or a script to work with archives. Adds a folder to your PATH."
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} $(DescApp)
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecMenus} $(DescMenus)
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecPreviews} $(DescPreviews)
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecCommandLine} $(DescCommandLine)
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
 Section "Uninstall"
     SetShellVarContext current
     SetRegView 64
@@ -230,6 +274,11 @@ Section "Uninstall"
             SetErrorLevel 1
             Abort "Could not unregister the BitSquash Explorer package."
         ${EndIf}
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\bin\bitsquash.cmd"
+        !insertmacro CommandLinePath Uninstall
+        Delete "$INSTDIR\bin\bitsquash.cmd"
+        RMDir "$INSTDIR\bin"
     ${EndIf}
     Delete "$DESKTOP\BitSquash.lnk"
     Delete "$SMPROGRAMS\BitSquash\BitSquash.lnk"

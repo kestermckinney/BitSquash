@@ -1,5 +1,6 @@
 #include "AppLink.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QUrlQuery>
 
@@ -30,7 +31,8 @@ AppLink parseAppLink(const QUrl& url) {
 #else
         const bool absolute = path.startsWith('/');
 #endif
-        if (absolute && QFileInfo::exists(path)) link.files << path;
+        // Finder ends the address of a folder with a slash, which would leave its name empty.
+        if (absolute && QFileInfo::exists(path)) link.files << QDir::cleanPath(path);
         else link.missing = true;
     };
     const auto path = url.path(QUrl::FullyDecoded);
