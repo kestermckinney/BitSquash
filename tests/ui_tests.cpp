@@ -75,11 +75,15 @@
 #include <QtTest>
 
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <set>
 
 namespace {
@@ -201,6 +205,9 @@ private slots:
     void favoritesAndFileRulesDialogs();
     void archiveFilterDialogActions();
     void operationsQueueButtonsAndDrop();
+    void operationsQueuePauseResumeAndCancelRunning();
+    void operationsQueueSchedulesAndNamesOutputs();
+    void operationsQueueObservesExtraction();
     void transcriptDialogActions();
     void slideshowControls();
     void benchmarkArchive();
@@ -3222,6 +3229,269 @@ void UiTests::operationsQueueButtonsAndDrop() {
     QCOMPARE(table->item(4, 2)->text(), QStringLiteral("Complete"));
     QVERIFY(messages.size() >= 5);
     QSettings().remove("preferences/prefs-advanced/jobs-at-once");
+}
+
+void UiTests::operationsQueuePauseResumeAndCancelRunning() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    // Random bytes deflate slowly enough to pause and cancel while the job is active.
+    QByteArray payload(36 * 1024 * 1024, Qt::Uninitialized);
+    std::uint32_t state = 0x9e3779b9u;
+    for (char& byte : payload) {
+        state = state * 1664525u + 1013904223u;
+        byte = static_cast<char>(state >> 24);
+    }
+    const auto source = temp.filePath("slow.txt");
+    QVERIFY(writeText(source, payload));
+
+    QSettings settings;
+    settings.setValue("preferences/prefs-advanced/jobs-at-once", 0);
+    QStringList messages;
+    bs::OperationsQueue queue(nullptr, [&messages](const QString& message, const QString&) { messages << message; });
+    queue.show();
+    auto* table = queue.findChild<QTableWidget*>();
+    QVERIFY(table);
+    auto* pause = findButton(&queue, "Pause");
+    auto* cancel = findButton(&queue, "Cancel Job");
+    QVERIFY(pause && cancel);
+
+    const auto target = temp.filePath("slow.txt.zip");
+    queue.add(bs::BatchOperation::Compress, {source}, temp.path());
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Running"));
+    table->selectRow(0);
+    QVERIFY(pause->isEnabled());
+    QVERIFY(cancel->isEnabled());
+    pause->click();
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Paused"));
+    QCOMPARE(pause->text(), QStringLiteral("Resume"));
+    QTest::qWait(150);
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Paused"));
+    QVERIFY(!QFileInfo::exists(target));
+    QVERIFY(queue.hasWork());
+
+    pause->click();
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Running"));
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Complete"));
+    QVERIFY(QFileInfo::exists(target));
+    auto archive = bs::ArchiveReader::open(target.toStdString());
+    QVERIFY(archive);
+    QVERIFY(archive.value().test(""));
+    QVERIFY(QDir(temp.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+    QVERIFY(QFile::remove(target));
+
+    // Declining the confirmation leaves the running job alone; accepting cancels it.
+    queue.add(bs::BatchOperation::Compress, {source}, temp.path());
+    QCOMPARE(table->rowCount(), 2);
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Running"));
+    table->selectRow(1);
+    bool asked = false;
+    QTimer::singleShot(0, [&asked] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            asked = true;
+            if (auto* no = box->button(QMessageBox::No)) no->click();
+            else box->reject();
+        }
+    });
+    cancel->click();
+    QVERIFY(asked);
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Running"));
+
+    asked = false;
+    bool accepted = false;
+    QTimer::singleShot(0, [&asked, &accepted] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            asked = true;
+            if (auto* yes = box->button(QMessageBox::Yes)) {
+                accepted = true;
+                yes->click();
+            } else box->accept();
+        }
+    });
+    cancel->click();
+    QVERIFY(asked);
+    QVERIFY(accepted);
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Cancelled"));
+    QVERIFY(!QFileInfo::exists(target));
+    QVERIFY(QDir(temp.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+    QVERIFY(!messages.isEmpty());
+    settings.remove("preferences/prefs-advanced/jobs-at-once");
+}
+
+void UiTests::operationsQueueSchedulesAndNamesOutputs() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QSettings settings;
+    const auto key = QStringLiteral("preferences/prefs-advanced/jobs-at-once");
+    settings.setValue(key, 3); // Three jobs at once.
+    QStringList messages;
+    bs::OperationsQueue queue(nullptr, [&messages](const QString& message, const QString&) { messages << message; });
+    queue.show();
+    auto* table = queue.findChild<QTableWidget*>();
+    QVERIFY(table);
+    QStringList inputs;
+    for (int index = 0; index < 4; ++index) {
+        const auto path = temp.filePath(QStringLiteral("job%1.txt").arg(index));
+        QVERIFY(writeText(path, "data"));
+        inputs << path;
+    }
+    queue.add(bs::BatchOperation::Compress, inputs, temp.path());
+    QCOMPARE(table->rowCount(), 4);
+    for (int row = 0; row < 3; ++row) QCOMPARE(table->item(row, 2)->text(), QStringLiteral("Running"));
+    QCOMPARE(table->item(3, 2)->text(), QStringLiteral("Waiting"));
+    QTRY_VERIFY(!queue.hasWork());
+    for (int row = 0; row < 4; ++row) {
+        QCOMPARE(table->item(row, 2)->text(), QStringLiteral("Complete"));
+        QVERIFY(QFileInfo::exists(inputs.at(row) + ".zip"));
+    }
+
+    // With one job at a time, a queued job waits and then runs when a slot frees up.
+    settings.setValue(key, 1);
+    const auto firstSeq = temp.filePath("seq0.txt");
+    const auto secondSeq = temp.filePath("seq1.txt");
+    QVERIFY(writeText(firstSeq, "0"));
+    QVERIFY(writeText(secondSeq, "1"));
+    queue.add(bs::BatchOperation::Compress, {firstSeq, secondSeq}, temp.path());
+    QCOMPARE(table->rowCount(), 6);
+    QCOMPARE(table->item(4, 2)->text(), QStringLiteral("Running"));
+    QCOMPARE(table->item(5, 2)->text(), QStringLiteral("Waiting"));
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(4, 2)->text(), QStringLiteral("Complete"));
+    QCOMPARE(table->item(5, 2)->text(), QStringLiteral("Complete"));
+    QVERIFY(QFileInfo::exists(firstSeq + ".zip"));
+    QVERIFY(QFileInfo::exists(secondSeq + ".zip"));
+
+    // An existing output is refused, not replaced, and the job fails without running.
+    const auto duplicate = temp.filePath("dup.txt");
+    const auto duplicateTarget = temp.filePath("dup.txt.zip");
+    QVERIFY(writeText(duplicate, "new"));
+    QVERIFY(writeText(duplicateTarget, "keep"));
+    int row = table->rowCount();
+    queue.add(bs::BatchOperation::Compress, {duplicate}, temp.path());
+    QCOMPARE(table->rowCount(), row + 1);
+    QCOMPARE(table->item(row, 2)->text(), QStringLiteral("Failed"));
+    QVERIFY(table->item(row, 2)->toolTip().contains("already exists"));
+    QCOMPARE(readText(duplicateTarget), QByteArray("keep"));
+    QVERIFY(!queue.hasWork());
+
+    // The same output queued twice refuses the second copy while the first owns it.
+    const auto queued = temp.filePath("queued.txt");
+    QVERIFY(writeText(queued, "queued"));
+    row = table->rowCount();
+    queue.add(bs::BatchOperation::Compress, {queued}, temp.path());
+    queue.add(bs::BatchOperation::Compress, {queued}, temp.path());
+    QCOMPARE(table->rowCount(), row + 2);
+    QCOMPARE(table->item(row, 2)->text(), QStringLiteral("Running"));
+    QCOMPARE(table->item(row + 1, 2)->text(), QStringLiteral("Failed"));
+    QVERIFY(table->item(row + 1, 2)->toolTip().contains("already exists or is queued"));
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(row, 2)->text(), QStringLiteral("Complete"));
+    QVERIFY(QFileInfo::exists(queued + ".zip"));
+
+    // Extracting selected items numbers a second output instead of refusing it.
+    settings.setValue(key, 0);
+    const auto one = temp.filePath("one.txt");
+    const auto two = temp.filePath("two.txt");
+    QVERIFY(writeText(one, "one"));
+    QVERIFY(writeText(two, "two"));
+    const auto archivePath = temp.filePath("photos.zip");
+    QVERIFY(bs::createArchive(archivePath.toStdString(), {one.toStdString(), two.toStdString()}, bs::ArchiveFormat::Zip));
+    const auto output = temp.filePath("numbered");
+    QVERIFY(QDir().mkpath(output));
+    bs::ExtractOptions only;
+    only.onlyPaths = {"one.txt"};
+    row = table->rowCount();
+    queue.add(bs::BatchOperation::Extract, {archivePath}, output, only);
+    queue.add(bs::BatchOperation::Extract, {archivePath}, output, only);
+    QCOMPARE(table->rowCount(), row + 2);
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(row, 2)->text(), QStringLiteral("Complete"));
+    QCOMPARE(table->item(row + 1, 2)->text(), QStringLiteral("Complete"));
+    const auto firstTarget = QDir(output).filePath("photos.zip.contents");
+    const auto secondTarget = QDir(output).filePath("photos.zip 2.contents");
+    QCOMPARE(readText(firstTarget + "/one.txt"), QByteArray("one"));
+    QCOMPARE(readText(secondTarget + "/one.txt"), QByteArray("one"));
+    QVERIFY(!QFileInfo::exists(firstTarget + "/two.txt"));
+    QVERIFY(!QFileInfo::exists(secondTarget + "/two.txt"));
+    settings.remove(key);
+}
+
+void UiTests::operationsQueueObservesExtraction() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    struct Gate {
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool release = false;
+        bool wokeForCancel = false;
+    };
+    auto gate = std::make_shared<Gate>();
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    auto future = bs::runArchiveJob([gate, cancel](bs::ProgressCallback) {
+        // The queue's Cancel button only stores the shared flag; real jobs poll it too.
+        std::unique_lock lock(gate->mutex);
+        while (!gate->release && !cancel->load()) gate->changed.wait_for(lock, std::chrono::milliseconds(5));
+        if (cancel->load()) {
+            gate->wokeForCancel = true;
+            return bs::Status::failure(1, "cancelled");
+        }
+        return bs::Status::ok();
+    });
+    bs::OperationsQueue queue(nullptr, [](const QString&, const QString&) {});
+    queue.show();
+    auto* table = queue.findChild<QTableWidget*>();
+    QVERIFY(table);
+    queue.observeExtraction(temp.filePath("tracked.zip"), temp.filePath("tracked.zip.contents"), future, cancel);
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("tracked.zip"));
+    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("Extract"));
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Running"));
+    QVERIFY(queue.hasWork());
+    table->selectRow(0);
+    auto* pause = findButton(&queue, "Pause");
+    auto* cancelButton = findButton(&queue, "Cancel Job");
+    QVERIFY(pause && cancelButton);
+    QVERIFY(!pause->isEnabled());
+    QVERIFY(cancelButton->isEnabled());
+    QVERIFY(!findButton(&queue, "Enter Password…")->isEnabled());
+    QVERIFY(!findButton(&queue, "Show Result")->isEnabled());
+
+    bool asked = false;
+    QTimer::singleShot(0, [&asked] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            asked = true;
+            if (auto* yes = box->button(QMessageBox::Yes)) yes->click();
+            else box->accept();
+        }
+    });
+    cancelButton->click();
+    QVERIFY(asked);
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Cancelled"));
+    QVERIFY(cancel->load());
+    {
+        std::lock_guard lock(gate->mutex);
+        QVERIFY(gate->wokeForCancel);
+    }
+    table->selectRow(0);
+    QVERIFY(!findButton(&queue, "Cancel Job")->isEnabled());
+    QVERIFY(!findButton(&queue, "View Error")->isEnabled());
+
+    auto done = bs::runArchiveJob([](bs::ProgressCallback progress) {
+        progress(1, 1);
+        return bs::Status::ok();
+    });
+    queue.observeExtraction(temp.filePath("done.zip"), temp.filePath("done.zip.contents"), done);
+    QCOMPARE(table->rowCount(), 2);
+    QTRY_VERIFY(!queue.hasWork());
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("Complete"));
+    QCOMPARE(table->item(1, 3)->text(), QStringLiteral("100%"));
+    table->selectRow(1);
+    QVERIFY(findButton(&queue, "Show Result")->isEnabled());
+    QVERIFY(!findButton(&queue, "Pause")->isEnabled());
+    QVERIFY(!findButton(&queue, "Cancel Job")->isEnabled());
 }
 
 void UiTests::transcriptDialogActions() {
