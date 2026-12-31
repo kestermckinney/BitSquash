@@ -78,7 +78,11 @@ void MainWindow::showTranscript() {
     auto* sort = new QComboBox(dialog);
     sort->addItems({tr("Sort by Date"), tr("Sort by Name")});
     toolbar->addWidget(sort);
+#ifdef Q_OS_LINUX
+    auto* reveal = new QPushButton(tr("Show in Files"), dialog);
+#else
     auto* reveal = new QPushButton(tr("Show in Finder"), dialog);
+#endif
     toolbar->addWidget(reveal);
     auto* remove = new QPushButton(tr("Move Log to Trash"), dialog);
     toolbar->addWidget(remove);

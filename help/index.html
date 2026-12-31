@@ -76,6 +76,7 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <a href="#queue"><b>Work on several archives</b><span>Extract, compress or test many files in one go.</span></a>
 <a href="#explorer"><b>Use BitSquash in File Explorer</b><span>Compress, extract, and preview archives on Windows.</span></a>
 <a href="#finder"><b>Use BitSquash in Finder</b><span>Right-click to compress, press Space to look inside.</span></a>
+<a href="#gnome-files"><b>Use BitSquash in GNOME Files</b><span>Right-click on Fedora, Debian and Ubuntu, and preview archives with Sushi.</span></a>
 </div></div>
 <div class="body">
 <h2>Find help while you work</h2>
@@ -327,6 +328,22 @@ code{font:14px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 <ul><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
 </div></article>
 
+<article id="gnome-files" data-group="Save time" data-title="Use BitSquash in GNOME Files">
+<div class="hd"><h1>Use BitSquash in GNOME Files</h1><p>Right-click archives and files on GNOME, and press Space to look inside an archive with Sushi.</p></div>
+<div class="body">
+<h2>Enable the GNOME integration</h2>
+<p>On Fedora install the <code>bitsquash-gnome</code> RPM; on Debian and Ubuntu install the <code>bitsquash-gnome</code> DEB. The package installs the GNOME Files extension and needs the <code>nautilus-python</code> package. After installing or updating, restart Files once with <code>nautilus -q</code>.</p>
+<h2>Right-click files or archives</h2>
+<p>The menu only appears for local files. With <b>Basic Menus</b> you can open an archive, compress files and folders, extract an archive with a dialog, or choose <b>Extract Here</b>. With <b>Advanced Menus</b> you also get saved presets, <b>Extract to Desktop</b>, <b>Test Archive</b> and <b>Collect Checksums</b>. Right-click the background of a folder to compress that folder.</p>
+<h2>Preview an archive</h2>
+<p>Select an archive in GNOME Files and press <kbd>Space</kbd>. Sushi 51 or later previews the image, PDF and text files inside the archive in turn, folder by folder, with the file list below for the folder or archive. Use the Previous, Play/Pause and Next buttons to move through the files, or click a file in the list. Files over 50 MB show a warning instead, and only the first 256 KB of a text file is shown. Passwords are never requested in the preview: encrypted files show a message, and you can open them in BitSquash from the Files menu. The first 500 entries are listed; use <b>Open in BitSquash</b> from the context menu to see the whole archive.</p>
+<h2>Choose the menu level</h2>
+<p>Open <b>Settings</b>, click <b>Integration</b> and then <b>GNOME Files</b>. Choose <b>No Menus</b>, <b>Basic Menus</b> or <b>Advanced Menus</b>. Changes are written to <code>~/.config/BitSquash/nautilus.json</code> and apply the next time the menu opens.</p>
+<div class="tip"><b>No BitSquash menu?</b> Install <code>nautilus-python</code>, restart Files with <code>nautilus -q</code>, and check that <b>Right-click menu</b> is not set to <b>No Menus</b>. Network and remote folders are not shown in this release.</div>
+<h2>Related topics</h2>
+<ul><li><a href="#command-line">Use the command line</a></li><li><a href="#presets">Reuse your options with presets</a></li><li><a href="#queue">Work on several archives</a></li></ul>
+</div></article>
+
 <article id="command-line" data-group="Save time" data-title="Use the command line">
 <div class="hd"><h1>Use the command line</h1><p>Work with archives in a terminal window and in scripts.</p></div>
 <div class="desk"><pre>$ <b>bitsquash compress Photos --out Photos.zip</b>
@@ -337,6 +354,8 @@ OK: archive passed the integrity test
 
 $ <b>bitsquash extract Photos.zip --to ~/Desktop</b></pre></div>
 <div class="body">
+<h2>Install the tool on Linux</h2>
+<p>The <code>bitsquash</code> RPM on Fedora or DEB on Debian and Ubuntu installs <code>bitsquash</code> and <code>bitsquash-gui</code> in <code>/usr/bin</code>, so the command is already on your <code>PATH</code>.</p>
 <h2>Install the tool on Windows</h2>
 <ol class="steps">
 <li>Run the BitSquash installer. You can run it again if BitSquash is already installed.</li>

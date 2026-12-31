@@ -18,8 +18,13 @@ namespace bs {
 CompletionControl::CompletionControl(QFormLayout* form) {
     auto* parent = form->parentWidget();
     type_ = new QComboBox(parent);
+#ifdef Q_OS_LINUX
+    type_->addItems({QObject::tr("None"), QObject::tr("Reveal in Files"), QObject::tr("Share"),
+                     QObject::tr("Copy path"), QObject::tr("Run a script")});
+#else
     type_->addItems({QObject::tr("None"), QObject::tr("Reveal in Finder"), QObject::tr("Share"),
                      QObject::tr("Copy path"), QObject::tr("Run a script"), QObject::tr("Run a Shortcut")});
+#endif
     form->addRow(QObject::tr("When done"), type_);
     argument_ = new QLineEdit(parent);
     auto* browse = new QPushButton(QObject::tr("Choose…"), parent);
@@ -35,8 +40,12 @@ CompletionControl::CompletionControl(QFormLayout* form) {
     };
     QObject::connect(type_, &QComboBox::currentIndexChanged, parent, update);
     QObject::connect(browse, &QPushButton::clicked, parent, [this, parent] {
-        const auto script = QFileDialog::getOpenFileName(parent, QObject::tr("Choose a Script"),
-                                                         {}, QObject::tr("Scripts (*.sh *.scpt *.applescript)"));
+#ifdef Q_OS_MACOS
+        const auto filter = QObject::tr("Scripts (*.sh *.scpt *.applescript)");
+#else
+        const auto filter = QObject::tr("Scripts (*.sh)");
+#endif
+        const auto script = QFileDialog::getOpenFileName(parent, QObject::tr("Choose a Script"), {}, filter);
         if (!script.isEmpty()) argument_->setText(script);
     });
     update(0);
@@ -70,7 +79,11 @@ void CompletionAction::run(QWidget* parent, const QString& output) const {
         process->setArguments({"run", argument, "--input-path", output});
     } else {
         const auto suffix = QFileInfo(argument).suffix().toLower();
+#ifdef Q_OS_MACOS
         process->setProgram(suffix == "sh" ? "/bin/sh" : "/usr/bin/osascript");
+#else
+        process->setProgram(QStringLiteral("/bin/sh"));
+#endif
         process->setArguments({argument, output});
     }
     QObject::connect(process, &QProcess::errorOccurred, parent, [parent, process](QProcess::ProcessError error) {

@@ -52,6 +52,68 @@ jobs:
       - name: Test
         run: ctest --test-dir build/ci -j 3 --output-on-failure
 
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkg-config libssl-dev zlib1g-dev libbz2-dev libxml2-dev \
+            liblzma-dev libzstd-dev libgl1-mesa-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libnss3 libnspr4 libxcomposite1 libxdamage1 \
+            libxrandr2 libxtst6 libasound2t64 libgbm1 libpulse0 libxcursor1 \
+            libxinerama1 libxi6 libxrender1 libfontconfig1 libfreetype6 \
+            libdbus-1-3 libglib2.0-0 libegl1 libgssapi-krb5-2 libsm6 libice6 \
+            libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xkb1 \
+            libxshmfence1 desktop-file-utils appstream
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtwebengine qtpdf qtwebchannel qtpositioning
+          dir: ${{ runner.temp }}
+          cache: true
+
+      - name: Configure
+        run: |
+          "$QT_ROOT_DIR/bin/qt-cmake" -S . -B build/ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build/ci -- -k 0
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+          QTWEBENGINE_DISABLE_SANDBOX: '1'
+        run: ctest --test-dir build/ci -j 3 --output-on-failure
+
+      - name: Test GNOME Files extension
+        run: python3 tests/nautilus_extension_test.py
+
+      - name: Validate desktop integration and staging
+        run: |
+          desktop-file-validate build/ci/org.bitsquash.BitSquash.desktop
+          appstreamcli validate --no-net packaging/linux/org.bitsquash.BitSquash.metainfo.xml
+          DESTDIR="$RUNNER_TEMP/stage" cmake --install build/ci
+          desktop-file-validate "$RUNNER_TEMP/stage/usr/share/applications/org.bitsquash.BitSquash.desktop"
+          appstreamcli validate --no-net "$RUNNER_TEMP/stage/usr/share/metainfo/org.bitsquash.BitSquash.metainfo.xml"
+          test -x "$RUNNER_TEMP/stage/usr/bin/bitsquash"
+          test -x "$RUNNER_TEMP/stage/usr/bin/bitsquash-gui"
+          test -f "$RUNNER_TEMP/stage/usr/share/nautilus-python/extensions/bitsquash-nautilus.py"
+          test -f "$RUNNER_TEMP/stage/usr/lib/sushi/plugins-1/bitsquash-sushi.js"
+
   windows:
     runs-on: windows-2022
     timeout-minutes: 45

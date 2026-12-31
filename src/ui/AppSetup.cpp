@@ -39,6 +39,9 @@ void MainWindow::showWelcome() {
 #ifdef Q_OS_WIN
     auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
                                "File Explorer commands and archive previews are installer options."), &welcome);
+#elif defined(Q_OS_LINUX)
+    auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
+                               "GNOME Files actions and archive previews come with the GNOME integration package."), &welcome);
 #else
     auto* text = new QLabel(tr("Open an archive to browse its contents, or drop in files to create one. "
                                "macOS may ask for access when you first open or save in a protected folder."), &welcome);
@@ -56,16 +59,23 @@ void MainWindow::showWelcome() {
 #endif
 #ifdef Q_OS_WIN
     auto* icon = new QCheckBox(tr("Show BitSquash in the notification area"), &welcome);
+#elif defined(Q_OS_LINUX)
+    QCheckBox* icon = nullptr;
+    layout->addWidget(new QLabel(tr("BitSquash closes when its last window closes. GNOME Files actions reopen it when needed."), &welcome));
 #else
     auto* icon = new QCheckBox(tr("Show BitSquash in the menu bar"), &welcome);
 #endif
-    icon->setChecked(QSettings().value("preferences/prefs-general/show-icon-in-the-menu-bar", true).toBool());
-    layout->addWidget(icon);
+    if (icon) {
+        icon->setChecked(QSettings().value("preferences/prefs-general/show-icon-in-the-menu-bar", true).toBool());
+        layout->addWidget(icon);
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &welcome);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("Get Started"));
-    connect(buttons, &QDialogButtonBox::accepted, &welcome, [&] {
-        QSettings().setValue("preferences/prefs-general/show-icon-in-the-menu-bar", icon->isChecked());
-        updateMenuBarIcon();
+    connect(buttons, &QDialogButtonBox::accepted, &welcome, [&, icon] {
+        if (icon) {
+            QSettings().setValue("preferences/prefs-general/show-icon-in-the-menu-bar", icon->isChecked());
+            updateMenuBarIcon();
+        }
         welcome.accept();
     });
     layout->addWidget(buttons);

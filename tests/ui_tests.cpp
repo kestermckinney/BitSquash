@@ -851,6 +851,16 @@ void UiTests::colorsFollowTheSystem() {
 #endif
     const auto palette = QApplication::palette();
     bs::followColorScheme(*qApp);
+#ifdef Q_OS_LINUX
+    // The offscreen platform plugin cannot switch QStyleHints::colorScheme.
+    qApp->styleHints()->setColorScheme(Qt::ColorScheme::Light);
+    if (qApp->styleHints()->colorScheme() == Qt::ColorScheme::Unknown) {
+        disconnect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, qApp, nullptr);
+        qApp->setStyleSheet({});
+        qApp->setPalette(palette);
+        QSKIP("The offscreen platform plugin cannot change the color scheme");
+    }
+#endif
     bs::ArchiveScreen screen;
     screen.show();
     QTRY_VERIFY(browserValue(&screen, "Boolean(document.querySelector('.start'))").toBool());
@@ -1033,6 +1043,17 @@ void UiTests::settingsPageShowsStoredValues() {
     browserValue(view, "(() => { const f = " + field + "; f.selectedIndex = 0; f.dispatchEvent(new Event('change', {bubbles: true})); return 1; })()");
     QTRY_COMPARE(QSettings().value("preferences/prefs-explorer/right-click-menu").toInt(), 0);
     settings.remove("prefs-explorer");
+#elif defined(Q_OS_LINUX)
+    // GNOME has no Quick Look settings; it shows the GNOME Files menu level instead.
+    settings.setValue("prefs-finder/right-click-menu", 1);
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-finder");
+    QVERIFY(view);
+    const QString field = "document.querySelector('[data-preference-key=\"prefs-finder/right-click-menu\"]')";
+    QTRY_COMPARE(browserValue(view, field + ".selectedOptions[0].text").toString(), "Basic Menus");
+    browserValue(view, "(() => { const f = " + field + "; f.selectedIndex = 0; f.dispatchEvent(new Event('change', {bubbles: true})); return 1; })()");
+    QTRY_COMPARE(QSettings().value("preferences/prefs-finder/right-click-menu").toInt(), 0);
+    settings.remove("prefs-finder");
 #else
     settings.setValue("prefs-quick-look/kind", true);
     settings.setValue("prefs-quick-look/size", false);
@@ -1089,6 +1110,14 @@ void UiTests::everySettingHasAnEffect() {
 #ifdef Q_OS_WIN
     handled["prefs-finder"] = {"right-click-menu"};
     for (const auto* key : {"open-packages-like-folders", "skip-tar-files-over", "size-in-mb"}) handled["prefs-advanced"].removeOne(key);
+    buttons["prefs-advanced"] = {"Choose…", "Show Support Folder", "Show Settings File"};
+#endif
+#ifdef Q_OS_LINUX
+    handled["prefs-general"].removeOne("show-icon-in-the-menu-bar");
+    handled["prefs-finder"] = {"right-click-menu"};
+    for (const auto* key : {"open-packages-like-folders", "skip-tar-files-over", "size-in-mb", "do-not-quarantine-extracted-apps"}) {
+        handled["prefs-advanced"].removeOne(key);
+    }
     buttons["prefs-advanced"] = {"Choose…", "Show Support Folder", "Show Settings File"};
 #endif
     QWidget parent;
@@ -1749,7 +1778,7 @@ void UiTests::queuedPresetMovesArchive() {
 }
 
 void UiTests::vaultPasswordChangesAndResets() {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     // The vault of the test app lives in its own folder.
     const auto folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QVERIFY(folder.contains("BitSquashUiTest"));
@@ -3181,7 +3210,11 @@ void UiTests::transcriptDialogActions() {
     auto* sort = dialog->findChild<QComboBox*>();
     auto* files = dialog->findChild<QListWidget*>();
     auto* document = dialog->findChild<QPlainTextEdit*>();
+#ifdef Q_OS_LINUX
+    auto* reveal = findButton(dialog, "Show in Files");
+#else
     auto* reveal = findButton(dialog, "Show in Finder");
+#endif
     auto* remove = findButton(dialog, "Move Log to Trash");
     auto* cleanup = findButton(dialog, "Clear Old Logs…");
     QVERIFY(sort && files && document && reveal && remove && cleanup);

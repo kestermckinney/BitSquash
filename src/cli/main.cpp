@@ -546,7 +546,15 @@ int cmdOpen(const Args& args) {
     std::cerr << "Cannot launch BitSquash.exe\n";
     return 1;
 #else
-    std::cerr << "The BitSquash desktop launcher is unavailable on this platform\n";
+    QStringList candidates;
+    const auto sibling = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("bitsquash-gui"));
+    if (QFileInfo(sibling).isExecutable()) candidates << sibling;
+    const auto found = QStandardPaths::findExecutable(QStringLiteral("bitsquash-gui"));
+    if (!found.isEmpty()) candidates << found;
+    for (const auto& gui : candidates) {
+        if (QProcess::startDetached(gui, {QString::fromStdString(native::pathUtf8(archive))})) return 0;
+    }
+    std::cerr << "Cannot launch bitsquash-gui\n";
     return 1;
 #endif
 }

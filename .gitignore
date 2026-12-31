@@ -15,3 +15,7 @@
 CMakeLists.txt.user*
 .qtcreator/
 .DS_Store
+
+# Python extension test artefacts
+__pycache__/
+*.pyc

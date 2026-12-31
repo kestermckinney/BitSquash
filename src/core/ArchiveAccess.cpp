@@ -301,10 +301,15 @@ QString sevenZipExecutable() {
     }
     return QStandardPaths::findExecutable(QStringLiteral("7z.exe"));
 #else
-    for (const auto& candidate : {directory.filePath("7zz"), directory.filePath("../Helpers/7zz")}) {
+    for (const auto& candidate : {directory.filePath("7zz"), directory.filePath("../Helpers/7zz"),
+                                  directory.filePath("../libexec/bitsquash/7zz")}) {
         if (QFileInfo(candidate).isExecutable()) return QDir::cleanPath(candidate);
     }
-    return QStandardPaths::findExecutable("7zz");
+    for (const auto& name : {QStringLiteral("7zz"), QStringLiteral("7z")}) {
+        const auto found = QStandardPaths::findExecutable(name);
+        if (!found.isEmpty()) return found;
+    }
+    return {};
 #endif
 }
 

@@ -246,6 +246,8 @@ std::optional<ExtractionRequest> chooseExtraction(
     });
 #ifdef Q_OS_WIN
     auto* reveal = new QCheckBox(QDialog::tr("Show files in File Explorer when done"), &dialog);
+#elif defined(Q_OS_LINUX)
+    auto* reveal = new QCheckBox(QDialog::tr("Show files in Files when done"), &dialog);
 #else
     auto* reveal = new QCheckBox(QDialog::tr("Show files in Finder when done"), &dialog);
 #endif

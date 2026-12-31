@@ -1,0 +1,7 @@
+usr/bin
+usr/share/applications
+usr/share/dbus-1/services
+usr/share/metainfo
+usr/share/icons
+usr/share/doc/bitsquash
+usr/lib/sushi/plugins-1

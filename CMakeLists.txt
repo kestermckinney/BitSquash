@@ -16,11 +16,19 @@ if(CMAKE_OSX_DEPLOYMENT_TARGET)
     set(BITSQUASH_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
 
-if(NOT APPLE AND NOT WIN32)
-    message(WARNING "BitSquash is currently developed for macOS first; other platforms are untested.")
+if(NOT APPLE AND NOT WIN32 AND NOT UNIX)
+    message(WARNING "BitSquash is currently developed for macOS and Windows; this platform is untested.")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Test WebEngineWidgets WebChannel Pdf Network)
+set(bitsquash_qt_components Widgets Concurrent Test WebEngineWidgets WebChannel Pdf Network)
+if(UNIX AND NOT APPLE)
+    list(APPEND bitsquash_qt_components DBus)
+endif()
+find_package(Qt6 6.5 REQUIRED COMPONENTS ${bitsquash_qt_components})
+if(UNIX AND NOT APPLE)
+    find_package(OpenSSL REQUIRED)
+    include(GNUInstallDirs)
+endif()
 block(SCOPE_FOR VARIABLES)
     include(cmake/ArchiveDependencies.cmake)
 endblock()
@@ -107,14 +115,18 @@ if(APPLE)
     target_compile_options(bitsquash-ui PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     target_link_libraries(bitsquash-ui PRIVATE "-framework AppKit" "-framework Security" "-framework UniformTypeIdentifiers" "-framework CoreSpotlight")
     set_source_files_properties(src/platform/PasswordVaultMac.mm PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
+elseif(WIN32)
+    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServices.cpp src/platform/PasswordVaultWindows.cpp)
+    target_link_libraries(bitsquash-ui PRIVATE crypt32 ole32 shell32)
+elseif(UNIX)
+    target_sources(bitsquash-ui PRIVATE
+        src/platform/DesktopServicesLinux.cpp
+        src/platform/PasswordVaultLinux.cpp
+        src/platform/LinuxIntegration.cpp
+    )
+    target_link_libraries(bitsquash-ui PRIVATE Qt6::DBus OpenSSL::Crypto)
 else()
-    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServices.cpp)
-    if(WIN32)
-        target_sources(bitsquash-ui PRIVATE src/platform/PasswordVaultWindows.cpp)
-        target_link_libraries(bitsquash-ui PRIVATE crypt32 ole32 shell32)
-    else()
-        target_sources(bitsquash-ui PRIVATE src/platform/PasswordVault.cpp)
-    endif()
+    target_sources(bitsquash-ui PRIVATE src/platform/DesktopServices.cpp src/platform/PasswordVault.cpp)
 endif()
 set(BITSQUASH_RELEASE_FEED "" CACHE STRING "HTTPS release feed for update notices")
 if(BITSQUASH_RELEASE_FEED)
@@ -138,6 +150,8 @@ add_executable(BitSquash MACOSX_BUNDLE
 )
 if(WIN32)
     set_target_properties(BitSquash PROPERTIES WIN32_EXECUTABLE TRUE)
+elseif(UNIX AND NOT APPLE)
+    set_target_properties(BitSquash PROPERTIES OUTPUT_NAME "bitsquash-gui")
 endif()
 target_link_libraries(BitSquash PRIVATE bitsquash-ui bitsquash-core bitsquash-engine Qt6::Widgets)
 target_compile_definitions(BitSquash PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
@@ -167,6 +181,9 @@ if(WIN32)
     set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash-cli")
 else()
     set_target_properties(bitsquash-cli PROPERTIES OUTPUT_NAME "bitsquash")
+endif()
+if(UNIX AND NOT APPLE)
+    add_dependencies(BitSquash bitsquash-cli)
 endif()
 target_link_libraries(bitsquash-cli PRIVATE bitsquash-core Qt6::Core)
 target_compile_definitions(bitsquash-cli PRIVATE BITSQUASH_VERSION="${PROJECT_VERSION}")
@@ -290,6 +307,26 @@ if(APPLE)
     add_test(NAME extension-tests COMMAND bitsquash-extension-tests)
 endif()
 
+if(UNIX AND NOT APPLE)
+    add_executable(bitsquash-linux-tests tests/linux_tests.cpp)
+    target_link_libraries(bitsquash-linux-tests PRIVATE bitsquash-ui Qt6::Test)
+    add_test(NAME linux-tests COMMAND bitsquash-linux-tests)
+    set_tests_properties(linux-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    find_program(BITSQUASH_PYTHON3 python3)
+    if(BITSQUASH_PYTHON3)
+        add_test(NAME nautilus-extension-tests
+            COMMAND ${BITSQUASH_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/nautilus_extension_test.py)
+    endif()
+    find_program(BITSQUASH_GJS gjs)
+    if(BITSQUASH_GJS AND EXISTS "/usr/share/sushi/org.gnome.NautilusPreviewer.src.gresource")
+        add_test(NAME sushi-plugin-test
+            COMMAND ${BITSQUASH_GJS} -m ${CMAKE_CURRENT_SOURCE_DIR}/tests/sushi_plugin_test.mjs
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(sushi-plugin-test PROPERTIES
+            ENVIRONMENT "PATH=${CMAKE_CURRENT_BINARY_DIR}/bin:$ENV{PATH}")
+    endif()
+endif()
+
 add_executable(bitsquash-ui-tests tests/ui_tests.cpp)
 target_link_libraries(bitsquash-ui-tests PRIVATE bitsquash-ui archive_static Qt6::Test)
 if(APPLE)
@@ -301,6 +338,44 @@ qt_add_resources(bitsquash-ui-tests bitsquash_test_assets
 )
 add_test(NAME ui-tests COMMAND bitsquash-ui-tests)
 set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")
+
+# ---------------------------------------------------------------------------
+# Linux / GNOME installation
+# ---------------------------------------------------------------------------
+if(UNIX AND NOT APPLE)
+    set(BITSQUASH_GUI "${CMAKE_INSTALL_FULL_BINDIR}/bitsquash-gui")
+    configure_file(packaging/linux/org.bitsquash.BitSquash.desktop.in
+        "${CMAKE_CURRENT_BINARY_DIR}/org.bitsquash.BitSquash.desktop" @ONLY)
+    configure_file(packaging/linux/org.bitsquash.BitSquash.service.in
+        "${CMAKE_CURRENT_BINARY_DIR}/org.bitsquash.BitSquash.service" @ONLY)
+    install(TARGETS BitSquash bitsquash-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/org.bitsquash.BitSquash.desktop"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/org.bitsquash.BitSquash.service"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
+    install(FILES
+        packaging/linux/org.bitsquash.BitSquash.metainfo.xml
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES assets/BitSquash.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+        RENAME org.bitsquash.BitSquash.svg)
+    install(FILES assets/BitSquash.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
+        RENAME org.bitsquash.BitSquash.png)
+    install(FILES extensions/nautilus/bitsquash-nautilus.py
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/nautilus-python/extensions)
+    # Sushi 51 hard-codes its system plugin directory as <prefix>/lib/sushi/plugins-1.
+    install(FILES extensions/sushi/bitsquash-sushi.js
+        DESTINATION lib/sushi/plugins-1)
+    install(FILES LICENSE THIRD_PARTY_NOTICES.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/bitsquash)
+    if(BITSQUASH_7ZZ_EXECUTABLE)
+        install(PROGRAMS "${BITSQUASH_7ZZ_EXECUTABLE}"
+            DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/bitsquash)
+    endif()
+endif()
 
 # ---------------------------------------------------------------------------
 # Makes the pictures in help/images from the real windows. Run it by hand:

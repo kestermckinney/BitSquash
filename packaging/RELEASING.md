@@ -100,3 +100,25 @@ verbs. The installer calls these options **Explorer Menus** and **Explorer Previ
 preview handler, so the build makes one next to the x64 handler and the installer registers the one that fits the PC. The Windows preset fetches the pinned x64 7-Zip console helper. To use your own copy, set
 `BITSQUASH_7ZZ_EXECUTABLE` to a Windows x64 console executable and place its
 companion `7z.dll` and license next to it as applicable.
+
+## Linux / GNOME packages
+
+Linux releases are native packages only (no AppImage or Flatpak), because
+GNOME Files and Sushi load plugins from host desktop directories.
+
+- Fedora: `packaging/linux/build_rpm.sh` builds `bitsquash` and
+  `bitsquash-gnome` RPMs in `build/packages/`. The spec lists Fedora
+  BuildRequires and runtime dependencies (`7zip`, `nautilus-python`, and
+  recommended `sushi`).
+- Debian/Ubuntu: `dpkg-buildpackage -us -uc -b` uses the `debian/` directory
+  and produces `bitsquash` and `bitsquash-gnome` `.deb` files.
+  `packaging/linux/build_deb.py` can create the same package split from a
+  CMake staging tree on a non-Debian CI runner.
+
+Both packages install the desktop entry, AppStream metadata, D-Bus service and
+icons. `bitsquash-gnome` adds the Nautilus menu provider; the `bitsquash`
+package includes the Sushi 51+ preview plugin in `/usr/lib/sushi/plugins-1`.
+Run `python3 tests/nautilus_extension_test.py`, validate the desktop and
+AppStream files with `desktop-file-validate` and `appstreamcli validate --no-net`,
+and test a restart of GNOME Files after installing the new extension. See
+[Linux / GNOME packaging](linux/README.md).

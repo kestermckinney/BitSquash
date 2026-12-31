@@ -1,11 +1,17 @@
 #include "PresetRules.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <QSettings>
+#include <QStandardPaths>
 
 #include <algorithm>
 #include <cmath>
@@ -316,6 +322,57 @@ void publishPresets() {
         const auto key = QStringLiteral("extensions/%1-presets").arg(kind);
         if (settings.value(key).toStringList() != lines) settings.setValue(key, lines);
     }
+#ifdef Q_OS_LINUX
+    // Nautilus and future file-manager extensions read this small state file instead of
+    // trying to parse QSettings' INI encoding. It sits next to BitSquash.conf
+    // ($XDG_CONFIG_HOME/BitSquash/nautilus.json); tests redirect QSettings to a temp folder.
+    const auto settingsFile = QFileInfo(settings.fileName());
+    const auto folder = settingsFile.absolutePath();
+    if (!QDir().mkpath(folder)) return;
+    const auto presetArray = [](const QString& kind) {
+        QJsonArray result;
+        for (const auto& preset : presets(kind)) {
+            result.append(QJsonObject{{"id", preset.id}, {"name", preset.name}});
+        }
+        return result;
+    };
+    const auto guiInBuild = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("bitsquash-gui"));
+    const auto gui = QFileInfo(guiInBuild).isExecutable() ? guiInBuild : QStringLiteral("bitsquash-gui");
+    const auto neverTreat = preference("prefs-archive-types", "never-treat-these-as-archives",
+                                       QStringLiteral("docx, xlsx, pptx, pages, numbers, key, pdf"))
+                                .toString()
+                                .split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
+    QJsonArray neverTreatArray;
+    for (const auto& item : neverTreat) neverTreatArray.append(item.trimmed().toLower());
+    const QJsonObject state{
+        {"version", 1},
+        {"menuLevel", preference("prefs-finder", "right-click-menu", 1).toInt()},
+        {"savePresets", presetArray("save")},
+        {"extractPresets", presetArray("extract")},
+        {"gui", gui},
+        {"neverTreatAsArchives", neverTreatArray},
+        {"archiveExtensions", QJsonArray{
+            "zip", "zipx", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz",
+            "zst", "tzst", "br", "tbr", "cpio", "cpgz", "xar", "iso", "cab", "lha", "lzh",
+            "lzma", "deb", "rpm", "epub", "jar", "war", "ear", "cbz", "cbr", "001",
+            "sit", "sitx", "arj", "chm", "pkg"}},
+        {"archiveMimeTypes", QJsonArray{
+            "application/zip", "application/x-zip-compressed", "application/x-7z-compressed",
+            "application/x-rar", "application/vnd.rar", "application/x-rar-compressed",
+            "application/x-tar", "application/x-gtar", "application/gzip", "application/x-gzip",
+            "application/x-compressed-tar", "application/x-bzip", "application/x-bzip2",
+            "application/x-xz", "application/x-lzma", "application/zstd", "application/x-zstd",
+            "application/x-compress", "application/x-cpio", "application/x-xar",
+            "application/x-iso9660-image", "application/x-cd-image", "application/vnd.ms-cab-compressed",
+            "application/x-deb", "application/vnd.debian.binary-package", "application/x-rpm",
+            "application/epub+zip", "application/java-archive", "application/x-java-archive",
+            "application/vnd.comicbook+zip", "application/vnd.comicbook-rar",
+            "application/x-cbz", "application/x-cbr"}}
+    };
+    QSaveFile file(QDir(folder).filePath(QStringLiteral("nautilus.json")));
+    const auto content = QJsonDocument(state).toJson(QJsonDocument::Indented);
+    if (file.open(QIODevice::WriteOnly) && file.write(content) == content.size()) file.commit();
+#endif
 }
 
 } // namespace bs

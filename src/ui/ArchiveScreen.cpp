@@ -58,7 +58,11 @@ ArchiveScreen::ArchiveScreen(QWidget* parent) : QWebEngineView(parent) {
     mode.setName(QStringLiteral("BitSquash Archive View"));
     mode.setInjectionPoint(QWebEngineScript::DocumentCreation);
     mode.setWorldId(QWebEngineScript::MainWorld);
+#ifdef Q_OS_LINUX
+    mode.setSourceCode(QStringLiteral("window.bitSquashArchiveView = true; window.bitSquashLinux = true;"));
+#else
     mode.setSourceCode(QStringLiteral("window.bitSquashArchiveView = true;"));
+#endif
     localPage->scripts().insert(mode);
     localPage->action = [this](const QUrl& url) {
         const QUrlQuery query(url);
@@ -161,6 +165,8 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
     mode.setWorldId(QWebEngineScript::MainWorld);
 #ifdef Q_OS_WIN
     mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashWindows = true;"));
+#elif defined(Q_OS_LINUX)
+    mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true; window.bitSquashLinux = true;"));
 #else
     mode.setSourceCode(QStringLiteral("window.bitSquashPreferencesDialog = true;"));
 #endif
@@ -181,7 +187,8 @@ void showPreferences(QWidget* parent, const QString& screen, std::function<void(
             }
         };
         if (key == "prefs-files/open-packages-like-folders") apply("packages");
-        if (key.isEmpty() || key.contains("-presets")) publishPresets();
+        if (key.isEmpty() || key.contains("-presets") || key.contains("right-click-menu") ||
+            key.contains("prefs-archive-types")) publishPresets();
         if (key == "prefs-advanced/show-sizes-in-kib-mib-and-gib") {
             if (auto* browser = parent->findChild<ArchiveScreen*>()) {
                 browser->viewCommand(value.toBool() ? "binary-sizes=true" : "binary-sizes=false");

@@ -232,6 +232,7 @@ const Texts& buttonTexts() {
         {"Fit", QT_TR_NOOP("Fit the whole image in the window.")},
         // Transcript
         {"Show in Finder", QT_TR_NOOP("Show the selected log file in Finder.")},
+        {"Show in Files", QT_TR_NOOP("Show the selected log file in Files.")},
         {"Move Log to Trash", QT_TR_NOOP("Move the selected log file to the Trash.")},
         {"Clear Old Logs", QT_TR_NOOP("Delete the logs of earlier sessions.")},
         // Welcome and preview

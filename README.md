@@ -4,9 +4,9 @@
 
 [Project site](https://kestermckinney.github.io/projects/bitsquash.html) · [Latest release](https://github.com/kestermckinney/BitSquash/releases/latest) · [Report a problem](https://github.com/kestermckinney/BitSquash/issues)
 
-BitSquash is a free archive manager for the Mac. It creates, opens and edits ZIP
-and 7-Zip archives, and works from its own window, from Finder or from the
-command line.
+BitSquash is a free archive manager for macOS, Windows and Linux. It creates,
+opens and edits ZIP and 7-Zip archives, and works from its own window, from the
+file manager or from the command line.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="help/images/open-archive-dark.png">
@@ -19,10 +19,12 @@ command line.
 - **Changes without unpacking:** add, move, rename, edit or delete files inside an archive.
 - **Passwords:** encrypts archives and keeps their passwords in an encrypted vault.
 - **Presets and a queue:** save the options you use often, and work on several archives at once.
-- **Finder:** right-click to compress or extract, and press Space to look inside an archive.
+- **Finder / File Explorer / GNOME Files:** right-click to compress or extract, and press Space to look inside an archive (Sushi 51+ on GNOME).
 - **Automation:** Shortcuts, AppleScript, `bitsquash://` links and a command-line tool.
 
 ## Install
+
+### macOS
 
 BitSquash needs macOS 13 or later, on Apple silicon or Intel.
 
@@ -30,6 +32,23 @@ BitSquash needs macOS 13 or later, on Apple silicon or Intel.
 2. Open it, then open the `.pkg` inside.
 
 For instructions, choose **Help > BitSquash Help** in the app or press **⌘?**.
+
+### Linux / GNOME (Fedora, Debian, Ubuntu)
+
+Native packages install the app, CLI, D-Bus activation, MIME associations and
+GNOME Files (Nautilus) integration:
+
+- Fedora: build the RPM with `packaging/linux/build_rpm.sh` and install
+  `bitsquash-*.rpm`.
+- Debian/Ubuntu: run `dpkg-buildpackage -us -uc -b` at the repository root and
+  install `bitsquash_*.deb` and `bitsquash-gnome_*.deb`.
+
+The `bitsquash-gnome` package adds the **Compress / Extract / Open in
+BitSquash** right-click menu in GNOME Files, and Sushi 51+ gets a read-only
+Space-bar archive preview that shows image, text and PDF files inside the
+archive in turn, with Previous/Play/Next controls and the archive file list.
+See [Linux / GNOME packaging](packaging/linux/README.md) for requirements and
+build details.
 
 ## Command line
 
@@ -128,3 +147,30 @@ ctest --preset windows-debug
 The Windows preset fetches the pinned 7-Zip console helper. The Release build uses the `windows-release` build preset. With NSIS on
 `PATH`, run `packaging\windows\build_installer.bat` to stage the Release
 build and compile the per-user installer.
+
+### Linux / GNOME
+
+Install CMake 3.25+, Ninja, a C++20 compiler, OpenSSL headers, and Qt 6 with
+Widgets, WebEngine, WebChannel, PDF, Network, DBus and DBus tools (on Fedora:
+`qt6-qtbase-devel qt6-qtwebengine-devel qt6-qtpdf-devel qt6-qtwebchannel-devel
+qt6-qttools-devel openssl-devel`). Runtime 7-Zip support uses `7zip` (provides
+`7z`) or a bundled `7zz`.
+
+```bash
+cmake --preset linux-debug -DCMAKE_INSTALL_PREFIX="$HOME/.local"
+cmake --build --preset linux-debug
+QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu \
+  ctest --preset linux-debug
+python3 tests/nautilus_extension_test.py
+cmake --install build/linux-debug
+```
+
+Set `CMAKE_PREFIX_PATH` to a Qt 6 kit with WebEngine/PDF/WebChannel if the
+system packages are older than Qt 6.5 (for example Ubuntu 24.04 ships Qt 6.4).
+
+GNOME Files integration is installed under `/usr/share/nautilus-python/extensions`
+and the Sushi preview under `/usr/lib/sushi/plugins-1`; both are enabled by the
+distribution package. The D-Bus service `org.bitsquash.BitSquash` provides
+single-instance activation and lets GNOME Files send trusted local actions.
+AppImage and Flatpak are not supported because GNOME Files extensions must be
+installed into the host desktop's plugin directory.
