@@ -5,6 +5,7 @@
 #include "Preferences.h"
 #include "platform/DesktopServices.h"
 
+#include <QIcon>
 #include <QMenu>
 #include <QSystemTrayIcon>
 
@@ -19,7 +20,11 @@ void MainWindow::updateMenuBarIcon() {
         return;
     }
     if (!enabled || !QSystemTrayIcon::isSystemTrayAvailable()) return;
-    tray_ = new QSystemTrayIcon(QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")), this);
+    // GNOME's AppIndicator extension reads IconName, so use the installed theme
+    // icon when available and fall back to the bundled image for local builds.
+    const QIcon icon = QIcon::fromTheme(QStringLiteral("org.bitsquash.BitSquash"),
+                                        QIcon(QStringLiteral(":/bitsquash/assets/BitSquash.png")));
+    tray_ = new QSystemTrayIcon(icon, this);
     tray_->setToolTip(tr("BitSquash"));
     auto* menu = new QMenu(this);
     const auto showMainWindow = [this] {
