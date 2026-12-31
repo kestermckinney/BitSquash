@@ -306,7 +306,9 @@ void MainWindow::buildMenus() {
     add(help, tr("BitSquash &Help"), "help", QKeySequence::HelpContents);
     add(help, tr("Welcome…"), "welcome");
     help->addSeparator();
+#ifndef Q_OS_LINUX
     add(help, tr("Check for &Updates…"), "check-updates");
+#endif
     add(help, tr("&About BitSquash"), "about")->setMenuRole(QAction::AboutRole);
 }
 
@@ -1392,7 +1394,12 @@ void MainWindow::runMenuCommand(const QString& action, const QString& place) {
         return;
     }
     if (action == "about") { showAbout(); return; }
-    if (action == "check-updates") { checkForUpdates(true); return; }
+    if (action == "check-updates") {
+#ifndef Q_OS_LINUX
+        checkForUpdates(true);
+#endif
+        return;
+    }
     if (action == "welcome") { showWelcome(); return; }
     if (action == "archive-types") { manageArchiveTypes(this); return; }
     if (action == "install-cli" || action == "remove-cli") { manageCli(action == "install-cli"); return; }

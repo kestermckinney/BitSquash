@@ -16,10 +16,12 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QVersionNumber>
+#include <QtGlobal>
 
 namespace bs {
 
 void MainWindow::checkForUpdates(bool manual) {
+#ifndef Q_OS_LINUX
     if (updateCheckRunning_) return;
     auto feed = QUrl(preference("prefs-general", "update-feed").toString());
 #ifdef BITSQUASH_RELEASE_FEED
@@ -83,6 +85,10 @@ void MainWindow::checkForUpdates(bool manual) {
         update.exec();
         if (update.clickedButton() == details) QDesktopServices::openUrl(url);
     });
+#else
+    // Linux packages update through their distribution's package manager.
+    Q_UNUSED(manual);
+#endif
 }
 
 } // namespace bs

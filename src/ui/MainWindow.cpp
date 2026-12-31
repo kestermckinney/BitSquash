@@ -225,11 +225,13 @@ MainWindow::MainWindow() : workDirectory_(temporaryTemplate("BitSquash-work")),
     });
     updateMenuBarIcon();
     cleanTranscripts();
+#ifndef Q_OS_LINUX
     const auto lastCheck = QSettings().value("updates/lastCheck").toDateTime();
     if (preference("prefs-general", "check-automatically", true).toBool() &&
         (!lastCheck.isValid() || lastCheck.secsTo(QDateTime::currentDateTimeUtc()) > 86400)) {
         QTimer::singleShot(1000, this, [this] { checkForUpdates(false); });
     }
+#endif
     if (!QSettings().value("welcomeShown", false).toBool()) {
         QTimer::singleShot(0, this, &MainWindow::showWelcome);
     }

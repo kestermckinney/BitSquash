@@ -8,13 +8,15 @@ the Microsoft Store.
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | A pull request opens or changes, or `main` changes | Builds BitSquash and runs all tests |
 | `.github/workflows/release.yml` | You push a tag such as `v0.2.0` | Runs all tests, builds, signs and notarizes the installer, and attaches it to a **draft** GitHub release |
+| `.github/workflows/packages.yml` | You publish a GitHub release, or run it by hand | Builds signed APT (Ubuntu 24.04, Debian 13), DNF (Fedora 44/45) and Pacman (Arch) repositories and deploys them to GitHub Pages |
 
 Run **Release** by hand from the Actions tab to build an installer without
 touching a release. It stays available for 14 days.
 
 ## Make a release
 
-1. Set the version in the `project()` line of `CMakeLists.txt`.
+1. Set the version in the `project()` line of `CMakeLists.txt` and update
+   `debian/changelog` to `<version>-1` for the Linux packages.
 2. Rewrite `packaging/RELEASE_NOTES.md`. Its first line must name the version.
 3. Merge to `main`, then tag and push:
 
@@ -24,7 +26,9 @@ touching a release. It stays available for 14 days.
    ```
 
 4. Download the `.dmg` from the draft release and try it.
-5. Publish the draft. BitSquash's **Check for Updates** finds the release only then.
+5. Publish the draft. BitSquash's **Check for Updates** finds the release only
+   then, and the **Linux Packages** workflow publishes the Ubuntu 24.04,
+   Debian 13, Fedora 44/45 and Arch package repositories to GitHub Pages.
 
 The update check and the downloads work for other people only while the
 repository is public. The GPL also asks you to offer the source code of each
@@ -110,10 +114,19 @@ GNOME Files and Sushi load plugins from host desktop directories.
   `bitsquash-gnome` RPMs in `build/packages/`. The spec lists Fedora
   BuildRequires and runtime dependencies (`7zip`, `nautilus-python`, and
   recommended `sushi`).
-- Debian/Ubuntu: `dpkg-buildpackage -us -uc -b` uses the `debian/` directory
-  and produces `bitsquash` and `bitsquash-gnome` `.deb` files.
-  `packaging/linux/build_deb.py` can create the same package split from a
-  CMake staging tree on a non-Debian CI runner.
+- Debian/Ubuntu (including Ubuntu 24.04 derivatives): `dpkg-buildpackage -us -uc -b`
+  uses the `debian/` directory and produces `bitsquash` and `bitsquash-gnome`
+  `.deb` files. `packaging/linux/build_deb.py` can create the same package
+  split from a CMake staging tree on a non-Debian CI runner.
+- Arch Linux: `packaging/linux/build_arch.sh` builds `bitsquash` and
+  `bitsquash-gnome` `.pkg.tar.zst` packages in `build/packages/` using the
+  PKGBUILD in `packaging/linux/arch/`.
+
+Linux builds do not check for updates inside the app; updates come from the
+package manager. The `Linux Packages` workflow publishes signed Ubuntu 24.04,
+Debian 13, Fedora 44/45 and Arch repositories to GitHub Pages. See
+[Linux / GNOME packaging](linux/README.md#updates-from-the-package-manager-and-github-repositories)
+for the one-time signing key and Pages setup.
 
 Both packages install the desktop entry, AppStream metadata, D-Bus service and
 icons. `bitsquash-gnome` adds the Nautilus menu provider; the `bitsquash`

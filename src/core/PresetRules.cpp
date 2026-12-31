@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,14 @@ QVariantMap group(Group type, QVariantList items) {
 } // namespace filter_rules
 
 namespace {
+
+QRegularExpression wildcardPattern(const QString& pattern, Qt::CaseSensitivity casing) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return QRegularExpression::fromWildcard(pattern, casing, QRegularExpression::NonPathWildcardConversion);
+#else
+    return QRegularExpression::fromWildcard(pattern, casing);
+#endif
+}
 
 std::optional<double> parseSize(const QString& value) {
     static const QRegularExpression size(
@@ -110,8 +119,7 @@ bool ruleMatches(const QVariantMap& expression, const ArchiveEntry& entry) {
     case Contains: return text.contains(expected, casing);
     case Starts: return text.startsWith(expected, casing);
     case Ends: return text.endsWith(expected, casing);
-    case Wildcard: return QRegularExpression::fromWildcard(expected, casing,
-        QRegularExpression::NonPathWildcardConversion).match(text).hasMatch();
+    case Wildcard: return wildcardPattern(expected, casing).match(text).hasMatch();
     case Regex: return QRegularExpression(expected, QRegularExpression::CaseInsensitiveOption).match(text).hasMatch();
     default: return false;
     }
@@ -248,8 +256,7 @@ void applySaveFilter(const SavedFilter& filter, AddOptions& options, ArchiveLayo
 
 void applyExtractFilter(const SavedFilter& filter, const QString& wildcard, ExtractOptions& options) {
     if (wildcard.isEmpty() && filter.expression.isEmpty()) return;
-    const auto pattern = QRegularExpression::fromWildcard(wildcard, Qt::CaseInsensitive,
-                                                          QRegularExpression::NonPathWildcardConversion);
+    const auto pattern = wildcardPattern(wildcard, Qt::CaseInsensitive);
     options.skipEmptyDirectories |= filter.removeEmpty;
     options.includeEntry = [pattern, wildcard, filter](const ArchiveEntry& entry) {
         if (!filter.expression.isEmpty() && filterMatchesPath(filter.expression, entry) != filter.keepOnly) return false;

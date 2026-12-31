@@ -186,6 +186,7 @@ private slots:
     void queuedPresetMovesArchive();
     void vaultPasswordChangesAndResets();
     void everyMenuItemHasHelp();
+    void linuxUsesPackageManagerForUpdates();
     void everyArchiveButtonHasHelp();
     void everySettingsButtonHasHelp();
     void everyDialogButtonHasHelp();
@@ -882,6 +883,9 @@ void UiTests::colorsFollowTheSystem() {
 #ifdef Q_OS_MACOS
     QSKIP("macOS colors its own menus and windows");
 #endif
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
+    QSKIP("Qt 6.4 has no color-scheme query");
+#else
     const auto palette = QApplication::palette();
     bs::followColorScheme(*qApp);
 #ifdef Q_OS_LINUX
@@ -912,6 +916,7 @@ void UiTests::colorsFollowTheSystem() {
     disconnect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, qApp, nullptr);
     qApp->setStyleSheet({});
     qApp->setPalette(palette);
+#endif
 }
 
 void UiTests::recentArchivesCanBeRemoved() {
@@ -1162,6 +1167,9 @@ void UiTests::everySettingHasAnEffect() {
 #endif
 #ifdef Q_OS_LINUX
     handled["prefs-general"].removeOne("show-icon-in-the-menu-bar");
+    handled["prefs-general"].removeOne("check-automatically");
+    handled["prefs-general"].removeOne("include-early-versions");
+    handled["prefs-advanced"].removeOne("update-feed");
     handled["prefs-finder"] = {"right-click-menu"};
     for (const auto* key : {"open-packages-like-folders", "skip-tar-files-over", "size-in-mb", "do-not-quarantine-extracted-apps"}) {
         handled["prefs-advanced"].removeOne(key);
@@ -1899,6 +1907,26 @@ void UiTests::everyMenuItemHasHelp() {
     for (auto* top : window.menuBar()->actions()) if (top->menu()) visit(top->menu());
     QVERIFY(items > 80);
     QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
+}
+
+void UiTests::linuxUsesPackageManagerForUpdates() {
+#ifdef Q_OS_LINUX
+    bs::MainWindow window;
+    window.show();
+    QVERIFY(!findMenuAction(window, QStringLiteral("Check for Updates…")));
+    QWidget parent;
+    auto* view = openSettings(parent, "prefs-general");
+    QVERIFY(view);
+    QCOMPARE(browserValue(view, "Boolean(document.querySelector('[data-preference-key=\"prefs-general/check-automatically\"]'))").toBool(), false);
+    QCOMPARE(browserValue(view, "Boolean(document.querySelector('[data-preference-key=\"prefs-general/include-early-versions\"]'))").toBool(), false);
+    browserValue(view, "location.hash = 'prefs-advanced'; true");
+    QTRY_VERIFY(browserValue(view, "Boolean(document.querySelector('[data-preference-key=\"prefs-advanced/jobs-at-once\"]'))").toBool());
+    QCOMPARE(browserValue(view, "Boolean(document.querySelector('[data-preference-key=\"prefs-advanced/update-feed\"]'))").toBool(), false);
+#else
+    bs::MainWindow window;
+    window.show();
+    QVERIFY(findMenuAction(window, QStringLiteral("Check for Updates…")));
+#endif
 }
 
 // Labels of the controls that have no description.

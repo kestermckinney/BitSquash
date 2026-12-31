@@ -1,0 +1,36 @@
+pkgbase = bitsquash
+	pkgdesc = Free archive manager for ZIP and 7-Zip archives
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://kestermckinney.github.io/projects/bitsquash.html
+	arch = x86_64
+	arch = aarch64
+	license = GPL-3.0-or-later
+	makedepends = cmake
+	makedepends = ninja
+	makedepends = qt6-base
+	makedepends = qt6-webengine
+	makedepends = qt6-webchannel
+	makedepends = qt6-declarative
+	makedepends = openssl
+	options = !lto
+	options = !debug
+	source = bitsquash-0.1.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = bitsquash
+	pkgdesc = Free archive manager for ZIP and 7-Zip archives
+	depends = qt6-base
+	depends = qt6-webengine
+	depends = qt6-webchannel
+	depends = openssl
+	depends = 7zip
+	depends = hicolor-icon-theme
+	optdepends = bitsquash-gnome: GNOME Files menu and Sushi archive previews
+
+pkgname = bitsquash-gnome
+	pkgdesc = GNOME Files and Sushi integration for BitSquash
+	depends = bitsquash
+	depends = nautilus
+	depends = nautilus-python
+	optdepends = sushi: archive previews in GNOME Sushi 51+

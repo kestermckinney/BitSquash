@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QPalette>
 #include <QStyleHints>
+#include <QtGlobal>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -36,13 +37,22 @@ bool highContrast() {
 #endif
 }
 
+bool darkAppearance(const QApplication& app) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return app.styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#else
+    // Qt 6.4 has no color-scheme query; a dark platform palette is the best signal.
+    return app.palette().color(QPalette::Window).lightness() < 128;
+#endif
+}
+
 void apply(QApplication& app) {
     if (highContrast()) {
         app.setStyleSheet({});
         app.setPalette(QPalette());
         return;
     }
-    const auto& colors = app.styleHints()->colorScheme() == Qt::ColorScheme::Dark ? dark : light;
+    const auto& colors = darkAppearance(app) ? dark : light;
     QPalette palette;
     const auto set = [&palette](QPalette::ColorRole role, const char* color) { palette.setColor(role, QColor(color)); };
     set(QPalette::Window, colors.window);
@@ -56,7 +66,9 @@ void apply(QApplication& app) {
     set(QPalette::ToolTipBase, colors.raised);
     set(QPalette::ToolTipText, colors.text);
     set(QPalette::Highlight, colors.accent);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     set(QPalette::Accent, colors.accent);
+#endif
     set(QPalette::HighlightedText, "#ffffff");
     set(QPalette::Link, colors.link);
     set(QPalette::Mid, colors.line);
@@ -87,7 +99,9 @@ void followColorScheme(QApplication& app) {
     Q_UNUSED(app);
 #else
     apply(app);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     QObject::connect(app.styleHints(), &QStyleHints::colorSchemeChanged, &app, [&app] { apply(app); });
+#endif
 #endif
 }
 

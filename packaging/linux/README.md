@@ -1,9 +1,10 @@
 # Linux / GNOME packaging
 
-BitSquash supports GNOME on Fedora, Debian and Ubuntu with native RPM and DEB
-packages. Flatpak and AppImage are intentionally not provided: GNOME Files
-(Nautilus) and GNOME Sushi load their plugins from directories owned by the
-host desktop, which a self-contained app bundle cannot install into.
+BitSquash supports GNOME on Fedora, Debian, Ubuntu (including Ubuntu 24.04
+derivatives) and Arch Linux with native RPM, DEB and Pacman packages. Flatpak,
+Snap and AppImage are intentionally not provided: GNOME Files (Nautilus) and
+GNOME Sushi load their plugins from directories owned by the host desktop,
+which a self-contained app bundle cannot install into.
 
 ## What the packages install
 
@@ -22,7 +23,8 @@ Runtime requirements:
 
 - Fedora: `7zip`, `nautilus-python`, `sushi` (recommended)
 - Debian/Ubuntu: `7zip` or `p7zip-full`, `python3-nautilus`, `gnome-sushi`
-  (recommended)
+  (recommended; Sushi 51+ is required for the Space-bar preview)
+- Arch Linux: `7zip`, `nautilus-python`, `sushi` (optional, 51+ for previews)
 
 The Nautilus extension is thin: it detects archives and sends actions to
 `bitsquash-gui` over the same `bitsquash://` / D-Bus action protocol used by
@@ -55,6 +57,23 @@ The spec builds with CMake/Ninja against the distribution Qt 6 packages. If
 `BITSQUASH_QT_ROOT` points to another Qt 6 kit with WebEngine, QRhi, PDF and
 WebChannel, the build uses it.
 
+## Arch Linux (Pacman)
+
+The PKGBUILD builds the `bitsquash` and `bitsquash-gnome` packages against
+Arch's system Qt 6:
+
+```bash
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-webengine \
+  qt6-webchannel qt6-declarative openssl nautilus-python sushi 7zip
+packaging/linux/build_arch.sh
+sudo pacman -U build/packages/bitsquash-*.pkg.tar.zst
+```
+
+The source archive, build tree and `PKGBUILD` copy live in `build/arch`, so
+the checkout stays clean. Set `BITSQUASH_QT_ROOT` to build against a separate
+Qt 6 kit, or pass `--nodeps` to `build_arch.sh` to skip `makepkg`'s dependency
+check.
+
 ## Debian and Ubuntu (DEB)
 
 The repository includes a standard `debian/` directory:
@@ -65,11 +84,11 @@ dpkg-buildpackage -us -uc -b
 sudo apt install ../bitsquash_*.deb ../bitsquash-gnome_*.deb
 ```
 
-BitSquash needs Qt 6.5 or later (with WebEngine, PDF and WebChannel).
-Debian 13 trixie (Qt 6.8) and Ubuntu 26.04 (Qt 6.10) provide suitable system
-packages. Ubuntu 24.04 ships Qt 6.4, so use a newer Qt kit or build on a newer
-Ubuntu release there. The GitHub Linux CI uses Qt 6.11.1 with the install-qt
-action on `ubuntu-24.04`.
+BitSquash needs Qt 6.4 or later (with WebEngine, PDF and WebChannel).
+Debian 13 trixie (Qt 6.8), Ubuntu 26.04 (Qt 6.10) and Ubuntu 24.04 (Qt 6.4)
+provide suitable system packages; Ubuntu 24.04's derivatives inherit them.
+Ubuntu 24.04 ships GNOME Sushi 46, so the GNOME Files right-click menu works
+there but the Sushi Space-bar preview needs Sushi 51+.
 
 `debian/rules` uses `dh_shlibdeps` so library dependencies are derived from the
 actual binaries on the build distribution. `python3-nautilus` is a dependency
@@ -87,6 +106,148 @@ The helper uses `7zip | p7zip-full`, `hicolor-icon-theme` and basic C/C++
 runtime dependencies; use `dpkg-buildpackage` for distribution-quality shlib
 dependencies.
 
+## Updates from the package manager and GitHub repositories
+
+Linux builds do not check for updates inside BitSquash: the in-app update
+check, its menu item and update settings are disabled. Updates come from the
+distribution package manager.
+
+### One-command installation
+
+```bash
+curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash
+```
+
+The installer detects Ubuntu 24.04 (and its derivatives), Debian 13, Fedora
+44/45 or Arch Linux, adds the signing key and package repository, and lets you
+choose which desktop integration packages to install:
+
+- `bitsquash` — the app and command-line tool (always installed)
+- `bitsquash-gnome` — GNOME Files menu and Sushi preview
+- `bitsquash-kde` — KDE integration (found automatically when published)
+
+For non-interactive use, or to choose packages in advance:
+
+```bash
+curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash -s -- --yes
+curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash -s -- --gnome
+curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash -s -- --core-only
+```
+
+`--all` installs every available `bitsquash-<desktop>` integration package.
+The script adds repository packages whose names follow that pattern, so a
+future `bitsquash-kde` package is offered without changing the installer.
+On Arch Linux the installer runs `pacman -Syu` so adding the repository does
+not cause a partial upgrade.
+
+The `Linux Packages` workflow (`.github/workflows/packages.yml`) builds signed
+repositories on each published GitHub release, or when run by hand, and
+deploys them to GitHub Pages at:
+
+- `https://kestermckinney.github.io/BitSquash/apt/noble` — Ubuntu 24.04 and
+  its derivatives (`noble`, `amd64`)
+- `https://kestermckinney.github.io/BitSquash/apt/trixie` — Debian 13
+  (`trixie`, `amd64`)
+- `https://kestermckinney.github.io/BitSquash/rpm/44/x86_64` and
+  `rpm/45/x86_64` — Fedora 44/45 (x86_64)
+- `https://kestermckinney.github.io/BitSquash/arch/x86_64` — Arch Linux
+- `https://kestermckinney.github.io/BitSquash/key.asc` — the signing key
+
+One-time setup in the GitHub repository:
+
+1. Create a signing key without a passphrase (or add
+   `PACKAGE_GPG_PASSPHRASE` as a second secret) and store the private key:
+
+   ```bash
+   export GNUPGHOME="$(mktemp -d)"
+   gpg --batch --passphrase '' --quick-generate-key \
+     "BitSquash Packages <packages@bitsquash.invalid>" ed25519 sign never
+   gpg --armor --export-secret-keys "BitSquash Packages" > package-signing-key.asc
+   gh secret set PACKAGE_GPG_PRIVATE_KEY < package-signing-key.asc
+   rm package-signing-key.asc
+   ```
+
+2. In **Settings > Pages > Build and deployment**, set **Source** to
+   **GitHub Actions**.
+
+3. Publish a release (or run **Linux Packages** from the Actions tab).
+
+Packages from the repository:
+
+Ubuntu 24.04 and derivatives (Linux Mint 22, Pop!_OS 24.04, elementary OS 8,
+Zorin OS 18, and newer derivatives based on Ubuntu 24.04):
+
+```bash
+sudo install -d -m 755 /etc/apt/keyrings
+curl -fsSL https://kestermckinney.github.io/BitSquash/key.asc |
+  sudo gpg --dearmor -o /etc/apt/keyrings/bitsquash.gpg
+echo 'deb [signed-by=/etc/apt/keyrings/bitsquash.gpg] https://kestermckinney.github.io/BitSquash/apt/noble noble main' |
+  sudo tee /etc/apt/sources.list.d/bitsquash.list
+sudo apt update
+sudo apt install bitsquash bitsquash-gnome
+```
+
+Ubuntu 24.04's GNOME Sushi is version 46, so the Files menu works there but
+the Sushi Space-bar preview needs Sushi 51+.
+
+Debian 13 (trixie):
+
+```bash
+sudo install -d -m 755 /etc/apt/keyrings
+curl -fsSL https://kestermckinney.github.io/BitSquash/key.asc |
+  sudo gpg --dearmor -o /etc/apt/keyrings/bitsquash.gpg
+echo 'deb [signed-by=/etc/apt/keyrings/bitsquash.gpg] https://kestermckinney.github.io/BitSquash/apt/trixie trixie main' |
+  sudo tee /etc/apt/sources.list.d/bitsquash.list
+sudo apt update
+sudo apt install bitsquash bitsquash-gnome
+```
+
+Fedora 44/45:
+
+```bash
+sudo rpm --import https://kestermckinney.github.io/BitSquash/key.asc
+sudo tee /etc/yum.repos.d/bitsquash.repo <<'EOF'
+[bitsquash]
+name=BitSquash
+baseurl=https://kestermckinney.github.io/BitSquash/rpm/$releasever/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://kestermckinney.github.io/BitSquash/key.asc
+EOF
+sudo dnf install bitsquash bitsquash-gnome
+```
+
+Arch Linux:
+
+```bash
+curl -fsSL https://kestermckinney.github.io/BitSquash/key.asc -o /tmp/bitsquash-key.asc
+sudo pacman-key --add /tmp/bitsquash-key.asc
+sudo pacman-key --lsign-key "$(gpg --show-keys --with-colons /tmp/bitsquash-key.asc |
+  awk -F: '/^fpr/{print $10; exit}')"
+```
+
+Add these lines to `/etc/pacman.conf`:
+
+```ini
+[bitsquash]
+SigLevel = Required DatabaseOptional
+Server = https://kestermckinney.github.io/BitSquash/arch/$arch
+```
+
+Then update and install:
+
+```bash
+sudo pacman -Syu bitsquash
+```
+
+The repository helpers are `packaging/linux/build_apt_repo.sh`,
+`packaging/linux/build_dnf_repo.sh` and `packaging/linux/build_pacman_repo.sh`.
+They assume the signing key is already imported and that `GPG_KEY_ID` (plus
+optional `GPG_PASSPHRASE` or `GPG_PASSPHRASE_FILE`) is set. The one-command
+installer source is `packaging/linux/install.sh` and is copied to the Pages
+site by the workflow.
+
 ## Build and test from source on Linux
 
 Dependencies (Fedora):
@@ -97,7 +258,7 @@ sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel \
   qt6-qttools-devel openssl-devel 7zip nautilus-python sushi
 ```
 
-Dependencies (Debian 13 / Ubuntu 26.04):
+Dependencies (Ubuntu 24.04 / Debian 13 / Ubuntu 26.04):
 
 ```bash
 sudo apt install build-essential cmake ninja-build pkg-config libssl-dev \
@@ -148,5 +309,6 @@ Only local `file://` selections are shown; actions on GVfs URIs (`sftp://`,
 | `CMAKE_INSTALL_PREFIX` | `/usr/local` | Use `/usr` for distro packages |
 | `BITSQUASH_QT_ROOT` | auto-detect | Qt 6 kit with WebEngine/PDF/WebChannel |
 | `BITSQUASH_7ZZ_EXECUTABLE` | system `7z`/`7zz` | Bundle a pinned 7-Zip helper |
-| `BITSQUASH_PACKAGE_DIR` | `build/packages` | Output directory for deb/rpm scripts |
+| `BITSQUASH_PACKAGE_DIR` | `build/packages` | Output directory for deb/rpm/pacman scripts |
 | `BITSQUASH_RPM_TOPDIR` | `build/rpm` | rpmbuild top directory |
+| `BITSQUASH_ARCH_BUILDDIR` | `build/arch` | Arch PKGBUILD build directory |

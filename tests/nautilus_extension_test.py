@@ -8,6 +8,7 @@ Run with: python3 tests/nautilus_extension_test.py
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,8 @@ def load_extension_module():
     spec = importlib.util.spec_from_file_location("bitsquash_nautilus", MODULE_PATH)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
+    # Dataclasses in Python 3.12 look their module up here while executing.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 

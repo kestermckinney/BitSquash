@@ -36,6 +36,7 @@ tar -C "$repo" \
     -czf "$tarball" .
 
 cp "$repo/packaging/linux/fedora/bitsquash.spec" "$topdir/SPECS/bitsquash.spec"
+sed -i "s/^Version:.*/Version:        $version/" "$topdir/SPECS/bitsquash.spec"
 
 flags=()
 if [ "${1:-}" = "--nodeps" ] || [ "${BITSQUASH_RPM_NODEPS:-0}" = "1" ]; then

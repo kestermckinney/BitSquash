@@ -1,0 +1,63 @@
+# Maintainer: Paul McKinney <paul.mckinney@me.com>
+
+pkgbase=bitsquash
+pkgname=('bitsquash' 'bitsquash-gnome')
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Free archive manager for ZIP and 7-Zip archives"
+arch=('x86_64' 'aarch64')
+url="https://kestermckinney.github.io/projects/bitsquash.html"
+license=('GPL-3.0-or-later')
+makedepends=('cmake' 'ninja' 'qt6-base' 'qt6-webengine' 'qt6-webchannel' 'qt6-declarative' 'openssl')
+source=("bitsquash-$pkgver.tar.gz")
+sha256sums=('SKIP')
+options=('!lto' '!debug')
+
+build() {
+    local cmake_args=(
+        -S "$srcdir/$pkgbase-$pkgver"
+        -B build
+        -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX=/usr
+        -DBITSQUASH_FETCH_7ZIP=OFF
+    )
+    if [[ -n "${BITSQUASH_QT_ROOT:-}" ]]; then
+        cmake_args+=(-DCMAKE_PREFIX_PATH="$BITSQUASH_QT_ROOT")
+    fi
+    cmake "${cmake_args[@]}"
+    cmake --build build
+}
+
+check() {
+    export QT_QPA_PLATFORM=offscreen
+    export QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu"
+    export QTWEBENGINE_DISABLE_SANDBOX=1
+    ctest --test-dir build --output-on-failure
+}
+
+package_bitsquash() {
+    pkgdesc="Free archive manager for ZIP and 7-Zip archives"
+    depends=('qt6-base' 'qt6-webengine' 'qt6-webchannel' 'openssl' '7zip' 'hicolor-icon-theme')
+    optdepends=('bitsquash-gnome: GNOME Files menu and Sushi archive previews')
+    DESTDIR="$pkgdir" cmake --install build
+    rm -f "$pkgdir/usr/share/nautilus-python/extensions/bitsquash-nautilus.py"
+    rm -f "$pkgdir/usr/lib/sushi/plugins-1/bitsquash-sushi.js"
+    for folder in \
+        "$pkgdir/usr/lib/sushi/plugins-1" \
+        "$pkgdir/usr/lib/sushi" \
+        "$pkgdir/usr/share/nautilus-python/extensions" \
+        "$pkgdir/usr/share/nautilus-python"; do
+        rmdir --ignore-fail-on-non-empty "$folder" 2>/dev/null || true
+    done
+}
+
+package_bitsquash-gnome() {
+    pkgdesc="GNOME Files and Sushi integration for BitSquash"
+    depends=('bitsquash' 'nautilus' 'nautilus-python')
+    optdepends=('sushi: archive previews in GNOME Sushi 51+')
+    install -Dm644 "$srcdir/$pkgbase-$pkgver/extensions/nautilus/bitsquash-nautilus.py" \
+        "$pkgdir/usr/share/nautilus-python/extensions/bitsquash-nautilus.py"
+    install -Dm644 "$srcdir/$pkgbase-$pkgver/extensions/sushi/bitsquash-sushi.js" \
+        "$pkgdir/usr/lib/sushi/plugins-1/bitsquash-sushi.js"
+}

@@ -46,7 +46,7 @@ bool safeEntry(QStringView path) {
     if (path.isEmpty() || path.startsWith('/') || path.contains('\\') || path.contains(':') ||
         path.contains(QChar::Null) || path.contains('\n') || path.contains('\r')) return false;
     for (const auto& component : path.split('/')) {
-        if (component.isEmpty() || component == "." || component == "..") return false;
+        if (component.isEmpty() || component == QLatin1String(".") || component == QLatin1String("..")) return false;
     }
     return true;
 }

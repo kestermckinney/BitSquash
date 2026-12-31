@@ -24,7 +24,7 @@ set(bitsquash_qt_components Widgets Concurrent Test WebEngineWidgets WebChannel 
 if(UNIX AND NOT APPLE)
     list(APPEND bitsquash_qt_components DBus)
 endif()
-find_package(Qt6 6.5 REQUIRED COMPONENTS ${bitsquash_qt_components})
+find_package(Qt6 6.4 REQUIRED COMPONENTS ${bitsquash_qt_components})
 if(UNIX AND NOT APPLE)
     find_package(OpenSSL REQUIRED)
     include(GNUInstallDirs)

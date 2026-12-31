@@ -33,21 +33,35 @@ BitSquash needs macOS 13 or later, on Apple silicon or Intel.
 
 For instructions, choose **Help > BitSquash Help** in the app or press **⌘?**.
 
-### Linux / GNOME (Fedora, Debian, Ubuntu)
+### Linux / GNOME (Fedora, Debian, Ubuntu, Arch)
 
 Native packages install the app, CLI, D-Bus activation, MIME associations and
-GNOME Files (Nautilus) integration:
+GNOME Files (Nautilus) integration. Linux builds update through the OS package
+manager; BitSquash does not check for updates inside the app on Linux.
 
-- Fedora: build the RPM with `packaging/linux/build_rpm.sh` and install
-  `bitsquash-*.rpm`.
-- Debian/Ubuntu: run `dpkg-buildpackage -us -uc -b` at the repository root and
-  install `bitsquash_*.deb` and `bitsquash-gnome_*.deb`.
+- Ubuntu 24.04 derivatives, Debian 13, Fedora 44/45, and Arch Linux: run the
+  [one-command installer](packaging/linux/README.md#updates-from-the-package-manager-and-github-repositories):
+
+  ```bash
+  curl -fsSL https://kestermckinney.github.io/BitSquash/install.sh | bash
+  ```
+
+  It adds the hosted repository and lets you choose the GNOME or future KDE
+  integration package.
+- Or build manually:
+  - Fedora: `packaging/linux/build_rpm.sh`, then install `bitsquash-*.rpm`.
+  - Debian/Ubuntu: `dpkg-buildpackage -us -uc -b` at the repository root, then
+    install `bitsquash_*.deb` and `bitsquash-gnome_*.deb`.
+  - Arch Linux: `packaging/linux/build_arch.sh`, then install
+    `build/packages/bitsquash-*.pkg.tar.zst`.
 
 The `bitsquash-gnome` package adds the **Compress / Extract / Open in
 BitSquash** right-click menu in GNOME Files, and Sushi 51+ gets a read-only
 Space-bar archive preview that shows image, text and PDF files inside the
 archive in turn, with Previous/Play/Next controls and the archive file list.
-See [Linux / GNOME packaging](packaging/linux/README.md) for requirements and
+Ubuntu 24.04 ships GNOME Sushi 46, so the right-click menu works there but the
+Space-bar preview needs Sushi 51+. See
+[Linux / GNOME packaging](packaging/linux/README.md) for requirements and
 build details.
 
 ## Command line
@@ -165,8 +179,9 @@ python3 tests/nautilus_extension_test.py
 cmake --install build/linux-debug
 ```
 
-Set `CMAKE_PREFIX_PATH` to a Qt 6 kit with WebEngine/PDF/WebChannel if the
-system packages are older than Qt 6.5 (for example Ubuntu 24.04 ships Qt 6.4).
+BitSquash needs Qt 6.4 or later with WebEngine, PDF and WebChannel. Ubuntu
+24.04 and Debian 12 ship Qt 6.4; set `CMAKE_PREFIX_PATH` to a newer Qt kit if
+your system packages are older.
 
 GNOME Files integration is installed under `/usr/share/nautilus-python/extensions`
 and the Sushi preview under `/usr/lib/sushi/plugins-1`; both are enabled by the

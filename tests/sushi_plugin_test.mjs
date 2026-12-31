@@ -7,11 +7,18 @@ import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import PapersView from 'gi://PapersView';
 
 const resourcePath = '/usr/share/sushi/org.gnome.NautilusPreviewer.src.gresource';
 if (!GLib.file_test(resourcePath, GLib.FileTest.EXISTS)) {
     print('SUSHI_PLUGIN_TEST_SKIP: Sushi resource not installed');
+    imports.system.exit(0);
+}
+
+let PapersView;
+try {
+    PapersView = (await import('gi://PapersView')).default;
+} catch (_error) {
+    print('SUSHI_PLUGIN_TEST_SKIP: Sushi 51+ is not installed');
     imports.system.exit(0);
 }
 

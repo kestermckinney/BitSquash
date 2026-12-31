@@ -2,6 +2,7 @@
 
 #include <QGuiApplication>
 #include <QStyleHints>
+#include <QtGlobal>
 #include <QWebEnginePage>
 #include <QWebEngineSettings>
 #include <QWebEngineUrlRequestInterceptor>
@@ -16,10 +17,12 @@ public:
         settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
         settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
         setUrlRequestInterceptor(new LocalResources(this));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         // An open page only reads the color scheme again when one of its settings is applied.
         connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
             settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
         });
+#endif
     }
 
 private:
