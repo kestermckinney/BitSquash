@@ -7,6 +7,8 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QStringDecoder>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 #endif
 
@@ -78,8 +80,10 @@ std::optional<AppLink> parseExplorerArguments(const QStringList& arguments) {
         const QFileInfo request(arguments.at(2));
         static const QRegularExpression requestName(QStringLiteral(
             R"(^BitSquash-Explorer-\{[0-9a-fA-F-]{36}\}\.request$)"));
+        // The path can hold short names such as RUNNER~1, which Qt keeps, so this compares the folders and not their names.
+        std::error_code error;
         if (request.isSymLink() || !requestName.match(request.fileName()).hasMatch() ||
-            request.dir().canonicalPath().compare(QDir(QDir::tempPath()).canonicalPath(), Qt::CaseInsensitive)) return {};
+            !std::filesystem::equivalent(request.dir().filesystemPath(), QDir::temp().filesystemPath(), error)) return {};
         QFile file(request.absoluteFilePath());
         if (!file.open(QIODevice::ReadOnly)) return {};
         const auto data = file.read(4 * 1024 * 1024 + 1);
