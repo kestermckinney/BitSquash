@@ -85,6 +85,12 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -3860,7 +3866,9 @@ int main(int argc, char** argv) {
     // Debug Qt builds can stop in a Chromium check while the page engine shuts down, after the last test.
     settings.remove();
     std::fflush(nullptr);
-    std::_Exit(result);
+    // Unlike _Exit, this does not run the exit code of the DLLs, where Chromium can stop too.
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(result));
+    return result;
 #else
     return result;
 #endif

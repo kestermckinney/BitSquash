@@ -407,11 +407,13 @@ void WindowsTests::classicMenuTakesGroups() {
     wchar_t name[40]{};
     QCOMPARE(CoCreateGuid(&identifier), S_OK);
     QVERIFY(StringFromGUID2(identifier, name, static_cast<int>(std::size(name))));
+    // Windows ignores the classes of a user in programs that run as administrator, as they do on GitHub.
+    const HKEY root = IsUserAnAdmin() ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
     const auto classKey = std::wstring(LR"(Software\Classes\CLSID\)") + name;
     const auto server = nativePath(menu_);
-    const auto removeClass = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, classKey.c_str()); });
+    const auto removeClass = qScopeGuard([&] { RegDeleteTreeW(root, classKey.c_str()); });
     HKEY serverKey = nullptr;
-    QCOMPARE(RegCreateKeyExW(HKEY_CURRENT_USER, (classKey + LR"(\InprocServer32)").c_str(), 0, nullptr, REG_OPTION_VOLATILE,
+    QCOMPARE(RegCreateKeyExW(root, (classKey + LR"(\InprocServer32)").c_str(), 0, nullptr, REG_OPTION_VOLATILE,
                              KEY_ALL_ACCESS, nullptr, &serverKey, nullptr), ERROR_SUCCESS);
     const auto written = RegSetValueExW(serverKey, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(server.c_str()),
                                         static_cast<DWORD>((server.size() + 1) * sizeof(wchar_t)));
