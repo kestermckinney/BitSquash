@@ -1,10 +1,14 @@
 #import "OpenInBitSquash.h"
 #import "../../src/platform/SharedSettings.h"
 
+#include "engine/ArchiveReader.h"
+#include "preview/PreviewArchive.h"
+
 #import <QuickLookUI/QuickLookUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <CoreFoundation/CoreFoundation.h>
 
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 
@@ -25,73 +29,52 @@ BOOL flag(NSString* key, BOOL fallback) {
     return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
 }
 
-// Runs the helper. It prints the contents of the archive as JSON, or the bytes of one entry.
-NSData* runHelper(NSURL* file, NSString* entry, NSUInteger maxOutput, NSError** error) {
-    NSURL* tool = [BSContainingApp() URLByAppendingPathComponent:@"Contents/Helpers/bitsquash-preview"];
-    if (!tool) {
-        if (error) *error = previewError(@"The BitSquash preview helper is unavailable.");
+NSDictionary* listArchive(NSURL* file, NSError** error) {
+    const BOOL scoped = [file startAccessingSecurityScopedResource];
+    const auto fail = [&](NSString* message) -> NSDictionary* {
+        if (scoped) [file stopAccessingSecurityScopedResource];
+        if (error) *error = previewError(message);
         return nil;
-    }
-    auto* process = [[NSTask alloc] init];
-    process.executableURL = tool;
+    };
+    auto* attributes = [NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil];
+    const auto byteCount = [attributes[NSFileSize] unsignedLongLongValue];
+    constexpr std::uint64_t maxPreviewSize = 128 * 1024 * 1024;
+    if (byteCount > maxPreviewSize) return fail(@"BitSquash could not list this archive.");
     id limit = setting(@"size-in-mb");
     const auto tarLimit = flag(@"skip-tar-files-over", YES)
-        ? MAX(1, [limit respondsToSelector:@selector(longLongValue)] ? [limit longLongValue] : 500) * 1024 * 1024 : 0;
-    auto* arguments = [NSMutableArray<NSString*> arrayWithArray:@[
-        file.pathExtension, flag(@"show-hidden-files", NO) ? @"1" : @"0", [NSString stringWithFormat:@"%llu", tarLimit],
-        flag(@"open-packages-like-folders", NO) ? @"1" : @"0"]];
-    if (entry) [arguments addObjectsFromArray:@[entry, [NSString stringWithFormat:@"%lu", static_cast<unsigned long>(maxOutput)]]];
-    process.arguments = arguments;
-    auto* output = [NSPipe pipe];
-    process.standardOutput = output;
-    process.standardError = NSFileHandle.fileHandleWithNullDevice;
-    const BOOL scoped = [file startAccessingSecurityScopedResource];
-    auto* input = [NSFileHandle fileHandleForReadingFromURL:file error:error];
-    if (!input) {
-        if (scoped) [file stopAccessingSecurityScopedResource];
-        return nil;
+        ? static_cast<std::uint64_t>(MAX(1, [limit respondsToSelector:@selector(longLongValue)] ? [limit longLongValue] : 500))
+              * 1024 * 1024
+        : 0;
+    if ([file.pathExtension.lowercaseString isEqualToString:@"tar"] && tarLimit > 0 && byteCount > tarLimit) {
+        return fail(@"This TAR archive is larger than the Quick Look size limit.");
     }
-    process.standardInput = input;
-    const BOOL launched = [process launchAndReturnError:error];
-    if (!launched) {
-        [input closeFile];
-        if (scoped) [file stopAccessingSecurityScopedResource];
-        return nil;
-    }
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        if (process.running) [process terminate];
-    });
-    NSMutableData* bytes = [NSMutableData data];
-    auto* handle = output.fileHandleForReading;
-    while (bytes.length <= maxOutput) {
-        auto* data = [handle readDataOfLength:65536];
-        if (data.length == 0) break;
-        [bytes appendData:data];
-    }
-    if (bytes.length > maxOutput && process.running) [process terminate];
-    [handle closeFile];
-    [process waitUntilExit];
-    [input closeFile];
+    auto archive = bs::ArchiveReader::open(std::string(file.path.UTF8String));
+    if (!archive) return fail(@"BitSquash could not list this archive.");
+    auto listing = bs::preview::listingJson(archive.value(), flag(@"show-hidden-files", NO),
+                                           flag(@"open-packages-like-folders", NO));
     if (scoped) [file stopAccessingSecurityScopedResource];
-    if (process.terminationStatus == 3) {
-        if (error) *error = previewError(@"This TAR archive is larger than the Quick Look size limit.");
-        return nil;
-    }
-    if (process.terminationStatus != 0) {
+    if (!listing) {
         if (error) *error = previewError(@"BitSquash could not list this archive.");
         return nil;
     }
-    return bytes;
-}
-
-NSDictionary* listArchive(NSURL* file, NSError** error) {
-    auto* bytes = runHelper(file, nil, 16 * 1024 * 1024, error);
-    if (!bytes) return nil;
+    auto* bytes = [NSData dataWithBytes:listing->data() length:listing->size()];
     id payload = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:error];
     if ([payload isKindOfClass:NSDictionary.class] && [payload[@"entries"] isKindOfClass:NSArray.class]) return payload;
     if (error && !*error) *error = previewError(@"BitSquash could not list this archive.");
     return nil;
+}
+
+NSData* readEntry(NSURL* file, NSString* path, NSUInteger maxOutput) {
+    const BOOL scoped = [file startAccessingSecurityScopedResource];
+    auto archive = bs::ArchiveReader::open(std::string(file.path.UTF8String));
+    if (!archive) {
+        if (scoped) [file stopAccessingSecurityScopedResource];
+        return nil;
+    }
+    auto data = archive.value().readEntry(std::string(path.UTF8String), maxOutput);
+    if (scoped) [file stopAccessingSecurityScopedResource];
+    if (!data) return nil;
+    return [NSData dataWithBytes:data.value().data() length:data.value().size()];
 }
 
 struct Column {
@@ -476,7 +459,7 @@ NSString* kindOf(NSDictionary* item) {
         __block BOOL current = NO;
         dispatch_sync(dispatch_get_main_queue(), ^{ current = preview.slideRequest == request; });
         if (!current) return;
-        auto* data = runHelper(file, path, limit, nil);
+        auto* data = readEntry(file, path, limit);
         auto* image = data && kind == SlideKind::Image ? [[NSImage alloc] initWithData:data] : nil;
         auto* text = data && kind == SlideKind::Text ? slideText(data) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{

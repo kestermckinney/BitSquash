@@ -174,7 +174,12 @@ void MainWindow::buildMenus() {
 
     auto* edit = menuBar()->addMenu(tr("&Edit"));
     add(edit, tr("&Undo"), "undo", QKeySequence::Undo);
+#ifdef Q_OS_MACOS
+    // Unlike the offscreen test theme, macOS uses Cmd+Shift+Z rather than Cmd+Y for Redo.
+    add(edit, tr("&Redo"), "redo", QKeySequence("Ctrl+Shift+Z"));
+#else
     add(edit, tr("&Redo"), "redo", QKeySequence::Redo);
+#endif
     edit->addSeparator();
     add(edit, tr("Cu&t"), "cut", QKeySequence::Cut);
     add(edit, tr("&Copy Paths"), "copy", QKeySequence::Copy);
@@ -1219,9 +1224,12 @@ void MainWindow::openLink(const AppLink& link) {
         auto* always = new QCheckBox(tr("Allow all links from now on"), &question);
         question.setCheckBox(always);
         question.setDefaultButton(QMessageBox::Cancel);
+        // macOS clears the check box when the message box closes, so remember it when Extract is clicked.
+        bool allowAll = false;
+        connect(extract, &QAbstractButton::clicked, &question, [&allowAll, always] { allowAll = always->isChecked(); });
         question.exec();
         if (question.clickedButton() != extract) return;
-        if (always->isChecked()) QSettings().setValue(allowed, true);
+        if (allowAll) QSettings().setValue(allowed, true);
     }
     if (preset) {
         queueExtraction(*preset, link.files, this, link.items);

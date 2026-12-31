@@ -29,6 +29,8 @@ add_bitsquash_extension(QuickLook "com.apple.quicklook.preview" "BSQuickLook"
          <string>org.7-zip.7-zip-archive</string><string>com.rarlab.rar-archive</string>
          <string>org.gnu.gnu-zip-archive</string><string>public.cpio-archive</string>
        </array>]=])
+# Quick Look is sandboxed and cannot run the helper; it reads archives in its own process.
+target_link_libraries(BitSquashQuickLook PRIVATE bitsquash-preview-core)
 add_bitsquash_extension(Finder "com.apple.FinderSync" "BSFinder" "-framework FinderSync" "")
 add_bitsquash_extension(Share "com.apple.share-services" "BSShare" "-framework UniformTypeIdentifiers"
     [=[<key>NSExtensionActivationRule</key><dict>
