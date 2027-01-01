@@ -985,8 +985,9 @@ void UiTests::newArchiveNeedsAName() {
     // Name patterns never leave a gap where the user belongs, or an empty name.
     QSettings settings;
     const QString key = "preferences/prefs-save-presets/builtin-0/file-name";
+    // Package builds in a container have no user name.
+    if (qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME")).isEmpty()) qputenv("USER", "builder");
     const auto user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME"));
-    QVERIFY(!user.isEmpty());
     settings.setValue(key, "[name] by [user]");
     QCOMPARE(suggested({"Summer Photos"}, "builtin-0"), "Summer Photos by " + user + ".zip");
     settings.setValue(key, "  ");
